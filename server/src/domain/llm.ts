@@ -140,7 +140,7 @@ function claudeClassifier(model: string): Classifier {
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         messages: [{ role: 'user', content: prompt }],
-      } as any);
+      });
     } catch (e) {
       if (e instanceof Anthropic.AuthenticationError) throw new LlmError(502, 'Clé API Anthropic refusée.');
       if (e instanceof Anthropic.RateLimitError) throw new LlmError(429, 'Limite de débit de l’API atteinte : réessayez dans une minute.');
