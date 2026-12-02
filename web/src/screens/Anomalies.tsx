@@ -1,0 +1,178 @@
+import { useState } from 'react';
+import { api } from '../api';
+import { navigate, type ScreenProps } from '../App';
+import { Alert, Button, Panel, Segmented } from '../ds';
+import { formatCents, formatDate } from '../format';
+import { useApi } from '../hooks';
+import { ReleveDialog } from './Comptes';
+
+interface Anomaly {
+  id: string;
+  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche';
+  tone: 'danger' | 'warning' | 'success';
+  date: string | null;
+  data: any;
+}
+interface Leg { id: number; compte: string; date: string; montant: number; libelle: string }
+
+const addDays = (iso: string, d: number) => {
+  const x = new Date(iso + 'T00:00:00Z');
+  x.setUTCDate(x.getUTCDate() + d);
+  return x.toISOString().slice(0, 10);
+};
+const de = (nom: string) => (/^[aeiouyéèh]/i.test(nom) ? 'de l’' : 'du ') + nom;
+
+export function Anomalies({ refreshMeta }: ScreenProps) {
+  const { data, reload } = useApi<Anomaly[]>('/api/anomalies');
+  const [filtre, setFiltre] = useState<'ouvertes' | 'toutes'>('ouvertes');
+  const [pair, setPair] = useState<Anomaly | null>(null);
+  const [releve, setReleve] = useState<{ id: number; nom: string } | null>(null);
+
+  const list = data ?? [];
+  const open = list.filter((a) => a.tone !== 'success');
+  const danger = list.filter((a) => a.tone === 'danger');
+  const warning = list.filter((a) => a.tone === 'warning');
+  const success = list.filter((a) => a.tone === 'success');
+  const refresh = () => {
+    reload();
+    refreshMeta();
+  };
+
+  const render = (a: Anomaly) => {
+    const d = a.data;
+    switch (a.kind) {
+      case 'ecart_solde':
+        return (
+          <Alert
+            key={a.id}
+            tone="danger"
+            title={`Écart de solde sur le ${d.compte.toLowerCase().replace(/^compte /, 'compte ')} au ${formatDate(d.date)}`}
+            action={<Button size="sm" onClick={() => navigate('transactions', { accounts: String(d.accountId), from: addDays(d.date, -10), to: d.date, types: 'normal,contribution,transfert_interne,reglement_carte' })}>Voir les opérations</Button>}
+          >
+            Solde recalculé en date de valeur : {formatCents(d.calcule)}. Bourso indique {formatCents(d.attendu)}, soit {formatCents(Math.abs(d.ecart))} d’écart. Une opération manque peut-être dans l’export.
+          </Alert>
+        );
+      case 'reglement_non_rapproche':
+        return (
+          <Alert
+            key={a.id}
+            tone="warning"
+            title={`Règlement carte … ${d.last4} non rapproché`}
+            action={<Button size="sm" onClick={() => navigate('transactions', { cards: String(d.cardId), to: a.date!, from: addDays(a.date!, -45) })}>Examiner</Button>}
+          >
+            {formatCents(d.montant)} le {formatDate(a.date)} : aucune combinaison d’opérations carte ne donne ce montant. Normal en début d’historique, si les achats du cycle précèdent le premier import.
+          </Alert>
+        );
+      case 'transfert_ambigu':
+        return (
+          <Alert key={a.id} tone="warning" title="Paire de transferts ambiguë" action={<Button size="sm" onClick={() => setPair(a)}>Choisir la paire</Button>}>
+            {formatCents(d.sortie.montant)} du {d.sortie.compte.toLowerCase()} le {formatDate(d.sortie.date)} peut correspondre à {d.candidats.length} crédits de {formatCents(-d.sortie.montant)} :{' '}
+            {d.candidats.map((c: Leg) => `${c.compte} le ${formatDate(c.date, true)}`).join(' et ')}.
+          </Alert>
+        );
+      case 'releve_ancien':
+        return (
+          <Alert
+            key={a.id}
+            tone="warning"
+            title={d.montant == null ? `Aucun relevé pour ${d.compte}` : `Relevé ${de(d.compte)} daté de plus de 3 mois`}
+            action={<Button size="sm" onClick={() => setReleve({ id: d.accountId, nom: d.compte })}>Saisir un relevé</Button>}
+          >
+            {d.montant == null ? 'Saisissez son solde pour qu’il compte dans la vue 360.' : `Dernier relevé le ${formatDate(a.date)} : ${formatCents(d.montant)}.`}
+          </Alert>
+        );
+      case 'reglement_rapproche':
+        return (
+          <Alert key={a.id} tone="success" title={`Règlement carte … ${d.last4} du ${formatDate(a.date)} rapproché`}>
+            {formatCents(d.montant)} = {d.nb} opération{d.nb > 1 ? 's' : ''}
+            {d.du ? (d.du === d.au ? ` du ${formatDate(d.du, true)}` : ` du ${formatDate(d.du, true)} au ${formatDate(d.au, true)}`) : ''}.
+          </Alert>
+        );
+    }
+  };
+
+  return (
+    <main className="main main-narrow">
+      <header className="page-head">
+        <div className="page-head-text">
+          <h1 className="page-title">Anomalies</h1>
+          <p className="page-sub">{data ? (open.length ? `${open.length} point${open.length > 1 ? 's' : ''} ouvert${open.length > 1 ? 's' : ''}` : 'Aucun point ouvert') : 'Contrôle en cours…'} · contrôle recalculé à chaque import</p>
+        </div>
+        <Segmented label="Afficher" value={filtre} onChange={setFiltre} options={[{ value: 'ouvertes', label: 'Ouvertes' }, { value: 'toutes', label: 'Toutes' }]} />
+      </header>
+
+      {data && open.length === 0 && filtre === 'ouvertes' ? (
+        <Panel>
+          <div className="empty">
+            <p>Tout est cohérent : soldes, règlements carte et transferts.</p>
+            {success.length ? <Button onClick={() => setFiltre('toutes')}>Voir les rapprochements récents</Button> : null}
+          </div>
+        </Panel>
+      ) : null}
+      {danger.length ? (
+        <section className="stack">
+          <h2 className="section-title">Données incohérentes</h2>
+          {danger.map(render)}
+        </section>
+      ) : null}
+      {warning.length ? (
+        <section className="stack">
+          <h2 className="section-title">À vérifier</h2>
+          {warning.map(render)}
+        </section>
+      ) : null}
+      {filtre === 'toutes' && success.length ? (
+        <section className="stack">
+          <h2 className="section-title">Réglé récemment</h2>
+          {success.map(render)}
+        </section>
+      ) : null}
+
+      {pair ? (
+        <>
+          <div className="dialog-scrim" onClick={() => setPair(null)} />
+          <div className="dialog" role="dialog" aria-label="Choisir la paire">
+            <Panel title="Choisir la paire" subtitle={`${formatCents(pair.data.sortie.montant)} · ${pair.data.sortie.compte} · ${formatDate(pair.data.sortie.date)}`}>
+              <div className="stack">
+                <span className="raw">{pair.data.sortie.libelle}</span>
+                {pair.data.candidats.map((c: Leg) => (
+                  <div key={c.id} className="row" style={{ justifyContent: 'space-between', padding: '8px 0', borderTop: '1px solid var(--line)' }}>
+                    <div className="stack" style={{ gap: 2 }}>
+                      <span><b>{c.compte}</b> · {formatDate(c.date)}</span>
+                      <span className="raw">{c.libelle}</span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={async () => {
+                        await api('/api/transfers', { body: { outId: pair.data.sortie.id, inId: c.id } });
+                        setPair(null);
+                        refresh();
+                      }}
+                    >
+                      Apparier avec ce crédit
+                    </Button>
+                  </div>
+                ))}
+                <div className="row row-end">
+                  <Button variant="quiet" onClick={() => setPair(null)}>Annuler</Button>
+                </div>
+              </div>
+            </Panel>
+          </div>
+        </>
+      ) : null}
+      {releve ? (
+        <ReleveDialog
+          accounts={[releve]}
+          initial={releve.id}
+          onClose={() => setReleve(null)}
+          onSaved={() => {
+            setReleve(null);
+            refresh();
+          }}
+        />
+      ) : null}
+    </main>
+  );
+}

@@ -36,7 +36,7 @@ const nums = (v: unknown) => list(v)?.map(Number).filter((n) => Number.isFinite(
 const cents = (v: unknown) => {
   if (v == null || v === '') return undefined;
   try {
-    return Math.abs(parseAmountFr(String(v)));
+    return Math.abs(parseAmountFr(String(v).replace('.', ',').replace('−', '-')));
   } catch {
     return undefined;
   }
