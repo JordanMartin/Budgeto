@@ -30,3 +30,47 @@ describe('API', () => {
     expect(again.statusCode).toBe(401);
   });
 });
+
+describe('API V2', () => {
+  async function session() {
+    const db = memoryDb();
+    const { createHash } = await import('node:crypto');
+    db.prepare('INSERT INTO recovery_code (hash) VALUES (?)').run(createHash('sha256').update('abcd1234ef56').digest('hex'));
+    const app = await buildApp(db, loadConfig({ ORIGIN: 'http://localhost:5173' }));
+    const ok = await app.inject({ method: 'POST', url: '/api/auth/recovery', payload: { code: 'abcd1234ef56' } });
+    const cookies = { bg_sid: ok.cookies.find((c) => c.name === 'bg_sid')!.value };
+    return { db, app, cookies };
+  }
+
+  it('une correction de catégorie crée une règle qui s’applique aux libellés semblables', async () => {
+    const { db, app, cookies } = await session();
+    const acc = Number(db.prepare("INSERT INTO account (nature, nom) VALUES ('imported', 'Perso')").run().lastInsertRowid);
+    const ins = db.prepare('INSERT INTO "transaction" (account_id, date_op, date_budget, montant, libelle_brut, empreinte) VALUES (?, ?, ?, ?, ?, ?)');
+    const a = Number(ins.run(acc, '2026-07-01', '2026-07-01', -2000, 'CARTE 01/07/26 PICARD SURGELES CB*9211', 'a').lastInsertRowid);
+    ins.run(acc, '2026-08-01', '2026-08-01', -3000, 'CARTE 01/08/26 PICARD SURGELES CB*9211', 'b');
+    const cat = Number(db.prepare("INSERT INTO category (nom) VALUES ('Courses')").run().lastInsertRowid);
+    const pattern = await app.inject({ method: 'GET', url: `/api/rules/pattern?libelle=${encodeURIComponent('CARTE 01/07/26 PICARD SURGELES CB*9211')}`, cookies });
+    expect(pattern.json()).toEqual({ valeur: 'PICARD SURGELES' });
+    const r = await app.inject({ method: 'PATCH', url: `/api/transactions/${a}`, cookies, payload: { category_id: cat, regle: { conditions: { libelle: { op: 'contient', valeur: 'PICARD SURGELES' } } } } });
+    expect(r.statusCode).toBe(200);
+    expect(db.prepare('SELECT category_id, category_source FROM "transaction" ORDER BY id').all()).toEqual([
+      { category_id: cat, category_source: 'rule' },
+      { category_id: cat, category_source: 'rule' },
+    ]);
+    const rules = (await app.inject({ method: 'GET', url: '/api/rules', cookies })).json();
+    expect(rules).toMatchObject([{ origine: 'correction', transactions: 2 }]);
+    // Supprimer la règle libère les deux transactions.
+    await app.inject({ method: 'DELETE', url: `/api/rules/${rules[0].id}`, cookies });
+    expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE category_id IS NULL').pluck().get()).toBe(2);
+
+    const split = await app.inject({ method: 'PUT', url: `/api/transactions/${a}/splits`, cookies, payload: { parts: [{ montant: -1500, category_id: cat }, { montant: -400, category_id: null }] } });
+    expect(split.statusCode).toBe(400);
+    const budget = await app.inject({ method: 'PUT', url: '/api/budgets', cookies, payload: { category_id: cat, mois_debut: '2026-07', montant: '150' } });
+    expect(budget.statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/budgets?mois=2026-07', cookies })).json().lignes[0]).toMatchObject({ budget: 15000 });
+    expect((await app.inject({ method: 'GET', url: '/api/stats?from=2026-07&to=2026-08', cookies })).json().total.depenses).toBe(5000);
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_AUTH_TOKEN;
+    expect((await app.inject({ method: 'POST', url: '/api/categorisation/llm', cookies, payload: {} })).statusCode).toBe(400);
+  });
+});

@@ -66,6 +66,11 @@ function colorize<T extends { id: number | null; couleur: string | null }>(items
   return out;
 }
 
+/** Montant sans signe ni couleur : une dépense n'est ni un débit à afficher en rouge ni un crédit. */
+function Plain({ cents }: { cents: number }) {
+  return <span className="bd-amount bd-amount-lg">{formatCents(cents)}</span>;
+}
+
 export function Analyse({ meta }: ScreenProps) {
   const [periode, setPeriode] = useState<Periode>('12m');
   const [account, setAccount] = useState('');
@@ -88,15 +93,22 @@ export function Analyse({ meta }: ScreenProps) {
       ]
     : [];
 
-  // Évolution des principales catégories : les 5 premières, le reste dans « Autres » (chart-8).
+  // Évolution des principales catégories : les 5 premières, le reste (et « Sans catégorie ») dans « Autres » (chart-8).
   const evolution = useMemo<Serie[]>(() => {
     if (!data) return [];
-    const top = data.depenses.filter((c) => c.total > 0).slice(0, TOP);
+    const named = data.depenses.filter((c) => c.total > 0 && c.id !== null);
+    const top = named.slice(0, TOP);
+    const rest = data.depenses.filter((c) => !top.includes(c));
+    // Couleur propre de chaque catégorie (celle de ses étiquettes), sauf collision entre les 5 affichées.
     const colors = colorize(top);
-    const rest = data.depenses.slice(TOP);
     const series: Serie[] = top.map((c) => ({ key: String(c.id), label: c.nom, color: colors.get(c.id)!, values: c.mois.map((v) => Math.max(0, v)) }));
-    if (rest.length)
-      series.push({ key: 'autres', label: 'Autres', color: 'var(--chart-8)', values: months.map((_, i) => rest.reduce((s, c) => s + Math.max(0, c.mois[i]), 0)) });
+    if (rest.some((c) => c.total > 0))
+      series.push({
+        key: 'autres',
+        label: rest.some((c) => c.id === null) ? 'Autres et sans catégorie' : 'Autres',
+        color: 'var(--chart-8)',
+        values: months.map((_, i) => rest.reduce((s, c) => s + Math.max(0, c.mois[i]), 0)),
+      });
     return series;
   }, [data, months]);
 
@@ -136,10 +148,10 @@ export function Analyse({ meta }: ScreenProps) {
 
       <div className={loading && data ? 'stack-lg refetching' : 'stack-lg'}>
         <div className="stats">
-          <Stat label="Dépenses" value={<Amount cents={data?.total.depenses ?? 0} variant="neutral" size="lg" />} hint={`${formatCents(Math.round((data?.total.depenses ?? 0) / nbMonths))} par mois en moyenne`} />
+          <Stat label="Dépenses" value={<Plain cents={data?.total.depenses ?? 0} />} hint={`${formatCents(Math.round((data?.total.depenses ?? 0) / nbMonths))} par mois en moyenne`} />
           <Stat label="Revenus" value={<Amount cents={data?.total.revenus ?? 0} size="lg" />} hint={`${formatCents(Math.round((data?.total.revenus ?? 0) / nbMonths))} par mois en moyenne`} />
           <Stat label="Solde de la période" cents={solde} hint="Revenus moins dépenses" />
-          <Stat label="Épargne" value={<Amount cents={data?.total.epargne ?? 0} variant="neutral" size="lg" />} hint="Versé vers livrets et placements, net des retraits" />
+          <Stat label="Épargne" value={<Plain cents={data?.total.epargne ?? 0} />} hint="Versé vers livrets et placements, net des retraits" />
         </div>
 
         <Panel

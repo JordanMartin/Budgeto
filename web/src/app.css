@@ -193,7 +193,9 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
   .form-grid .span-2 { grid-column: auto; }
   .cols-2 { grid-template-columns: minmax(0, 1fr); }
   .stats-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .bd-nav-item .bd-nav-label { font-size: 10px; }
+  /* Huit écrans depuis la V2 : la barre du bas défile horizontalement plutôt que de couper. */
+  .app > .bd-nav { overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
+  .app > .bd-nav .bd-nav-item { flex: 1 0 auto; min-width: 64px; }
   .split-part { grid-template-columns: minmax(0, 1fr) 100px auto; }
   .popover { position: fixed; left: 16px; right: 16px; top: auto; bottom: 88px; max-width: none; }
 }

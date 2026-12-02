@@ -159,7 +159,7 @@ function claudeClassifier(model: string): Classifier {
  * `classify` est injectable pour les tests.
  */
 export async function suggestWithLlm(db: DB, opts: { limit?: number; classify?: Classifier; model?: string } = {}) {
-  const model = opts.model ?? process.env.LLM_MODEL ?? DEFAULT_MODEL;
+  const model = opts.model || process.env.LLM_MODEL || DEFAULT_MODEL;
   if (!opts.classify && !llmAvailable()) throw new LlmError(400, 'Catégorisation par LLM désactivée : définissez ANTHROPIC_API_KEY sur le serveur.');
   const classify = opts.classify ?? claudeClassifier(model);
   const cats = db

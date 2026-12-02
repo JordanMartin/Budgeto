@@ -183,3 +183,30 @@ describe('statistiques et budgets', () => {
     expect(budgetsForMonth(db, '2026-09').lignes[0]).toMatchObject({ budget: 20000 });
   });
 });
+
+describe('migration 005', () => {
+  it('garde comme choisies à la main les catégories du MVP qui diffèrent de celle de Bourso', async () => {
+    const Database = (await import('better-sqlite3')).default;
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { migrate } = await import('../src/db.js');
+    const dir = new URL('../migrations/', import.meta.url);
+    const db = new Database(':memory:');
+    db.exec('CREATE TABLE schema_migration (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+    for (const f of readdirSync(dir).filter((f) => f < '005').sort()) {
+      db.exec(readFileSync(new URL(f, dir), 'utf8'));
+      db.prepare("INSERT INTO schema_migration VALUES (?, datetime('now'))").run(f);
+    }
+    db.exec(`INSERT INTO account (id, nature, nom) VALUES (1, 'imported', 'Perso');
+      INSERT INTO category (id, parent_id, nom) VALUES (1, NULL, 'Alimentation'), (2, 1, 'Courses'), (3, NULL, 'Loisirs');
+      INSERT INTO "transaction" (id, account_id, date_op, date_budget, montant, libelle_brut, categorie_bourso, categorie_parente_bourso, category_id, empreinte) VALUES
+        (1, 1, '2026-07-01', '2026-07-01', -100, 'A', 'Courses', 'Alimentation', 2, 'a'),
+        (2, 1, '2026-07-01', '2026-07-01', -100, 'B', 'Courses', 'Alimentation', 3, 'b'),
+        (3, 1, '2026-07-01', '2026-07-01', -100, 'C', NULL, NULL, 3, 'c'),
+        (4, 1, '2026-07-01', '2026-07-01', -100, 'D', 'Courses', 'Alimentation', NULL, 'd'),
+        (5, 1, '2026-07-01', '2026-07-01', -100, 'E', NULL, NULL, NULL, 'e');`);
+    migrate(db);
+    expect(db.prepare('SELECT category_source FROM "transaction" ORDER BY id').pluck().all()).toEqual(['bourso', 'manual', 'manual', 'manual', null]);
+    categorize(db);
+    expect(db.prepare('SELECT category_id FROM "transaction" ORDER BY id').pluck().all()).toEqual([2, 3, 3, null, null]);
+  });
+});

@@ -64,7 +64,18 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
   const partCents = (parts ?? []).map((p) => parseCents(p.montant));
   const partsSum = partCents.reduce<number>((s, c) => s + Math.abs(c ?? 0), 0);
   const partsLeft = Math.abs(tx.montant) - partsSum;
-  const setPart = (i: number, patch: Partial<Part>) => setParts((ps) => ps!.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  // La première part absorbe le reste : saisir le montant des autres suffit.
+  const setPart = (i: number, patch: Partial<Part>) =>
+    setParts((ps) => {
+      const next = ps!.map((p, j) => (j === i ? { ...p, ...patch } : p));
+      if (i > 0 && patch.montant !== undefined) {
+        const others = next.slice(1).reduce((s, p) => s + Math.abs(parseCents(p.montant) ?? 0), 0);
+        const rest = Math.abs(tx.montant) - others;
+        if (rest > 0) next[0] = { ...next[0], montant: euros(rest) };
+      }
+      return next;
+    });
+  const missing = (parts ?? []).some((p) => !parseCents(p.montant));
   const startSplit = () =>
     setParts([
       { montant: euros(tx.montant), category, note: '' },
@@ -218,8 +229,8 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
                 >
                   Ajouter une part
                 </Button>
-                <span className={partsLeft === 0 ? 'muted' : 'error-text'}>
-                  {partsLeft === 0 ? 'Total juste' : partsLeft > 0 ? `Reste ${formatCents(partsLeft)} à répartir` : `Dépasse de ${formatCents(-partsLeft)}`}
+                <span className={partsLeft === 0 && !missing ? 'muted' : 'error-text'}>
+                  {missing ? 'Chaque part a un montant' : partsLeft === 0 ? 'Total juste' : partsLeft > 0 ? `Reste ${formatCents(partsLeft)} à répartir` : `Dépasse de ${formatCents(-partsLeft)}`}
                 </span>
               </div> : null}
               <Button size="sm" variant="quiet" onClick={() => setParts(partsLoaded && partsLoaded.length ? [] : null)}>

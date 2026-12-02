@@ -3,7 +3,7 @@ import { api } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
 import { Meter } from '../charts';
-import { Alert, Amount, Badge, Button, CategoryTag, Field, Panel, SelectField, Stat } from '../ds';
+import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField, Stat } from '../ds';
 import { formatCents, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
 import { ym } from './Analyse';
@@ -98,10 +98,10 @@ export function BudgetsScreen({ meta }: ScreenProps) {
       {error ? <Alert tone="danger" title="Budgets indisponibles">{error}</Alert> : null}
 
       <div className="stats">
-        <Stat label="Budget du mois" value={<Amount cents={t?.budget ?? 0} variant="neutral" size="lg" />} />
-        <Stat label="Dépensé" value={<Amount cents={t?.depense ?? 0} variant="neutral" size="lg" />} hint={t?.budget ? `${pct} % du budget` : undefined} />
+        <Stat label="Budget du mois" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.budget ?? 0)}</span>} />
+        <Stat label="Dépensé" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.depense ?? 0)}</span>} hint={t?.budget ? `${pct} % du budget` : undefined} />
         <Stat label="Reste" cents={t?.reste ?? 0} hint={t && t.reste < 0 ? 'Budget dépassé' : undefined} />
-        <Stat label="Hors budget" value={<Amount cents={data?.horsBudget.reduce((s, h) => s + h.depense, 0) ?? 0} variant="neutral" size="lg" />} hint="Dépenses sans budget ce mois" />
+        <Stat label="Hors budget" value={<span className="bd-amount bd-amount-lg">{formatCents(data?.horsBudget.reduce((s, h) => s + h.depense, 0) ?? 0)}</span>} hint="Dépenses sans budget ce mois" />
       </div>
 
       {edit ? (

@@ -7,8 +7,20 @@
 --   llm     : suggérée par le LLM pour un libellé inconnu, à vérifier.
 ALTER TABLE "transaction" ADD COLUMN category_source TEXT;
 ALTER TABLE "transaction" ADD COLUMN rule_id INTEGER REFERENCES rule(id) ON DELETE SET NULL;
-UPDATE "transaction" SET category_source = 'bourso' WHERE category_id IS NOT NULL AND categorie_bourso IS NOT NULL;
-UPDATE "transaction" SET category_source = 'manual' WHERE category_id IS NOT NULL AND categorie_bourso IS NULL;
+-- Existant (MVP) : la catégorie vient de Bourso si elle porte le nom de la catégorie Bourso de la ligne
+-- (et de sa parente) ; sinon elle a été choisie à la main et ne doit jamais être recalculée.
+UPDATE "transaction" SET category_source = CASE
+    WHEN EXISTS (
+      SELECT 1 FROM category c LEFT JOIN category p ON p.id = c.parent_id
+      WHERE c.id = "transaction".category_id AND c.nom = "transaction".categorie_bourso
+        AND (p.nom IS "transaction".categorie_parente_bourso OR (p.id IS NULL AND ("transaction".categorie_parente_bourso IS NULL OR "transaction".categorie_parente_bourso = c.nom)))
+    ) THEN 'bourso'
+    ELSE 'manual'
+  END
+WHERE category_id IS NOT NULL;
+-- Une catégorie retirée à la main (Bourso en proposait une) reste vide.
+UPDATE "transaction" SET category_source = 'manual'
+WHERE category_id IS NULL AND categorie_bourso IS NOT NULL AND categorie_bourso <> 'Non catégorisé';
 
 -- Règles : conditions (libellé, montant, compte) → catégorie. Priorité décroissante, puis la plus ancienne.
 ALTER TABLE rule ADD COLUMN nom TEXT;
