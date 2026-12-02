@@ -4,8 +4,8 @@
  */
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
-  ArrowDownUp, Check, ChevronLeft, ChevronRight, Download, Info, List, LogOut, Moon, Plus, SlidersHorizontal, Sun,
-  TriangleAlert, Upload, Wallet, X, type LucideIcon,
+  ArrowDownUp, ChartColumn, Check, ChevronLeft, ChevronRight, Download, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
+  Split, Sun, Tags, TriangleAlert, Upload, Wallet, X, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
 
@@ -16,7 +16,7 @@ export type TxType = 'normal' | 'transfert_interne' | 'reglement_carte' | 'contr
 const ICONS = {
   upload: Upload, x: X, alert: TriangleAlert, info: Info, check: Check, list: List, wallet: Wallet,
   settings: SlidersHorizontal, plus: Plus, download: Download, sort: ArrowDownUp, prev: ChevronLeft, next: ChevronRight,
-  logout: LogOut, sun: Sun, moon: Moon,
+  logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
 
@@ -211,6 +211,10 @@ export interface TransactionRow {
   label: string;
   raw?: string;
   category?: CategoryTagProps | null;
+  /** Nombre de parts quand la transaction est découpée (V2). */
+  parts?: number;
+  /** Catégorie suggérée par le LLM, à vérifier (V2). */
+  suggested?: boolean;
   account: string;
   card?: string | null;
   cents: number;
@@ -289,7 +293,23 @@ export function TransactionTable({ rows, onRowClick, totals, selectedId, columns
                   {cardInLabel && r.card ? <span className="bd-tx-sub">{r.card}</span> : null}
                 </td>
               ),
-              categorie: <td key="categorie">{neutral ? <span className="bd-tx-sub">—</span> : <CategoryTag {...(r.category || {})} />}</td>,
+              categorie: (
+                <td key="categorie">
+                  {neutral ? (
+                    <span className="bd-tx-sub">—</span>
+                  ) : r.parts ? (
+                    <span className="bd-cat">
+                      <Icon name="split" />
+                      Découpée en {r.parts} parts
+                    </span>
+                  ) : (
+                    <>
+                      <CategoryTag {...(r.category || {})} />
+                      {r.suggested ? <span className="bd-tx-sub">Suggérée, à vérifier</span> : null}
+                    </>
+                  )}
+                </td>
+              ),
               compte: (
                 <td key="compte">
                   {r.account}

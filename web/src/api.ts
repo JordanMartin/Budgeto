@@ -37,6 +37,9 @@ export interface Meta {
   categories: { id: number; parent_id: number | null; nom: string; couleur: string | null }[];
   contributeurs: string[];
   anomalies: number;
+  /** Transactions catégorisées par le LLM, à vérifier. */
+  aVerifier: number;
+  llm: boolean;
 }
 
 export interface Tx {
@@ -61,6 +64,9 @@ export interface Tx {
   sous_type: string | null;
   contributeur: string | null;
   type_manuel: number;
+  category_source: 'manual' | 'rule' | 'bourso' | 'llm' | null;
+  rule_id: number | null;
+  nb_parts: number;
   note: string | null;
   compte_nom: string;
   carte_last4: string | null;

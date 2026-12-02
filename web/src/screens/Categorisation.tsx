@@ -1,0 +1,406 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api';
+import type { ScreenProps } from '../App';
+import { navigate } from '../App';
+import { categoryLabel, categoryOptions, LABEL_OPS } from '../categories';
+import { Alert, Amount, Badge, Button, CategoryTag, Field, Panel, SelectField, Stat } from '../ds';
+import { formatCents, formatDate, parseCents } from '../format';
+import { useApi } from '../hooks';
+
+type Op = 'contient' | 'commence' | 'egal';
+interface Rule {
+  id: number;
+  nom: string | null;
+  priorite: number;
+  actif: boolean;
+  origine: 'manual' | 'correction' | 'llm';
+  conditions: { libelle?: { op: Op; valeur: string }; sens?: 'debit' | 'credit'; montantMin?: number; montantMax?: number; accountId?: number };
+  actions: { categoryId: number };
+  transactions: number;
+}
+interface LabelGroup {
+  libelle_brut: string;
+  nb: number;
+  total: number;
+  motif: string;
+  derniere: string;
+  category_id?: number | null;
+  categorie_nom?: string | null;
+  categorie_parent_nom?: string | null;
+  categorie_couleur?: string | null;
+}
+interface Overview {
+  llm: boolean;
+  modele: string;
+  compteurs: Record<string, number>;
+  inconnus: number;
+  aVerifier: LabelGroup[];
+  sansCategorie: LabelGroup[];
+}
+
+const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction', llm: 'Suggestion validée' };
+
+export function Categorisation({ meta, refreshMeta }: ScreenProps) {
+  const overview = useApi<Overview>('/api/categorisation');
+  const rules = useApi<Rule[]>('/api/rules');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; title: string; text?: string } | null>(null);
+  const [editing, setEditing] = useState<Partial<Rule> | null>(null);
+
+  const refresh = () => {
+    overview.reload();
+    rules.reload();
+    refreshMeta();
+  };
+
+  const runLlm = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const r = await api<{ envoyes: number; classes: number; restants: number }>('/api/categorisation/llm', { body: {} });
+      setNotice({
+        tone: 'success',
+        title: `${r.classes} libellé${r.classes > 1 ? 's' : ''} catégorisé${r.classes > 1 ? 's' : ''} sur ${r.envoyes}`,
+        text: 'Les suggestions sont à vérifier ci-dessous ; les valider crée une règle.' + (r.restants ? ` ${r.restants} libellés restent à envoyer.` : ''),
+      });
+      refresh();
+    } catch (e) {
+      setNotice({ tone: 'danger', title: 'Suggestion impossible', text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const c = overview.data?.compteurs ?? {};
+  const total = Object.values(c).reduce((s, n) => s + n, 0);
+
+  return (
+    <main className="main">
+      <header className="page-head">
+        <div className="page-head-text">
+          <h1 className="page-title">Catégorisation</h1>
+          <p className="page-sub">Règles d'abord, puis catégorie Bourso, puis suggestion du LLM pour les libellés inconnus. Une correction devient une règle.</p>
+        </div>
+        <div className="page-actions">
+          <Button icon="plus" onClick={() => setEditing({ priorite: 0, actif: true, conditions: { libelle: { op: 'contient', valeur: '' } }, actions: { categoryId: 0 } })}>
+            Nouvelle règle
+          </Button>
+          {overview.data?.llm ? (
+            <Button variant="primary" icon="sparkles" disabled={busy || !overview.data.inconnus} onClick={runLlm}>
+              {busy ? 'Envoi en cours…' : `Suggérer ${overview.data.inconnus} libellé${overview.data.inconnus > 1 ? 's' : ''} avec l'IA`}
+            </Button>
+          ) : null}
+        </div>
+      </header>
+
+      {overview.data && !overview.data.llm ? (
+        <Alert tone="info" title="Suggestions par LLM désactivées">
+          Définissez <code>ANTHROPIC_API_KEY</code> sur le service API pour proposer une catégorie aux libellés inconnus. Seuls les libellés bruts, numéros masqués, et le
+          sens débit ou crédit sont envoyés.
+        </Alert>
+      ) : null}
+      {notice ? (
+        <Alert tone={notice.tone} title={notice.title}>
+          {notice.text}
+        </Alert>
+      ) : null}
+
+      <div className="stats stats-5">
+        <Stat label="Par règle" value={<span className="amount-lg">{c.rule ?? 0}</span>} hint={pct(c.rule, total)} />
+        <Stat label="Catégorie Bourso" value={<span className="amount-lg">{c.bourso ?? 0}</span>} hint={pct(c.bourso, total)} />
+        <Stat label="Choisies à la main" value={<span className="amount-lg">{c.manual ?? 0}</span>} hint={pct(c.manual, total)} />
+        <Stat label="Suggérées, à vérifier" value={<span className="amount-lg">{c.llm ?? 0}</span>} hint={pct(c.llm, total)} />
+        <Stat label="Sans catégorie" value={<span className="amount-lg">{c.aucune ?? 0}</span>} hint={pct(c.aucune, total)} />
+      </div>
+
+      {editing ? (
+        <RuleEditor
+          rule={editing}
+          meta={meta}
+          onCancel={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            refresh();
+          }}
+        />
+      ) : null}
+
+      {overview.data?.aVerifier.length ? (
+        <Panel title="Suggestions à vérifier" subtitle={`Proposées par ${overview.data.modele}. Valider crée une règle sur le motif indiqué.`} flush>
+          <LabelTable groups={overview.data.aVerifier} meta={meta} action="Valider" onDone={refresh} suggested />
+        </Panel>
+      ) : null}
+
+      <Panel title="Libellés sans catégorie" subtitle="Les plus fréquents d'abord. Choisir une catégorie crée une règle." flush>
+        {overview.data?.sansCategorie.length ? (
+          <LabelTable groups={overview.data.sansCategorie} meta={meta} action="Créer la règle" onDone={refresh} />
+        ) : (
+          <div className="empty">
+            <p>Toutes les transactions ont une catégorie.</p>
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="Règles" subtitle="Appliquées dans l'ordre de priorité, la plus haute d'abord ; à priorité égale, la plus ancienne." flush>
+        {rules.data?.length ? (
+          <div className="bd-table-wrap">
+            <table className="bd-table simple-table">
+              <thead>
+                <tr>
+                  <th>Condition</th>
+                  <th>Catégorie</th>
+                  <th className="bd-num">Priorité</th>
+                  <th className="bd-num">Transactions</th>
+                  <th>Origine</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {rules.data.map((r) => {
+                  const cat = categoryLabel(meta, r.actions.categoryId);
+                  return (
+                    <tr key={r.id} className={r.actif ? undefined : 'row-off'}>
+                      <td>
+                        <RuleSummary rule={r} meta={meta} />
+                      </td>
+                      <td>
+                        <CategoryTag name={cat.name} parent={cat.parent} color={cat.color} />
+                      </td>
+                      <td className="bd-num">{r.priorite}</td>
+                      <td className="bd-num">
+                        {r.transactions ? (
+                          <button type="button" className="link-btn" onClick={() => navigate('transactions', { categories: String(r.actions.categoryId) })}>
+                            {r.transactions}
+                          </button>
+                        ) : (
+                          0
+                        )}
+                      </td>
+                      <td>
+                        {r.actif ? <Badge>{ORIGINES[r.origine]}</Badge> : <Badge tone="warning">Désactivée</Badge>}
+                      </td>
+                      <td className="bd-num">
+                        <span className="row row-end">
+                          <Button size="sm" variant="quiet" onClick={() => setEditing(r)}>
+                            Modifier
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="quiet"
+                            onClick={async () => {
+                              await api(`/api/rules/${r.id}`, { method: 'DELETE' });
+                              refresh();
+                            }}
+                          >
+                            Supprimer
+                          </Button>
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="empty">
+            <p>Aucune règle. Corrigez la catégorie d'une transaction ou classez un libellé ci-dessus pour en créer une.</p>
+          </div>
+        )}
+      </Panel>
+    </main>
+  );
+}
+
+const pct = (n: number | undefined, total: number) => (total ? `${Math.round(((n ?? 0) / total) * 100)} % des transactions` : undefined);
+
+function RuleSummary({ rule, meta }: { rule: Pick<Rule, 'conditions' | 'nom'>; meta: ScreenProps['meta'] }) {
+  const c = rule.conditions;
+  const parts: string[] = [];
+  if (c.sens) parts.push(c.sens === 'debit' ? 'débit' : 'crédit');
+  if (c.montantMin != null || c.montantMax != null)
+    parts.push(
+      c.montantMin != null && c.montantMax != null
+        ? `de ${formatCents(c.montantMin)} à ${formatCents(c.montantMax)}`
+        : c.montantMin != null
+          ? `≥ ${formatCents(c.montantMin)}`
+          : `≤ ${formatCents(c.montantMax!)}`,
+    );
+  if (c.accountId != null) parts.push(meta?.accounts.find((a) => a.id === c.accountId)?.nom ?? 'compte inconnu');
+  return (
+    <span className="stack" style={{ gap: 2 }}>
+      {rule.nom ? <strong>{rule.nom}</strong> : null}
+      {c.libelle ? (
+        <span>
+          <span className="muted">Libellé {LABEL_OPS.find((o) => o.value === c.libelle!.op)?.label} </span>
+          <span className="raw raw-ink">{c.libelle.valeur}</span>
+        </span>
+      ) : null}
+      {parts.length ? <span className="caption">{parts.join(' · ')}</span> : null}
+    </span>
+  );
+}
+
+/** Libellés groupés : choisir une catégorie et un motif, puis créer la règle. */
+function LabelTable({ groups, meta, action, onDone, suggested }: { groups: LabelGroup[]; meta: ScreenProps['meta']; action: string; onDone: () => void; suggested?: boolean }) {
+  return (
+    <div className="bd-table-wrap">
+      <table className="bd-table simple-table label-table">
+        <thead>
+          <tr>
+            <th>Libellé brut</th>
+            <th className="bd-num">Opérations</th>
+            <th>Motif de la règle</th>
+            <th>Catégorie</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((g) => (
+            <LabelRow key={`${g.libelle_brut}-${g.category_id ?? ''}`} g={g} meta={meta} action={action} onDone={onDone} suggested={suggested} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function LabelRow({ g, meta, action, onDone, suggested }: { g: LabelGroup; meta: ScreenProps['meta']; action: string; onDone: () => void; suggested?: boolean }) {
+  const [category, setCategory] = useState(g.category_id ? String(g.category_id) : '');
+  const [motif, setMotif] = useState(g.motif);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setError(null);
+    try {
+      if (suggested) await api('/api/categorisation/valider', { body: { libelle: g.libelle_brut, category_id: Number(category), valeur: motif } });
+      else await api('/api/rules', { body: { conditions: { libelle: { op: 'contient', valeur: motif } }, actions: { categoryId: Number(category) } } });
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <tr>
+      <td>
+        <span className="stack" style={{ gap: 2 }}>
+          <span className="raw">{g.libelle_brut}</span>
+          <span className="caption">Dernière le {formatDate(g.derniere)}</span>
+        </span>
+      </td>
+      <td className="bd-num">
+        <span className="stack" style={{ gap: 2, alignItems: 'flex-end' }}>
+          <span>{g.nb}</span>
+          <Amount cents={g.total} />
+        </span>
+      </td>
+      <td>
+        <input className="bd-input raw-input" aria-label="Motif de la règle" value={motif} onChange={(e) => setMotif(e.target.value)} />
+        {error ? <span className="error-text caption">{error}</span> : null}
+      </td>
+      <td>
+        <select className="bd-input" aria-label="Catégorie" value={category} onChange={(e) => setCategory(e.target.value)}>
+          {categoryOptions(meta, 'Choisir…').map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </td>
+      <td className="bd-num">
+        <Button size="sm" variant={suggested ? 'primary' : 'secondary'} disabled={!category || !motif.trim()} onClick={save}>
+          {action}
+        </Button>
+      </td>
+    </tr>
+  );
+}
+
+/** Formulaire d'une règle, avec le nombre de transactions concernées avant d'enregistrer. */
+function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; meta: ScreenProps['meta']; onCancel: () => void; onSaved: () => void }) {
+  const c = rule.conditions ?? {};
+  const [nom, setNom] = useState(rule.nom ?? '');
+  const [op, setOp] = useState<Op>(c.libelle?.op ?? 'contient');
+  const [valeur, setValeur] = useState(c.libelle?.valeur ?? '');
+  const [sens, setSens] = useState(c.sens ?? '');
+  const [min, setMin] = useState(c.montantMin != null ? String(c.montantMin / 100) : '');
+  const [max, setMax] = useState(c.montantMax != null ? String(c.montantMax / 100) : '');
+  const [accountId, setAccountId] = useState(c.accountId != null ? String(c.accountId) : '');
+  const [category, setCategory] = useState(rule.actions?.categoryId ? String(rule.actions.categoryId) : '');
+  const [priorite, setPriorite] = useState(String(rule.priorite ?? 0));
+  const [actif, setActif] = useState(rule.actif ?? true);
+  const [preview, setPreview] = useState<{ total: number; manuelles: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const conditions = () => {
+    const out: Rule['conditions'] = {};
+    if (valeur.trim()) out.libelle = { op, valeur: valeur.trim() };
+    if (sens) out.sens = sens as 'debit' | 'credit';
+    const a = min ? parseCents(min) : null;
+    const b = max ? parseCents(max) : null;
+    if (a != null) out.montantMin = Math.abs(a);
+    if (b != null) out.montantMax = Math.abs(b);
+    if (accountId) out.accountId = Number(accountId);
+    return out;
+  };
+
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      const cond = conditions();
+      if (!cond.libelle && cond.accountId == null) return setPreview(null);
+      setPreview(await api('/api/rules/preview', { body: { conditions: cond } }));
+    }, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [op, valeur, sens, min, max, accountId]);
+
+  const save = async () => {
+    setError(null);
+    const body = { nom: nom.trim() || null, priorite: Number(priorite) || 0, actif, conditions: conditions(), actions: { categoryId: Number(category) } };
+    try {
+      if (rule.id) await api(`/api/rules/${rule.id}`, { method: 'PATCH', body });
+      else await api('/api/rules', { body });
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const accounts = meta?.accounts.filter((a) => a.nature === 'imported') ?? [];
+  return (
+    <Panel title={rule.id ? 'Modifier la règle' : 'Nouvelle règle'}>
+      <div className="stack">
+        <div className="form-grid">
+          <SelectField label="Libellé brut" options={LABEL_OPS} value={op} onChange={(e) => setOp(e.target.value as Op)} />
+          <Field label="Motif" className="span-2" value={valeur} onChange={(e) => setValeur(e.target.value)} placeholder="CARREFOUR" hint="Sans casse ni accents." />
+          <SelectField label="Catégorie" options={categoryOptions(meta, 'Choisir…')} value={category} onChange={(e) => setCategory(e.target.value)} />
+        </div>
+        <div className="form-grid">
+          <SelectField label="Sens" options={[{ value: '', label: 'Débit ou crédit' }, { value: 'debit', label: 'Débit' }, { value: 'credit', label: 'Crédit' }]} value={sens} onChange={(e) => setSens(e.target.value)} />
+          <Field label="Montant minimum" amount inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} placeholder="—" />
+          <Field label="Montant maximum" amount inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} placeholder="—" />
+          <SelectField label="Compte" options={[{ value: '', label: 'Tous les comptes' }, ...accounts.map((a) => ({ value: String(a.id), label: a.nom }))]} value={accountId} onChange={(e) => setAccountId(e.target.value)} />
+          <Field label="Priorité" type="number" value={priorite} onChange={(e) => setPriorite(e.target.value)} hint="La plus haute passe d'abord." />
+          <Field label="Nom (facultatif)" value={nom} onChange={(e) => setNom(e.target.value)} />
+        </div>
+        <label className="row">
+          <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} /> Règle active
+        </label>
+        {preview ? (
+          <p className="muted">
+            S'applique à {preview.total} transaction{preview.total > 1 ? 's' : ''}
+            {preview.manuelles ? `, dont ${preview.manuelles} catégorisée${preview.manuelles > 1 ? 's' : ''} à la main qui ne changeront pas` : ''}.
+          </p>
+        ) : null}
+        {error ? <p className="error-text">{error}</p> : null}
+        <div className="row row-end">
+          <Button variant="quiet" onClick={onCancel}>
+            Annuler
+          </Button>
+          <Button variant="primary" disabled={!category} onClick={save}>
+            Enregistrer la règle
+          </Button>
+        </div>
+      </div>
+    </Panel>
+  );
+}
