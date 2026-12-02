@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { cancelImport, commitImport, previewImport } from '../src/domain/importer.js';
 import { anomalies, listTransactions } from '../src/domain/queries.js';
 import { buildDiagnostic, maskLabel } from '../src/domain/diagnostic.js';
+import { pairTransfers } from '../src/domain/matching.js';
 import { createAccount, createCard, csvBrut, csvLivret, memoryDb, type Line } from './helpers.js';
 
 const PERSO = '00040000001';
@@ -238,26 +239,27 @@ describe('transferts et contributions', () => {
 });
 
 describe('contrôle des soldes', () => {
-  it('recalcule les soldes en date de valeur et signale un écart', () => {
+  it('lit le solde Bourso à la date de valeur, opérations cumulées par date d’opération', () => {
     const db = memoryDb();
     createAccount(db, { numero: PERSO, nom: 'Compte perso' });
+    // Cas réel : un virement passé le lundi 30 avec valeur au samedi 28 porte le solde du 28, sans lui-même.
     const lines: Line[] = [
+      { op: '2026-12-01', lib: 'PRLV FREE', amount: -1000, num: PERSO, compte: 'BoursoBank', solde: 157000 },
+      { op: '2026-11-30', val: '2026-11-28', lib: 'VIR INST JORDAN', amount: 60000, num: PERSO, compte: 'BoursoBank', solde: 98000 },
+      { op: '2026-11-27', lib: 'PRLV EDF', amount: -2000, num: PERSO, compte: 'BoursoBank', solde: 98000 },
       { op: '2026-11-25', lib: 'OUVERTURE', amount: 100000, num: PERSO, compte: 'BoursoBank', solde: 100000 },
-      // Virement du 27 avec valeur au 26 : compte dès le 26.
-      { op: '2026-11-27', val: '2026-11-26', lib: 'VIR RECU', amount: 5000, num: PERSO, compte: 'BoursoBank', solde: 103000 },
-      { op: '2026-11-26', lib: 'PRLV EDF', amount: -2000, num: PERSO, compte: 'BoursoBank', solde: 103000 },
-      { op: '2026-11-28', lib: 'PRLV FREE', amount: -1000, num: PERSO, compte: 'BoursoBank', solde: 102000 },
     ];
     commitImport(db, [{ name: 'perso.csv', content: csvBrut(lines) }]);
     expect(anomalies(db, '2026-12-02').filter((a) => a.kind === 'ecart_solde')).toEqual([]);
+    expect(db.prepare("SELECT date, montant FROM balance_snapshot WHERE date = '2026-11-28'").get()).toEqual({ date: '2026-11-28', montant: 98000 });
 
     const db2 = memoryDb();
     createAccount(db2, { numero: PERSO, nom: 'Compte perso' });
-    const missing = lines.map((l) => (l.lib === 'PRLV FREE' ? { ...l, solde: 101000 } : l));
+    const missing = lines.map((l) => (l.lib === 'PRLV FREE' ? { ...l, solde: 156000 } : l));
     commitImport(db2, [{ name: 'perso.csv', content: csvBrut(missing) }]);
     const gaps = anomalies(db2, '2026-12-02').filter((a) => a.kind === 'ecart_solde');
     expect(gaps).toHaveLength(1);
-    expect(gaps[0].data).toMatchObject({ date: '2026-11-28', attendu: 101000, calcule: 102000, ecart: -1000 });
+    expect(gaps[0].data).toMatchObject({ date: '2026-12-01', attendu: 156000, calcule: 157000, ecart: -1000 });
   });
 
   it('exporte un diagnostic avec la trace du solde et les lignes du fichier', () => {
@@ -271,11 +273,47 @@ describe('contrôle des soldes', () => {
     const diag = buildDiagnostic(db, { ref: '2026-12-02', masquerLibelles: true });
     expect(diag.resume.par_type).toEqual({ ecart_solde: 1 });
     const ctx = diag.anomalies[0].contexte as any;
-    expect(ctx.trace).toMatchObject([{ date: '2026-11-25', ecart_date_valeur: 0 }, { date: '2026-11-28', solde_csv: 98000, calcule_date_valeur: 99000, ecart_date_valeur: -1000 }]);
+    expect(ctx.trace).toMatchObject([{ date: '2026-11-25', ecart: 0 }, { date: '2026-11-28', solde_csv: 98000, calcule: 99000, ecart: -1000 }]);
     const free = ctx.operations.find((o: any) => o.montant === -1000);
     expect(free).toMatchObject({ solde_csv: 98000, rang_fichier: 1 });
     expect(free.libelle_brut).toBe('PRLV F••• M••••• …9012');
     expect(diag.comptes[0].numero).toBe('…0001');
     expect(maskLabel('CARTE 02/07/26 BOULANGERIE CB*9211')).toBe('CARTE 02/07/26 B•••••• CB*9211');
+  });
+
+  describe('appariement des virements (cas réels du 2026-12-02)', () => {
+    const t = (id: number, accountId: number, dateOp: string, montant: number, libelle: string) => ({ id, accountId, dateOp, montant, libelle });
+    it('ignore un prélèvement du même montant', () => {
+      const r = pairTransfers([
+        t(1, 1, '2026-05-15', -10000, 'VIR Regularisation du compte BoursoBank'),
+        t(2, 1, '2026-05-15', -10000, 'PRLV SEPA ASSOCIATION'),
+        t(3, 2, '2026-05-15', 10000, 'VIR Regularisation du compte BoursoBank'),
+      ]);
+      expect(r).toEqual({ pairs: [{ outId: 1, inId: 3 }], ambiguous: [] });
+    });
+    it('préfère le même libellé, même tronqué, puis la date la plus proche', () => {
+      const r = pairTransfers([
+        t(1, 3, '2025-07-15', -20000, 'VIR Regularisation du compte BoursoBank'),
+        t(2, 3, '2025-07-14', -20000, 'VIR Virement interne depuis LIVRET DD'),
+        t(3, 1, '2025-07-15', 20000, 'VIR Regularisation du compte BoursoBank'),
+        t(4, 1, '2025-07-14', 20000, 'VIR Virement interne depuis LIVRET D'),
+        t(5, 1, '2025-11-03', -50000, 'VIR Regularisation du compte BoursoBank'),
+        t(6, 1, '2025-11-05', -50000, 'VIR Regularisation du compte BoursoBank'),
+        t(7, 2, '2025-11-05', 50000, 'VIR Regularisation du compte BoursoBank'),
+        t(8, 2, '2025-11-03', 50000, 'VIR Regularisation du compte BoursoBank'),
+      ]);
+      expect(r.ambiguous).toEqual([]);
+      expect(r.pairs).toEqual(expect.arrayContaining([{ outId: 1, inId: 3 }, { outId: 2, inId: 4 }, { outId: 5, inId: 8 }, { outId: 6, inId: 7 }]));
+    });
+    it('apparie deux virements identiques du livret vers deux comptes', () => {
+      const r = pairTransfers([
+        t(1, 3, '2025-06-02', -100000, 'VIR Virement interne depuis LIVRET DD'),
+        t(2, 3, '2025-06-02', -100000, 'VIR Virement interne depuis LIVRET DD'),
+        t(3, 1, '2025-06-02', 100000, 'VIR Virement interne depuis LIVRET D'),
+        t(4, 2, '2025-06-02', 100000, 'VIR Virement interne depuis LIVRET D'),
+      ]);
+      expect(r.ambiguous).toEqual([]);
+      expect(r.pairs).toHaveLength(2);
+    });
   });
 });

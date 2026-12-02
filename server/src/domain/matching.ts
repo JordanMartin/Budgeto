@@ -86,6 +86,7 @@ export interface TransferCandidate {
   accountId: number;
   dateOp: string;
   montant: number;
+  libelle?: string;
 }
 export interface TransferPairing {
   pairs: { outId: number; inId: number }[];
@@ -99,29 +100,94 @@ export function daysBetween(a: string, b: string): number {
   return Math.abs(Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86_400_000;
 }
 
+/** Libellés qui ne sont jamais un virement entre comptes : prélèvement, carte, retrait, chèque. */
+const NOT_TRANSFER = /^\s*(PRLV|CARTE|AVOIR|RETRAIT|CHQ|CHEQUE|REMISE)\b/i;
+
+const norm = (s: string | undefined) => (s ?? '').toUpperCase().replace(/\s+/g, ' ').trim();
+
+/** Bourso reprend le même libellé des deux côtés d'un virement interne, parfois tronqué d'un côté. */
+export function sameTransferLabel(a: string | undefined, b: string | undefined): boolean {
+  const x = norm(a);
+  const y = norm(b);
+  if (!x || !y) return false;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.length >= 8 && long.startsWith(short);
+}
+
 /**
- * Appariement : même montant opposé, dates à ±3 jours, comptes différents.
- * Une paire n'est retenue automatiquement que si chaque côté n'a qu'un seul candidat.
+ * Appariement : même montant opposé, dates à ±3 jours, comptes différents, hors prélèvements
+ * et opérations carte. Entre plusieurs candidats, on préfère le même libellé puis, entre libellés
+ * identiques, la date la plus proche ; une paire est retenue quand chacun est le meilleur choix de l'autre. Des
+ * opérations indiscernables (même compte, date, montant et libellé) sont interchangeables :
+ * on les apparie dans l'ordre. Le reste est signalé comme ambigu.
  */
 export function pairTransfers(txs: TransferCandidate[]): TransferPairing {
-  const outs = txs.filter((t) => t.montant < 0);
-  const ins = txs.filter((t) => t.montant > 0);
-  const candidatesOf = new Map<number, TransferCandidate[]>();
-  const reverse = new Map<number, TransferCandidate[]>();
+  const usable = txs.filter((t) => !NOT_TRANSFER.test(t.libelle ?? ''));
+  const outs = usable.filter((t) => t.montant < 0);
+  const ins = usable.filter((t) => t.montant > 0);
+  const cand = new Map<number, TransferCandidate[]>();
+  const rev = new Map<number, TransferCandidate[]>();
   for (const o of outs) {
-    const c = ins.filter(
-      (i) => i.montant === -o.montant && i.accountId !== o.accountId && daysBetween(i.dateOp, o.dateOp) <= TRANSFER_WINDOW_DAYS,
-    );
-    candidatesOf.set(o.id, c);
-    for (const i of c) reverse.set(i.id, [...(reverse.get(i.id) ?? []), o]);
+    const c = ins.filter((i) => i.montant === -o.montant && i.accountId !== o.accountId && daysBetween(i.dateOp, o.dateOp) <= TRANSFER_WINDOW_DAYS);
+    cand.set(o.id, c);
+    for (const i of c) rev.set(i.id, [...(rev.get(i.id) ?? []), o]);
   }
+  // Coût d'une paire : la date ne départage que des libellés identiques ; sans libellé commun,
+  // tous les candidats se valent et il faut un candidat unique (sinon : ambigu, on ne devine pas).
+  const cost = (o: TransferCandidate, i: TransferCandidate) => (sameTransferLabel(o.libelle, i.libelle) ? daysBetween(o.dateOp, i.dateOp) : 10);
+  const twin = (a: TransferCandidate, b: TransferCandidate) => a.accountId === b.accountId && a.dateOp === b.dateOp && a.montant === b.montant && norm(a.libelle) === norm(b.libelle);
+
+  const takenOut = new Set<number>();
+  const takenIn = new Set<number>();
   const pairs: TransferPairing['pairs'] = [];
+  const best = <T extends TransferCandidate>(from: TransferCandidate, list: T[], taken: Set<number>, c: (x: T) => number): T | null => {
+    const open = list.filter((x) => !taken.has(x.id));
+    if (open.length === 0) return null;
+    const min = Math.min(...open.map(c));
+    const top = open.filter((x) => c(x) === min);
+    // Plusieurs ex aequo : acceptable seulement s'ils sont indiscernables.
+    return top.every((x) => twin(x, top[0])) ? top[0] : null;
+  };
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const o of outs) {
+      if (takenOut.has(o.id)) continue;
+      const i = best(o, cand.get(o.id)!, takenIn, (x) => cost(o, x));
+      if (!i) continue;
+      const back = best(i, rev.get(i.id)!, takenOut, (x) => cost(x, i));
+      if (!back || !twin(back, o)) continue;
+      pairs.push({ outId: o.id, inId: i.id });
+      takenOut.add(o.id);
+      takenIn.add(i.id);
+      changed = true;
+    }
+  }
+  // Sorties jumelles (ex. deux virements identiques du livret vers deux comptes) : si leurs
+  // meilleurs candidats sont exactement autant de crédits qui ne visent qu'elles, l'ordre importe peu.
+  for (const o of outs) {
+    if (takenOut.has(o.id)) continue;
+    const group = outs.filter((x) => !takenOut.has(x.id) && twin(x, o));
+    const open = cand.get(o.id)!.filter((i) => !takenIn.has(i.id));
+    if (open.length === 0) continue;
+    const min = Math.min(...open.map((i) => cost(o, i)));
+    const top = open.filter((i) => cost(o, i) === min);
+    const closed = top.every((i) => {
+      const rivals = rev.get(i.id)!.filter((x) => !takenOut.has(x.id));
+      const m = Math.min(...rivals.map((x) => cost(x, i)));
+      return rivals.filter((x) => cost(x, i) === m).every((x) => twin(x, o));
+    });
+    if (min >= 10 || top.length !== group.length || !closed) continue;
+    group.forEach((g, k) => {
+      pairs.push({ outId: g.id, inId: top[k].id });
+      takenOut.add(g.id);
+      takenIn.add(top[k].id);
+    });
+  }
   const ambiguous: TransferPairing['ambiguous'] = [];
   for (const o of outs) {
-    const c = candidatesOf.get(o.id)!;
-    if (c.length === 0) continue;
-    if (c.length === 1 && (reverse.get(c[0].id) ?? []).length === 1) pairs.push({ outId: o.id, inId: c[0].id });
-    else ambiguous.push({ outId: o.id, inIds: c.map((i) => i.id) });
+    if (takenOut.has(o.id)) continue;
+    const c = cand.get(o.id)!.filter((i) => !takenIn.has(i.id));
+    if (c.length) ambiguous.push({ outId: o.id, inIds: c.map((i) => i.id) });
   }
   return { pairs, ambiguous };
 }
@@ -131,7 +197,8 @@ export function pairTransfers(txs: TransferCandidate[]): TransferPairing {
 // ---------------------------------------------------------------------------
 
 export interface BalanceTx {
-  dateValeur: string;
+  /** Date d'opération. */
+  dateOp: string;
   montant: number;
 }
 export interface BalancePoint {
@@ -145,15 +212,17 @@ export interface BalanceGap {
 }
 
 /**
- * Bourso calcule le solde en date de valeur : un virement du 27 avec valeur au 26
- * compte dès le 26. On recalcule le solde de fin de journée à chaque date connue,
- * ancré sur le plus ancien solde fourni, et on signale tout écart.
+ * La colonne solde d'une ligne Bourso est le solde en fin de journée à la date de
+ * valeur de la ligne, les opérations étant comptées par date d'opération : un virement
+ * passé le lundi avec valeur au samedi porte le solde du samedi, sans lui-même.
+ * Les soldes sont donc enregistrés à la date de valeur et recalculés ici en cumulant
+ * les opérations par date d'opération, ancrés sur le plus ancien solde fourni.
+ * Vérifié sur 4 comptes réels (2022-2026) le 2026-12-02.
  */
 export function checkBalances(txs: BalanceTx[], snapshots: BalancePoint[]): BalanceGap[] {
   if (snapshots.length === 0) return [];
   const snaps = [...snapshots].sort((a, b) => a.date.localeCompare(b.date));
-  const sorted = [...txs].sort((a, b) => a.dateValeur.localeCompare(b.dateValeur));
-  const sumUpTo = (d: string) => sorted.reduce((s, t) => (t.dateValeur <= d ? s + t.montant : s), 0);
+  const sumUpTo = (d: string) => txs.reduce((s, t) => (t.dateOp <= d ? s + t.montant : s), 0);
   const anchor = snaps[0].montant - sumUpTo(snaps[0].date);
   // Un écart se propage à toutes les dates suivantes : on ne signale que la date où il
   // apparaît (ou change de montant), pour pointer l'opération manquante.

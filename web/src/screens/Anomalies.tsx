@@ -64,7 +64,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             title={`Écart de solde sur le ${d.compte.toLowerCase().replace(/^compte /, 'compte ')} au ${formatDate(d.date)}`}
             action={<Button size="sm" onClick={() => navigate('transactions', { accounts: String(d.accountId), from: addDays(d.date, -10), to: d.date, types: 'normal,contribution,transfert_interne,reglement_carte' })}>Voir les opérations</Button>}
           >
-            Solde recalculé en date de valeur : {formatCents(d.calcule)}. Bourso indique {formatCents(d.attendu)}, soit {formatCents(Math.abs(d.ecart))} d’écart. Une opération manque peut-être dans l’export.
+            Solde recalculé : {formatCents(d.calcule)}. Bourso indique {formatCents(d.attendu)}, soit {formatCents(Math.abs(d.ecart))} d’écart. Une opération manque peut-être dans l’export.
           </Alert>
         );
       case 'reglement_non_rapproche':
@@ -125,7 +125,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
         <Panel title="Diagnostic" subtitle="Un fichier avec chaque anomalie et les données qui l’expliquent">
           <div className="stack">
             <p className="muted" style={{ margin: 0 }}>
-              Pour chaque anomalie ouverte : les opérations voisines avec le solde de leur ligne dans le fichier, le solde recalculé en date de valeur et en date d’opération,
+              Pour chaque anomalie ouverte : les opérations voisines avec le solde de leur ligne dans le fichier, le solde recalculé à chaque date,
               les opérations carte autour d’un règlement et les candidats d’un transfert. Les numéros de compte, de carte et les IBAN sont toujours réduits à leurs 4 derniers chiffres.
             </p>
             <label className="row" style={{ gap: 8 }}>

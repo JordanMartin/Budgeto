@@ -111,13 +111,13 @@ export function buildDiagnostic(db: DB, opts: DiagnosticOptions = {}) {
         const trace = snaps.map((s) => {
           const parValeur = a0.montant - sum(valeur, a0.date) + sum(valeur, s.date);
           const parOperation = a0.montant - sum(operation, a0.date) + sum(operation, s.date);
-          return { date: s.date, solde_csv: s.montant, calcule_date_valeur: parValeur, ecart_date_valeur: s.montant - parValeur, calcule_date_operation: parOperation, ecart_date_operation: s.montant - parOperation };
+          return { date: s.date, solde_csv: s.montant, calcule: parOperation, ecart: s.montant - parOperation, calcule_date_valeur: parValeur, ecart_date_valeur: s.montant - parValeur };
         });
         const i = snaps.findIndex((s) => s.date === d.date);
         const from = addDays(snaps[Math.max(0, i - 1)]?.date ?? d.date, -7);
         const to = addDays(d.date, 7);
         return {
-          explication: 'trace : solde CSV et soldes recalculés en date de valeur et en date d’opération, ancrés sur le premier solde. operations : opérations du compte (hors carte) autour de l’écart, avec le solde de leur ligne dans le fichier.',
+          explication: 'trace : solde CSV (à la date de valeur des lignes) et solde recalculé en cumulant par date d’opération (calcule, convention Bourso) ou par date de valeur (calcule_date_valeur), ancrés sur le premier solde. operations : opérations du compte (hors carte) autour de l’écart, avec le solde de leur ligne dans le fichier.',
           fenetre: { du: from, au: to },
           trace,
           operations: (txSql('account_id = ? AND card_id IS NULL AND (date_op BETWEEN ? AND ? OR date_valeur BETWEEN ? AND ?)').all(d.accountId, from, to, from, to) as TxRow[]).map(tx),
@@ -174,7 +174,7 @@ export function buildDiagnostic(db: DB, opts: DiagnosticOptions = {}) {
     date_reference: ref,
     libelles_masques: !!opts.masquerLibelles,
     resume: { total: list.length, ouvertes: list.filter((a) => a.tone !== 'success').length, par_type: parType },
-    parametres: { fenetre_transfert_jours: TRANSFER_WINDOW_DAYS, controle_solde: 'date de valeur, ancré sur le premier solde CSV' },
+    parametres: { fenetre_transfert_jours: TRANSFER_WINDOW_DAYS, controle_solde: 'solde CSV à la date de valeur, opérations cumulées par date d’opération, ancré sur le premier solde' },
     comptes,
     cartes,
     imports,

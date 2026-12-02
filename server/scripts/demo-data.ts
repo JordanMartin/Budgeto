@@ -102,11 +102,11 @@ for (let d = start; d <= end; d = add(d, 1)) {
   }
 }
 
-/** Solde de fin de journée en date de valeur, comme Bourso. */
+/** Comme Bourso : solde à la date de valeur de la ligne, opérations cumulées par date d'opération. */
 function withBalances(lines: (Line & { val: string })[], opening: number): Line[] {
   const own = lines.filter((l) => !/\*{4}/.test(l.num));
   return lines
-    .map((l) => ({ ...l, solde: /\*{4}/.test(l.num) ? 0 : opening + own.filter((o) => o.val <= l.op).reduce((s, o) => s + o.amount, 0) }))
+    .map((l) => ({ ...l, solde: /\*{4}/.test(l.num) ? 0 : opening + own.filter((o) => o.op <= l.val).reduce((s, o) => s + o.amount, 0) }))
     .sort((a, b) => b.op.localeCompare(a.op));
 }
 

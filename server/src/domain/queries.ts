@@ -212,12 +212,12 @@ export interface Anomaly {
 export function anomalies(db: DB, ref = today()): Anomaly[] {
   const out: Anomaly[] = [];
 
-  // Écarts de solde (en date de valeur) sur les comptes importés.
+  // Écarts de solde sur les comptes importés (voir checkBalances pour la convention Bourso).
   const imported = db.prepare("SELECT id, nom FROM account WHERE nature = 'imported'").all() as { id: number; nom: string }[];
   for (const a of imported) {
     const txs = db
-      .prepare('SELECT COALESCE(date_valeur, date_op) AS dateValeur, montant FROM "transaction" WHERE account_id = ? AND card_id IS NULL')
-      .all(a.id) as { dateValeur: string; montant: number }[];
+      .prepare('SELECT date_op AS dateOp, montant FROM "transaction" WHERE account_id = ? AND card_id IS NULL')
+      .all(a.id) as { dateOp: string; montant: number }[];
     const snaps = db.prepare("SELECT date, montant FROM balance_snapshot WHERE account_id = ? AND source = 'csv'").all(a.id) as {
       date: string; montant: number;
     }[];
@@ -249,7 +249,7 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
       FROM "transaction" t JOIN account a ON a.id = t.account_id WHERE t.card_id IS NULL AND t.type IN ('normal', 'contribution') AND t.type_manuel = 0`)
     .all() as { id: number; accountId: number; dateOp: string; montant: number; libelle_brut: string; compte: string }[];
   const byId = new Map(remaining.map((r) => [r.id, r]));
-  for (const amb of pairTransfers(remaining).ambiguous) {
+  for (const amb of pairTransfers(remaining.map((r) => ({ ...r, libelle: r.libelle_brut }))).ambiguous) {
     const o = byId.get(amb.outId)!;
     out.push({
       id: `transfert-${amb.outId}`,

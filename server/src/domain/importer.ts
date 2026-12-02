@@ -176,7 +176,8 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
           accId = c.account_id;
         } else {
           accId = accountId.get(r.numero) as number;
-          if (r.solde !== null) upsertSnapshot.run(accId, r.dateOp, r.solde, batch);
+          // Le solde de la ligne est celui de sa date de valeur (voir checkBalances).
+          if (r.solde !== null) upsertSnapshot.run(accId, r.dateValeur ?? r.dateOp, r.solde, batch);
         }
         if (!a.isNew[i]) return;
         const categoryId = r.categorie ? ensureCategory(db, r.categorieParente, r.categorie) : null;

@@ -101,7 +101,7 @@ export function reconcile(db: DB): void {
     // 4. Appariement automatique entre comptes suivis (hors opérations carte).
     const candidates = all
       .filter((t) => !t.card_id && !neutral.has(t.id) && t.type_manuel === 0)
-      .map((t) => ({ id: t.id, accountId: t.account_id, dateOp: t.date_op, montant: t.montant }));
+      .map((t) => ({ id: t.id, accountId: t.account_id, dateOp: t.date_op, montant: t.montant, libelle: t.libelle_brut }));
     const insertLink = db.prepare('INSERT INTO transfer_link (tx_out_id, tx_in_id, external_account_id, confirme) VALUES (?, ?, ?, 0)');
     for (const p of pairTransfers(candidates).pairs) {
       insertLink.run(p.outId, p.inId, null);
