@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cancelImport, commitImport, previewImport } from '../src/domain/importer.js';
 import { anomalies, listTransactions } from '../src/domain/queries.js';
+import { buildDiagnostic, maskLabel } from '../src/domain/diagnostic.js';
 import { createAccount, createCard, csvBrut, csvLivret, memoryDb, type Line } from './helpers.js';
 
 const PERSO = '00040000001';
@@ -132,6 +133,9 @@ describe('débit différé', () => {
     const a = anomalies(db, '2026-12-02').filter((x) => x.kind === 'reglement_non_rapproche');
     expect(a).toHaveLength(1);
     expect(a[0].data).toMatchObject({ last4: '6565', montant: -23989 });
+    const ctx = buildDiagnostic(db, { ref: '2026-12-02' }).anomalies.find((x) => x.kind === 'reglement_non_rapproche')!.contexte as any;
+    expect(ctx.reglement.montant).toBe(-23989);
+    expect(ctx.operations_carte).toMatchObject([{ montant: -5000, settlement_id: null }]);
   });
 
   it('accepte des opérations orphelines en début d’historique puis rapproche les cycles suivants', () => {
@@ -214,6 +218,8 @@ describe('transferts et contributions', () => {
     const a = anomalies(db, '2026-12-02').filter((x) => x.kind === 'transfert_ambigu');
     expect(a).toHaveLength(1);
     expect((a[0].data.candidats as unknown[]).length).toBe(2);
+    const ctx = buildDiagnostic(db, { ref: '2026-12-02' }).anomalies.find((x) => x.kind === 'transfert_ambigu')!.contexte as any;
+    expect(ctx.operations).toHaveLength(3);
   });
 
   it('reconnaît les contributions de la conjointe par règle de libellé', () => {
@@ -253,5 +259,23 @@ describe('contrôle des soldes', () => {
     expect(gaps).toHaveLength(1);
     expect(gaps[0].data).toMatchObject({ date: '2026-11-28', attendu: 101000, calcule: 102000, ecart: -1000 });
   });
-});
 
+  it('exporte un diagnostic avec la trace du solde et les lignes du fichier', () => {
+    const db = memoryDb();
+    createAccount(db, { numero: PERSO, nom: 'Compte perso' });
+    const lines: Line[] = [
+      { op: '2026-11-25', lib: 'OUVERTURE', amount: 100000, num: PERSO, compte: 'BoursoBank', solde: 100000 },
+      { op: '2026-11-28', lib: 'PRLV FREE MOBILE 123456789012', amount: -1000, num: PERSO, compte: 'BoursoBank', solde: 98000 },
+    ];
+    commitImport(db, [{ name: 'perso.csv', content: csvBrut(lines) }]);
+    const diag = buildDiagnostic(db, { ref: '2026-12-02', masquerLibelles: true });
+    expect(diag.resume.par_type).toEqual({ ecart_solde: 1 });
+    const ctx = diag.anomalies[0].contexte as any;
+    expect(ctx.trace).toMatchObject([{ date: '2026-11-25', ecart_date_valeur: 0 }, { date: '2026-11-28', solde_csv: 98000, calcule_date_valeur: 99000, ecart_date_valeur: -1000 }]);
+    const free = ctx.operations.find((o: any) => o.montant === -1000);
+    expect(free).toMatchObject({ solde_csv: 98000, rang_fichier: 1 });
+    expect(free.libelle_brut).toBe('PRLV F••• M••••• …9012');
+    expect(diag.comptes[0].numero).toBe('…0001');
+    expect(maskLabel('CARTE 02/07/26 BOULANGERIE CB*9211')).toBe('CARTE 02/07/26 B•••••• CB*9211');
+  });
+});

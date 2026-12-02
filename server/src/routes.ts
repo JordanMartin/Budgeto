@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { DB } from './db.js';
 import { cancelImport, commitImport, ImportError, previewImport, type UploadedFile } from './domain/importer.js';
 import { reconcile } from './domain/reconcile.js';
+import { buildDiagnostic } from './domain/diagnostic.js';
 import { accounts360, anomalies, exportTransactionsCsv, listTransactions, type TxFilters } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
 
@@ -225,6 +226,12 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
 
   // ---------------------------------------------------------------- Anomalies et transferts
   app.get('/api/anomalies', async () => anomalies(db));
+  app.get<{ Querystring: { masquer?: string } }>('/api/anomalies/diagnostic', async (req, reply) => {
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+    reply.header('content-type', 'application/json; charset=utf-8');
+    reply.header('content-disposition', `attachment; filename="budgeto-diagnostic-${stamp}.json"`);
+    return JSON.stringify(buildDiagnostic(db, { masquerLibelles: req.query.masquer === '1' }), null, 2);
+  });
   app.post<{ Body: { outId: number; inId: number } }>('/api/transfers', async (req, reply) => {
     const { outId, inId } = req.body;
     const o = db.prepare('SELECT montant, account_id FROM "transaction" WHERE id = ?').get(outId) as any;

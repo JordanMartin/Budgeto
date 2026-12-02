@@ -27,6 +27,8 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
   const [filtre, setFiltre] = useState<'ouvertes' | 'toutes'>('ouvertes');
   const [pair, setPair] = useState<Anomaly | null>(null);
   const [releve, setReleve] = useState<{ id: number; nom: string } | null>(null);
+  const [diag, setDiag] = useState(false);
+  const [masquer, setMasquer] = useState(false);
 
   const list = data ?? [];
   const open = list.filter((a) => a.tone !== 'success');
@@ -38,7 +40,20 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
     refreshMeta();
   };
 
-  const render = (a: Anomaly) => {
+  const render = (a: Anomaly) =>
+    diag ? (
+      <div key={a.id} className="stack" style={{ gap: 4 }}>
+        {renderAlert(a)}
+        <details className="diag-raw">
+          <summary>Données de l’anomalie · {a.id}</summary>
+          <pre>{JSON.stringify(a.data, null, 2)}</pre>
+        </details>
+      </div>
+    ) : (
+      renderAlert(a)
+    );
+
+  const renderAlert = (a: Anomaly) => {
     const d = a.data;
     switch (a.kind) {
       case 'ecart_solde':
@@ -98,8 +113,34 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
           <h1 className="page-title">Anomalies</h1>
           <p className="page-sub">{data ? (open.length ? `${open.length} point${open.length > 1 ? 's' : ''} ouvert${open.length > 1 ? 's' : ''}` : 'Aucun point ouvert') : 'Contrôle en cours…'} · contrôle recalculé à chaque import</p>
         </div>
-        <Segmented label="Afficher" value={filtre} onChange={setFiltre} options={[{ value: 'ouvertes', label: 'Ouvertes' }, { value: 'toutes', label: 'Toutes' }]} />
+        <div className="page-actions">
+          <Segmented label="Afficher" value={filtre} onChange={setFiltre} options={[{ value: 'ouvertes', label: 'Ouvertes' }, { value: 'toutes', label: 'Toutes' }]} />
+          <Button variant={diag ? 'primary' : 'secondary'} aria-pressed={diag} onClick={() => setDiag(!diag)}>
+            Mode diagnostic
+          </Button>
+        </div>
       </header>
+
+      {diag ? (
+        <Panel title="Diagnostic" subtitle="Un fichier avec chaque anomalie et les données qui l’expliquent">
+          <div className="stack">
+            <p className="muted" style={{ margin: 0 }}>
+              Pour chaque anomalie ouverte : les opérations voisines avec le solde de leur ligne dans le fichier, le solde recalculé en date de valeur et en date d’opération,
+              les opérations carte autour d’un règlement et les candidats d’un transfert. Les numéros de compte, de carte et les IBAN sont toujours réduits à leurs 4 derniers chiffres.
+            </p>
+            <label className="row" style={{ gap: 8 }}>
+              <input type="checkbox" checked={masquer} onChange={(e) => setMasquer(e.target.checked)} />
+              Masquer les libellés (garde les mots bancaires comme CARTE, VIR, PRLV, les dates et les montants)
+            </label>
+            <div className="row">
+              <a className="bd-btn bd-btn-primary" href={`/api/anomalies/diagnostic${masquer ? '?masquer=1' : ''}`} download style={{ textDecoration: 'none' }}>
+                Exporter le diagnostic (JSON)
+              </a>
+              <span className="caption">Les opérations importées avant cette version n’ont pas le solde de leur ligne : annulez puis réimportez le fichier pour l’avoir.</span>
+            </div>
+          </div>
+        </Panel>
+      ) : null}
 
       {data && open.length === 0 && filtre === 'ouvertes' ? (
         <Panel>

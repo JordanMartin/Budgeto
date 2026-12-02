@@ -156,9 +156,9 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
     );
     const insertTx = db.prepare(`INSERT INTO "transaction"
       (account_id, card_id, import_batch_id, date_op, date_valeur, date_achat, date_budget, montant, libelle_brut, libelle_suggere,
-       categorie_bourso, categorie_parente_bourso, category_id, note, pointage, empreinte)
+       categorie_bourso, categorie_parente_bourso, category_id, note, pointage, empreinte, solde_csv, rang_fichier)
       VALUES (@account_id, @card_id, @batch, @date_op, @date_valeur, @date_achat, @date_budget, @montant, @libelle_brut, @libelle_suggere,
-       @categorie_bourso, @categorie_parente_bourso, @category_id, @note, @pointage, @empreinte)`);
+       @categorie_bourso, @categorie_parente_bourso, @category_id, @note, @pointage, @empreinte, @solde_csv, @rang_fichier)`);
     const upsertSnapshot = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id)
       VALUES (?, ?, ?, 'csv', ?) ON CONFLICT (account_id, date, source) DO NOTHING`);
 
@@ -197,6 +197,8 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
           note: r.commentaire,
           pointage: r.pointage === null ? null : r.pointage ? 1 : 0,
           empreinte: a.prints[i],
+          solde_csv: r.solde,
+          rang_fichier: i,
         });
       });
     }
