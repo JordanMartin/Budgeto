@@ -7,7 +7,7 @@ import { accounts360, anomalies, exportTransactionsCsv, listTransactions, type T
 import { parseAmountFr } from './domain/csv.js';
 
 const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif'] as const;
-const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement'] as const;
+const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement', 'date_fin'] as const;
 const CATEGORY_FIELDS = ['parent_id', 'nom', 'couleur'] as const;
 
 function pick<T extends readonly string[]>(body: Record<string, unknown>, fields: T): Record<string, unknown> {
@@ -67,7 +67,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   // ---------------------------------------------------------------- Référentiels
   app.get('/api/meta', async () => ({
     accounts: db.prepare('SELECT id, nom, nature, type, groupe_360, proprietaire, actif FROM account ORDER BY nature, nom').all(),
-    cards: db.prepare('SELECT id, nom, last4, account_id FROM card ORDER BY nom').all(),
+    cards: db.prepare('SELECT id, nom, last4, account_id, date_fin FROM card ORDER BY date_fin IS NOT NULL, nom').all(),
     categories: db.prepare('SELECT id, parent_id, nom, couleur FROM category ORDER BY nom').all(),
     contributeurs: db.prepare("SELECT DISTINCT contributeur FROM \"transaction\" WHERE contributeur IS NOT NULL UNION SELECT contributeur FROM contribution_rule UNION SELECT proprietaire FROM account WHERE proprietaire IS NOT NULL AND proprietaire <> 'Commun'").pluck().all(),
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
@@ -105,7 +105,10 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
 
   // ---------------------------------------------------------------- Cartes
   app.get('/api/cards', async () => {
-    const cards = db.prepare('SELECT c.*, a.nom AS compte_nom FROM card c JOIN account a ON a.id = c.account_id ORDER BY c.nom').all() as any[];
+    const cards = db
+      .prepare(`SELECT c.*, a.nom AS compte_nom, (SELECT MAX(date_op) FROM "transaction" t WHERE t.card_id = c.id) AS derniere_operation
+        FROM card c JOIN account a ON a.id = c.account_id ORDER BY c.date_fin IS NOT NULL, c.nom`)
+      .all() as any[];
     const modes = db.prepare('SELECT id, card_id, mode, date_effet FROM card_mode ORDER BY date_effet').all() as any[];
     return cards.map((c) => ({ ...c, modes: modes.filter((m) => m.card_id === c.id) }));
   });

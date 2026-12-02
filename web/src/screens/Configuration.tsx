@@ -16,7 +16,7 @@ interface Account {
   id: number; nature: 'imported' | 'external'; type: string; nom: string; institution: string | null; numero: string | null; iban: string | null;
   motif_libelle: string | null; proprietaire: string | null; groupe_360: string; actif: number;
 }
-interface Card { id: number; nom: string; last4: string; numero_masque: string; account_id: number; compte_nom: string; motif_reglement: string | null; modes: { id: number; mode: string; date_effet: string }[] }
+interface Card { id: number; nom: string; last4: string; numero_masque: string; account_id: number; compte_nom: string; motif_reglement: string | null; date_fin: string | null; derniere_operation: string | null; modes: { id: number; mode: string; date_effet: string }[] }
 interface Rule { id: number; account_id: number | null; compte_nom: string | null; motif: string; montant: number | null; contributeur: string }
 interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null }
 
@@ -82,7 +82,13 @@ export function Configuration({ refreshMeta }: ScreenProps) {
           head={['Carte', 'Compte', 'Mode de débit', '']}
           empty="Aucune carte : elles sont proposées à la configuration lors de l’import."
           rows={(cards.data ?? []).map((c) => [
-            <><b>{c.nom}</b><span className="bd-tx-sub raw">{c.numero_masque}</span></>,
+            <>
+              <b>{c.nom}</b>
+              <span className="bd-tx-sub raw">{c.numero_masque}</span>
+              <span className="caption" style={{ display: 'block' }}>
+                {c.date_fin ? `Expirée ou remplacée le ${formatDate(c.date_fin)}` : c.derniere_operation ? `Dernière opération le ${formatDate(c.derniere_operation)}` : 'Aucune opération'}
+              </span>
+            </>,
             c.compte_nom,
             <div className="stack" style={{ gap: 2 }}>
               {c.modes.map((m) => (
@@ -241,16 +247,24 @@ function CardDialog({ card, accounts, onClose, onSaved }: { card: Card; accounts
   const [nom, setNom] = useState(card.nom);
   const [accountId, setAccountId] = useState(String(card.account_id));
   const [motif, setMotif] = useState(card.motif_reglement ?? '');
+  const [dateFin, setDateFin] = useState(card.date_fin ?? '');
   const [mode, setMode] = useState(card.modes[card.modes.length - 1]?.mode === 'deferred' ? 'immediate' : 'deferred');
   const [dateEffet, setDateEffet] = useState(todayIso());
   const { error, run } = useSave(onSaved);
   return (
     <Dialog title={`Modifier ${card.nom}`} subtitle={<span className="raw">{card.numero_masque}</span>} onClose={onClose}>
       <div className="stack-lg">
-        <form className="stack" onSubmit={(e) => (e.preventDefault(), run(() => api(`/api/cards/${card.id}`, { method: 'PATCH', body: { nom, account_id: Number(accountId), motif_reglement: motif || null } })))}>
+        <form className="stack" onSubmit={(e) => (e.preventDefault(), run(() => api(`/api/cards/${card.id}`, { method: 'PATCH', body: { nom, account_id: Number(accountId), motif_reglement: motif || null, date_fin: dateFin || null } })))}>
           <div className="form-grid">
             <Field label="Nom" value={nom} onChange={(e) => setNom(e.target.value)} />
             <SelectField label="Compte de rattachement" value={accountId} onChange={(e) => setAccountId(e.target.value)} options={accounts.map((a) => ({ value: a.id, label: a.nom }))} />
+            <Field
+              label="Expirée ou remplacée le"
+              type="date"
+              value={dateFin}
+              onChange={(e) => setDateFin(e.target.value)}
+              hint={card.derniere_operation ? `Dernière opération le ${formatDate(card.derniere_operation)}. Vide : carte en service.` : 'Vide : carte en service.'}
+            />
             <Field label="Motif du libellé de règlement" value={motif} onChange={(e) => setMotif(e.target.value)} className="span-2" hint="Vide : « Relevé différé Carte …» et « Crédit Carte … » suivis des 4 derniers chiffres" />
           </div>
           <div className="row row-end"><Button type="submit">Enregistrer la carte</Button></div>

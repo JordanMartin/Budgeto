@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cancelImport, commitImport, previewImport } from '../src/domain/importer.js';
-import { anomalies, listTransactions } from '../src/domain/queries.js';
+import { accounts360, anomalies, listTransactions } from '../src/domain/queries.js';
+import { reconcile } from '../src/domain/reconcile.js';
 import { buildDiagnostic, maskLabel } from '../src/domain/diagnostic.js';
 import { pairTransfers } from '../src/domain/matching.js';
 import { createAccount, createCard, csvBrut, csvLivret, memoryDb, type Line } from './helpers.js';
@@ -324,5 +325,23 @@ describe('contrôle des soldes', () => {
       expect(r.ambiguous).toEqual([]);
       expect(r.pairs).toHaveLength(2);
     });
+  });
+
+  it('une carte renouvelée avec les mêmes 4 chiffres : règlements sur la nouvelle, l’ancienne disparaît des Comptes', () => {
+    const db = memoryDb();
+    const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso' });
+    const old = createCard(db, acc, '4810********9211');
+    const neu = createCard(db, acc, '4971********9211');
+    db.prepare("UPDATE card SET date_fin = '2026-03-31' WHERE id = ?").run(old);
+    const lines: Line[] = [
+      { op: '2026-05-31', lib: 'Relevé différé Carte 4971********9211', amount: -2500, num: PERSO, compte: 'BoursoBank', solde: 0 },
+      { op: '2026-05-10', lib: 'CARTE 09/05/26 BOULANGERIE CB*9211', amount: -2500, num: '4971********9211', compte: 'ULTIM' },
+    ];
+    commitImport(db, [{ name: 'perso.csv', content: csvBrut(lines) }]);
+    expect(db.prepare('SELECT card_id FROM settlement').pluck().all()).toEqual([neu]);
+    expect(anomalies(db, '2026-06-02').filter((a) => a.tone !== 'success')).toEqual([]);
+    reconcile(db);
+    const cartes = accounts360(db, '2026-06-02').groupes.flatMap((g: any) => g.comptes).flatMap((c: any) => c.cartes);
+    expect(cartes.map((c: any) => c.id)).toEqual([neu]);
   });
 });

@@ -169,11 +169,15 @@ export function cardPending(db: DB, cardId: number): number {
 export function accounts360(db: DB, ref = today()) {
   const accounts = db.prepare('SELECT * FROM account WHERE actif = 1 ORDER BY groupe_360, nature, nom').all() as Record<string, any>[];
   const lastSnap = db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date DESC, source = \'manual\' DESC LIMIT 1');
-  const cards = db.prepare('SELECT id, nom, last4 FROM card WHERE account_id = ?');
+  const cards = db.prepare('SELECT id, nom, last4, date_fin FROM card WHERE account_id = ?');
   const staleLimit = addDays(ref, -STALE_DAYS);
   const items = accounts.map((a) => {
     const snap = lastSnap.get(a.id) as { date: string; montant: number; source: string } | undefined;
-    const cs = (cards.all(a.id) as { id: number; nom: string; last4: string }[]).map((c) => ({ ...c, enCours: cardPending(db, c.id) }));
+    // Une carte expirée ou remplacée n'apparaît plus, sauf s'il lui reste un en-cours à régler.
+    const cs = (cards.all(a.id) as { id: number; nom: string; last4: string; date_fin: string | null }[])
+      .map(({ date_fin, ...c }) => ({ ...c, finie: date_fin != null && date_fin < ref, enCours: cardPending(db, c.id) }))
+      .filter((c) => !c.finie || c.enCours !== 0)
+      .map(({ finie, ...c }) => c);
     return {
       id: a.id,
       nom: a.nom,

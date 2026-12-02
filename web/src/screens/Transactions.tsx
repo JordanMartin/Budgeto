@@ -168,7 +168,7 @@ export function Transactions({ meta, params }: ScreenProps) {
           />
         </ChipPopover>
         <ChipPopover label="Carte" value={nameOf(meta?.cards ?? [], f.cards, (c) => `… ${c.last4}`)} onRemove={f.cards.length ? () => set('cards', []) : undefined}>
-          <CheckList items={(meta?.cards ?? []).map((c) => ({ id: c.id, label: `${c.nom} · … ${c.last4}` }))} value={f.cards} onChange={(v) => set('cards', v)} />
+          <CheckList items={(meta?.cards ?? []).map((c) => ({ id: c.id, label: `${c.nom} · … ${c.last4}${c.date_fin ? ' (expirée)' : ''}` }))} value={f.cards} onChange={(v) => set('cards', v)} />
         </ChipPopover>
         <ChipPopover label="Montant" value={f.min || f.max ? amountLabel(f.min, f.max) : undefined} onRemove={f.min || f.max ? () => setF((x) => ({ ...x, min: '', max: '' })) : undefined}>
           <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>

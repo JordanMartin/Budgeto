@@ -1,4 +1,5 @@
 import type { DB } from '../db.js';
+import { addDays } from './queries.js';
 import { matchSettlements, pairTransfers, settlementLast4, type CardOp } from './matching.js';
 
 interface TxRow {
@@ -30,8 +31,10 @@ export function reconcile(db: DB): void {
     for (const t of all) if (!t.card_id && /INTER\.?\s*BRUTS/i.test(t.libelle_brut)) setType.run('normal', 'interet', null, t.id);
 
     // 2. Règlements carte.
-    const cards = db.prepare('SELECT id, account_id, last4, motif_reglement FROM card').all() as {
-      id: number; account_id: number; last4: string; motif_reglement: string | null;
+    // Les cartes en service passent avant les cartes expirées : une carte renouvelée garde souvent
+    // ses 4 derniers chiffres, et le dernier règlement d'une carte finie arrive jusqu'à ~40 jours après.
+    const cards = db.prepare('SELECT id, account_id, last4, motif_reglement, date_fin FROM card ORDER BY date_fin IS NOT NULL, date_fin DESC').all() as {
+      id: number; account_id: number; last4: string; motif_reglement: string | null; date_fin: string | null;
     }[];
     const modes = db.prepare('SELECT card_id, mode, date_effet FROM card_mode ORDER BY date_effet').all() as {
       card_id: number; mode: 'deferred' | 'immediate'; date_effet: string;
@@ -41,6 +44,7 @@ export function reconcile(db: DB): void {
       for (const x of modes) if (x.card_id === cardId && x.date_effet <= date) m = x.mode;
       return m;
     };
+    const inService = (c: { date_fin: string | null }, date: string) => !c.date_fin || addDays(c.date_fin, 40) >= date;
     const settlementLines = new Map<number, { id: number; dateOp: string; montant: number }[]>();
     const neutral = new Set<number>();
     for (const t of all) {
@@ -48,7 +52,11 @@ export function reconcile(db: DB): void {
       const last4 = settlementLast4(t.libelle_brut);
       const card =
         cards.find((c) => c.motif_reglement && t.libelle_brut.toUpperCase().includes(c.motif_reglement.toUpperCase())) ??
-        (last4 ? cards.find((c) => c.last4 === last4 && c.account_id === t.account_id) ?? cards.find((c) => c.last4 === last4) : undefined);
+        (last4
+          ? [(c: (typeof cards)[number]) => c.account_id === t.account_id && inService(c, t.date_op), (c: (typeof cards)[number]) => c.account_id === t.account_id, () => true]
+              .map((ok) => cards.find((c) => c.last4 === last4 && ok(c)))
+              .find(Boolean)
+          : undefined);
       if (!card) continue;
       if (t.type_manuel === 0) setType.run('reglement_carte', null, null, t.id);
       neutral.add(t.id);

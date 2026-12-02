@@ -33,7 +33,7 @@ export const qs = (params: Record<string, unknown>) =>
 
 export interface Meta {
   accounts: { id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; proprietaire: string | null; actif: number }[];
-  cards: { id: number; nom: string; last4: string; account_id: number }[];
+  cards: { id: number; nom: string; last4: string; account_id: number; date_fin: string | null }[];
   categories: { id: number; parent_id: number | null; nom: string; couleur: string | null }[];
   contributeurs: string[];
   anomalies: number;
