@@ -1,3 +1,53 @@
 # Budgeto
 
-Outil personnel de finances : import des exports CSV Boursorama, transactions, vue 360 des comptes.
+Outil personnel de finances : import des exports CSV Boursorama, transactions filtrables, vue 360 des comptes, anomalies. Mono-utilisateur, protégé par passkey.
+
+## Démarrer en local
+
+```bash
+npm install
+npm run dev            # API sur :3000 (tsx watch) + front Vite sur :5173
+```
+
+Ouvrir http://localhost:5173 : au premier lancement, l'application demande de créer une passkey et affiche 10 codes de récupération à usage unique.
+
+Des exports fictifs (perso, joint, livrets) se génèrent avec :
+
+```bash
+cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
+```
+
+## Commandes
+
+| Commande | Rôle |
+| --- | --- |
+| `npm test` | Tests de l'API (parseur, dédoublonnage, débit différé, transferts, soldes, authentification) |
+| `npm run typecheck` | Types de l'API et du front |
+| `npm run build` | Build du front (`web/dist`) et de l'API (`server/dist`) |
+
+## Organisation
+
+- `server/` : API Fastify + SQLite (better-sqlite3, mode WAL, FTS5). Migrations versionnées dans `server/migrations/`, appliquées au démarrage.
+  - `src/domain/csv.ts` : parseur des deux variantes d'export Bourso (brut et livret, ou réenregistré par Excel).
+  - `src/domain/importer.ts` : aperçu, import tracé et annulable, empreintes de dédoublonnage.
+  - `src/domain/matching.ts` : rapprochement des règlements carte, appariement des transferts, contrôle des soldes en date de valeur.
+  - `src/domain/reconcile.ts` : recalcul idempotent des types (règlement carte, transfert interne, contribution, intérêts).
+  - `src/auth.ts` : passkeys WebAuthn, codes de récupération, sessions. Toutes les routes métier exigent une session.
+- `web/` : React + Vite. `src/ds/` reprend le design system V1 (tokens et composants), icônes Lucide.
+
+## Variables d'environnement (API)
+
+| Variable | Défaut | Rôle |
+| --- | --- | --- |
+| `ORIGIN` | `http://localhost:5173` | URL exacte vue par le navigateur, vérifiée par WebAuthn. En https, le cookie de session passe en `Secure`. |
+| `RP_ID` | nom d'hôte de `ORIGIN` | Domaine des passkeys. |
+| `DB_FILE` | `data/budgeto.db` | Fichier SQLite. |
+| `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute de l'API. |
+
+## Déploiement (Coolify)
+
+`docker-compose.yml` : service `api` (Node, non exposé, volume `sqlite-data`) et service `web` (nginx, sert le front et transmet `/api/`). Un seul domaine, posé sur `web`. Définir `ORIGIN` avec l'URL https publique.
+
+Essai local : `docker compose -f docker-compose.yml -f docker-compose.local.yml up --build`, puis http://localhost:8080.
+
+Sauvegarde quotidienne (tâche planifiée Coolify sur `api`) : `node dist/cli/backup.js /data/db/backups 14`. Elle utilise l'API de sauvegarde SQLite (équivalent de `sqlite3 .backup`), sûre en mode WAL. Le fichier de sauvegarde fait foi, pas le snapshot du volume.

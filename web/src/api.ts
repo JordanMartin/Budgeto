@@ -1,0 +1,68 @@
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn;
+}
+
+export async function api<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(path, {
+    method: init.method ?? (init.body !== undefined ? 'POST' : 'GET'),
+    headers: init.body !== undefined ? { 'content-type': 'application/json' } : undefined,
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    credentials: 'same-origin',
+  });
+  if (res.status === 401 && !path.startsWith('/api/auth/')) onUnauthorized?.();
+  const data = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
+  if (!res.ok) throw new ApiError(res.status, (data as any)?.error ?? `Erreur ${res.status}`);
+  return data as T;
+}
+
+export const qs = (params: Record<string, unknown>) =>
+  new URLSearchParams(
+    Object.entries(params)
+      .filter(([, v]) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0))
+      .map(([k, v]) => [k, Array.isArray(v) ? v.join(',') : String(v)]),
+  ).toString();
+
+// ---------------------------------------------------------------- Types partagés
+
+export interface Meta {
+  accounts: { id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; proprietaire: string | null; actif: number }[];
+  cards: { id: number; nom: string; last4: string; account_id: number; date_fin: string | null }[];
+  categories: { id: number; parent_id: number | null; nom: string; couleur: string | null }[];
+  contributeurs: string[];
+  anomalies: number;
+}
+
+export interface Tx {
+  id: number;
+  account_id: number;
+  card_id: number | null;
+  date_op: string;
+  date_valeur: string | null;
+  date_achat: string | null;
+  date_budget: string;
+  montant: number;
+  libelle_brut: string;
+  libelle_suggere: string | null;
+  libelle_perso: string | null;
+  category_id: number | null;
+  categorie_nom: string | null;
+  categorie_couleur: string | null;
+  categorie_parent_nom: string | null;
+  categorie_parent_couleur: string | null;
+  categorie_bourso: string | null;
+  type: 'normal' | 'transfert_interne' | 'reglement_carte' | 'contribution';
+  sous_type: string | null;
+  contributeur: string | null;
+  type_manuel: number;
+  note: string | null;
+  compte_nom: string;
+  carte_last4: string | null;
+  settlement_id: number | null;
+}
