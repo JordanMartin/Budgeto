@@ -1,0 +1,112 @@
+/* Budgeto — tokens du design system V1 (copie de project/tokens.css, ne pas modifier à la main) */
+:root, [data-theme="light"] {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-sunken: #eef0f3;
+  --surface-raised: #fafbfc;
+  --line: #e2e5ea;
+  --line-strong: #8a919c;
+  --ink: #15181d;
+  --ink-muted: #5a6270;
+  --ink-faint: #7b828e;
+  --brand: #3340c7;
+  --brand-top: #4c58dc;
+  --brand-hover: #2832a8;
+  --brand-soft: #e8eafc;
+  --on-brand: #ffffff;
+  --credit: #16794a;
+  --credit-soft: #e3f4ea;
+  --danger: #c0362c;
+  --danger-top: #c8423a;
+  --danger-soft: #fcebe9;
+  --on-danger: #ffffff;
+  --warning: #955700;
+  --warning-soft: #fbf1de;
+  --internal: #3a4150;
+  --internal-soft: #e9ebef;
+  --group-courant: #3340c7;
+  --group-epargne: #0d7480;
+  --group-placement: #7e45ad;
+  --chart-1: #3340c7;
+  --chart-2: #0d7480;
+  --chart-3: #c8641e;
+  --chart-4: #7e45ad;
+  --chart-5: #b8346e;
+  --chart-6: #5f7f1f;
+  --chart-7: #a8820f;
+  --chart-8: #5a6270;
+  --focus: var(--brand);
+  --shadow-control: 0 1px 2px rgba(21,24,29,0.08), inset 0 1px 0 rgba(255,255,255,0.6);
+  --shadow-control-fill: 0 1px 2px rgba(40,50,168,0.25), inset 0 1px 0 rgba(255,255,255,0.18);
+  --shadow-pop: 0 6px 24px rgba(21,24,29,0.12), 0 1px 3px rgba(21,24,29,0.08);
+}
+[data-theme="dark"] {
+  --bg: #0f1115;
+  --surface: #171a20;
+  --surface-sunken: #1f232b;
+  --surface-raised: #1b1f26;
+  --line: #2a2f38;
+  --line-strong: #66707f;
+  --ink: #eceef2;
+  --ink-muted: #a3aab6;
+  --ink-faint: #757d8a;
+  --brand: #959dff;
+  --brand-top: #adb3ff;
+  --brand-hover: #b3b9ff;
+  --brand-soft: #1f2452;
+  --on-brand: #0f1115;
+  --credit: #5fd39a;
+  --credit-soft: #11301f;
+  --danger: #ff8f85;
+  --danger-top: #ffa39a;
+  --danger-soft: #3b1714;
+  --on-danger: #0f1115;
+  --warning: #f2b24a;
+  --warning-soft: #352509;
+  --internal: #c3c8d2;
+  --internal-soft: #262b34;
+  --group-courant: #959dff;
+  --group-epargne: #5ccbd5;
+  --group-placement: #c9a0f2;
+  --chart-1: #959dff;
+  --chart-2: #5ccbd5;
+  --chart-3: #f0a060;
+  --chart-4: #c9a0f2;
+  --chart-5: #f58fbb;
+  --chart-6: #a8d164;
+  --chart-7: #e6c459;
+  --chart-8: #a3aab6;
+  --focus: var(--brand);
+  --shadow-control: 0 1px 2px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.06);
+  --shadow-control-fill: 0 1px 2px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.25);
+  --shadow-pop: 0 8px 28px rgba(0,0,0,0.5), 0 1px 3px rgba(0,0,0,0.4);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+  --control-sm: 28px;
+  --control-md: 36px;
+  --row: 44px;
+  --nav-width: 224px;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+.title { font-family: var(--font-sans); font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.01em; }
+.heading { font-family: var(--font-sans); font-size: 16px; line-height: 24px; font-weight: 600; }
+.body { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400; }
+.body-strong { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 600; }
+.label { font-family: var(--font-sans); font-size: 13px; line-height: 16px; font-weight: 500; }
+.caption { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 400; }
+.amount-xl { font-family: var(--font-sans); font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.amount-lg { font-family: var(--font-sans); font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.amount { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.raw { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 400; }
