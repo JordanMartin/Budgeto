@@ -208,6 +208,15 @@ describe('transferts et contributions', () => {
     expect(listTransactions(db, { contributeur: 'Jordan' }).total).toBe(1);
   });
 
+  it('un virement joint → perso n’est pas une contribution de « Commun »', () => {
+    const { db } = setup();
+    commitImport(db, [
+      { name: 'joint.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Remboursement courses', amount: -5000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) },
+      { name: 'perso.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Remboursement courses', amount: 5000, num: PERSO, compte: 'BoursoBank', solde: 0 }]) },
+    ]);
+    expect((types(db) as any[]).map((t) => [t.type, t.c])).toEqual([['transfert_interne', null], ['transfert_interne', null]]);
+  });
+
   it('signale une paire ambiguë au lieu de choisir', () => {
     const { db } = setup();
     commitImport(db, [

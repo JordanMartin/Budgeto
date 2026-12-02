@@ -77,11 +77,11 @@ export function reconcile(db: DB): void {
       const o = byId.get(outId)!;
       const i = byId.get(inId)!;
       setType.run('transfert_interne', null, null, outId);
-      // Un virement d'un compte vers un compte d'un autre propriétaire (perso → joint) est
-      // aussi une contribution du propriétaire du compte source.
+      // Un virement d'un compte personnel vers un compte commun (perso → joint) est aussi une
+      // contribution du propriétaire du compte source. L'inverse (joint → perso) n'en est pas une.
       const from = owner.get(o.account_id);
       const to = owner.get(i.account_id);
-      if (from && to && from !== to) setType.run('contribution', null, from, inId);
+      if (from && from !== 'Commun' && to === 'Commun') setType.run('contribution', null, from, inId);
       else setType.run('transfert_interne', null, null, inId);
       neutral.add(outId);
       neutral.add(inId);
