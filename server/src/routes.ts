@@ -3,7 +3,7 @@ import type { DB } from './db.js';
 import { cancelImport, commitImport, ImportError, previewImport, type UploadedFile } from './domain/importer.js';
 import { reconcile } from './domain/reconcile.js';
 import { buildDiagnostic } from './domain/diagnostic.js';
-import { accounts360, anomalies, exportTransactionsCsv, listTransactions, type TxFilters } from './domain/queries.js';
+import { accounts360, anomalies, exportTransactionsCsv, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
 
 const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif'] as const;
@@ -56,7 +56,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     types: list(q.types),
     contributeur: (q.contributeur as string) || undefined,
     q: (q.q as string) || undefined,
-    sort: q.sort === 'montant' ? 'montant' : 'date',
+    sort: TX_SORTS.includes(q.sort as TxSort) ? (q.sort as TxSort) : 'date',
     dir: q.dir === 'asc' ? 'asc' : 'desc',
     page: q.page ? Number(q.page) : 1,
     pageSize: q.pageSize ? Number(q.pageSize) : 50,

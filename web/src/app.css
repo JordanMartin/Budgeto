@@ -63,6 +63,7 @@ textarea.bd-input { height: auto; min-height: 72px; padding: var(--space-2) var(
 .filters .bd-input[type='search'] { flex: 1 1 280px; max-width: 420px; }
 .pop-anchor { position: relative; display: inline-flex; }
 .popover { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: 260px; max-width: min(360px, 90vw); padding: var(--space-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: var(--space-3); }
+.popover-up { top: auto; bottom: calc(100% + 6px); left: auto; right: 0; }
 .check-list { display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow: auto; }
 .check-list label { display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-2); border-radius: var(--radius-sm); cursor: pointer; }
 .check-list label:hover { background: var(--surface-sunken); }
@@ -70,6 +71,11 @@ textarea.bd-input { height: auto; min-height: 72px; padding: var(--space-2) var(
 input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width: 16px; height: 16px; margin: 0; }
 
 /* Tableau */
+.bd-th-sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.bd-num .bd-th-sort { flex-direction: row-reverse; }
+.bd-th-sort:hover, .bd-th-sort-on { color: var(--ink); }
+.bd-th-arrow { font-size: 11px; opacity: 0.45; }
+.bd-th-sort-on .bd-th-arrow { opacity: 1; color: var(--brand); }
 .bd-tx-clickable { cursor: pointer; }
 .bd-tx-selected td { background: var(--brand-soft) !important; }
 .bd-acc-empty { color: var(--ink-muted); font-size: 13px; }

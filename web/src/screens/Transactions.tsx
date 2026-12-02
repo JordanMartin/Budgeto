@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, qs, type Meta, type Tx } from '../api';
 import type { ScreenProps } from '../App';
-import { Amount, Button, FilterChip, Panel, Segmented, Stat, TransactionTable, type TransactionRow } from '../ds';
+import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Panel, Segmented, Stat, TransactionTable, TX_COLUMNS, type TransactionRow, type TxColumn, type TxSortKey } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../format';
 import { useApi, useDismiss } from '../hooks';
 import { TransactionDrawer } from './TransactionDrawer';
@@ -38,13 +38,25 @@ function monthRange(offset: number): [string, string] {
 }
 
 const ACCOUNTS_KEY = 'budgeto.transactions.comptes';
-const savedAccounts = (): number[] => {
+const COLUMNS_KEY = 'budgeto.transactions.colonnes';
+const load = <T,>(key: string, fallback: T): T => {
   try {
-    return JSON.parse(localStorage.getItem(ACCOUNTS_KEY) ?? '[]');
+    const v = localStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : fallback;
   } catch {
-    return [];
+    return fallback;
   }
 };
+const save = (key: string, value: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* stockage indisponible : le choix n'est simplement pas mémorisé */
+  }
+};
+const savedAccounts = (): number[] => load<number[]>(ACCOUNTS_KEY, []);
+// Sens de tri par défaut quand on clique une nouvelle colonne.
+const FIRST_DIR: Record<TxSortKey, 'asc' | 'desc'> = { date: 'desc', montant: 'asc', libelle: 'asc', categorie: 'asc', compte: 'asc' };
 
 function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
   const ids = (k: string) => (p.get(k) ? p.get(k)!.split(',').map(Number) : []);
@@ -67,7 +79,8 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
 export function Transactions({ meta, params }: ScreenProps) {
   const [f, setF] = useState<Filters>(() => initialFilters(params));
   const [q, setQ] = useState(f.q);
-  const [sort, setSort] = useState<'date' | 'montant'>('date');
+  const [sort, setSort] = useState<TxSortKey>('date');
+  const [columns, setColumns] = useState<TxColumn[]>(() => load(COLUMNS_KEY, DEFAULT_TX_COLUMNS));
   const [dir, setDir] = useState<'desc' | 'asc'>('desc');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Tx | null>(null);
@@ -78,13 +91,18 @@ export function Transactions({ meta, params }: ScreenProps) {
     return () => clearTimeout(t);
   }, [q]);
   useEffect(() => setPage(1), [f, sort, dir]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(f.accounts));
-    } catch {
-      /* stockage indisponible : le choix n'est simplement pas mémorisé */
+  useEffect(() => save(ACCOUNTS_KEY, f.accounts), [f.accounts]);
+  useEffect(() => save(COLUMNS_KEY, columns), [columns]);
+  const onSort = (key: TxSortKey) => {
+    if (key === sort) setDir(dir === 'asc' ? 'desc' : 'asc');
+    else {
+      setSort(key);
+      setDir(FIRST_DIR[key]);
     }
-  }, [f.accounts]);
+  };
+  // Un seul compte affiché : la colonne Compte n'apporte rien.
+  const singleAccount = f.accounts.length === 1;
+  const shownColumns = singleAccount ? columns.filter((c) => c !== 'compte') : columns;
 
   const query = qs({
     q: f.q,
@@ -254,21 +272,33 @@ export function Transactions({ meta, params }: ScreenProps) {
               selectedId={selected?.id}
               onRowClick={(r) => setSelected(data?.rows.find((x) => x.id === r.id) ?? null)}
               totals={t ? { count: t.nombre, average: t.moyenne, sum: t.somme } : null}
+              columns={shownColumns}
+              sort={{ key: sort, dir }}
+              onSort={onSort}
             />
             <div className="pager">
               <span>
                 {data ? `${data.total.toLocaleString('fr-FR')} transactions · page ${data.page} sur ${pages}` : 'Chargement…'}
               </span>
               <div className="row">
-                <Segmented
-                  label="Trier par"
-                  value={sort}
-                  onChange={setSort}
-                  options={[{ value: 'date', label: 'Date' }, { value: 'montant', label: 'Montant' }]}
-                />
-                <Button size="sm" variant="quiet" icon="sort" onClick={() => setDir(dir === 'desc' ? 'asc' : 'desc')}>
-                  {sort === 'date' ? (dir === 'desc' ? 'Plus récent' : 'Plus ancien') : dir === 'asc' ? 'Débits d’abord' : 'Crédits d’abord'}
-                </Button>
+                <ChipPopover label="Colonnes" up>
+                  <div className="check-list">
+                    {TX_COLUMNS.map((c) => (
+                      <label key={c.key}>
+                        <input
+                          type="checkbox"
+                          disabled={c.required}
+                          checked={c.required || columns.includes(c.key)}
+                          onChange={(e) => setColumns(e.target.checked ? [...columns, c.key] : columns.filter((x) => x !== c.key))}
+                        />
+                        {c.label}
+                        {c.key === 'compte' && singleAccount && columns.includes('compte') ? <span className="caption">masquée : un seul compte</span> : null}
+                      </label>
+                    ))}
+                  </div>
+                  <span className="caption">Cliquez un en-tête de colonne pour trier.</span>
+                  <Button size="sm" variant="quiet" onClick={() => setColumns(DEFAULT_TX_COLUMNS)}>Colonnes par défaut</Button>
+                </ChipPopover>
                 <Button size="sm" icon="prev" aria-label="Page précédente" disabled={page <= 1} onClick={() => setPage(page - 1)} />
                 <Button size="sm" icon="next" aria-label="Page suivante" disabled={page >= pages} onClick={() => setPage(page + 1)} />
               </div>
@@ -314,14 +344,14 @@ function amountLabel(min: string, max: string) {
 
 // ---------------------------------------------------------------- Popovers de filtres
 
-function ChipPopover({ label, value, onRemove, children }: { label: string; value?: string; onRemove?: () => void; children: ReactNode }) {
+function ChipPopover({ label, value, onRemove, up, children }: { label: string; value?: string; onRemove?: () => void; up?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
   return (
     <div className="pop-anchor" ref={ref}>
       <FilterChip label={label} value={value} active={!!value} onClick={() => setOpen(!open)} onRemove={onRemove} />
       {open ? (
-        <div className="popover" role="dialog" aria-label={`Filtre ${label}`}>
+        <div className={up ? 'popover popover-up' : 'popover'} role="dialog" aria-label={up ? label : `Filtre ${label}`}>
           {children}
         </div>
       ) : null}

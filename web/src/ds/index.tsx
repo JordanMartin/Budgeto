@@ -219,30 +219,90 @@ export interface TransactionRow {
 }
 const NEUTRAL_TYPES: Partial<Record<TxType, 1>> = { transfert_interne: 1, reglement_carte: 1 };
 
+export type TxColumn = 'date' | 'libelle' | 'brut' | 'categorie' | 'compte' | 'carte' | 'montant';
+export const TX_COLUMNS: { key: TxColumn; label: string; required?: boolean; sortable?: boolean }[] = [
+  { key: 'date', label: 'Date', sortable: true },
+  { key: 'libelle', label: 'Libellé', required: true, sortable: true },
+  { key: 'brut', label: 'Libellé brut (sous le libellé)' },
+  { key: 'categorie', label: 'Catégorie', sortable: true },
+  { key: 'compte', label: 'Compte', sortable: true },
+  { key: 'carte', label: 'Carte' },
+  { key: 'montant', label: 'Montant', required: true, sortable: true },
+];
+export const DEFAULT_TX_COLUMNS: TxColumn[] = ['date', 'libelle', 'brut', 'categorie', 'compte', 'montant'];
+export type TxSortKey = 'date' | 'libelle' | 'categorie' | 'compte' | 'montant';
+
 export interface TransactionTableProps {
   rows: TransactionRow[];
   onRowClick?: (row: TransactionRow) => void;
   /** Totaux de toute la sélection (calculés par l'API, pas seulement la page affichée). */
   totals?: { count: number; average: number; sum: number } | null;
   selectedId?: number | null;
+  /** Colonnes affichées ; « brut » est une ligne sous le libellé, pas une colonne. */
+  columns?: TxColumn[];
+  sort?: { key: TxSortKey; dir: 'asc' | 'desc' };
+  onSort?: (key: TxSortKey) => void;
 }
-export function TransactionTable({ rows, onRowClick, totals, selectedId }: TransactionTableProps) {
+export function TransactionTable({ rows, onRowClick, totals, selectedId, columns = DEFAULT_TX_COLUMNS, sort, onSort }: TransactionTableProps) {
+  const show = (k: TxColumn) => columns.includes(k) || k === 'libelle' || k === 'montant';
+  const visible = TX_COLUMNS.filter((c) => c.key !== 'brut' && show(c.key));
+  // Sans colonne Compte ni Carte, la carte reste visible sous le libellé.
+  const cardInLabel = !show('compte') && !show('carte');
+  const head = (c: (typeof TX_COLUMNS)[number]) => {
+    const label = c.key === 'libelle' ? 'Libellé' : c.label;
+    const active = sort?.key === c.key;
+    const cls = c.key === 'montant' ? 'bd-num' : undefined;
+    if (!c.sortable || !onSort) return <th key={c.key} className={cls}>{label}</th>;
+    return (
+      <th key={c.key} className={cls} aria-sort={active ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+        <button type="button" className={cx('bd-th-sort', active && 'bd-th-sort-on')} onClick={() => onSort(c.key as TxSortKey)}>
+          {label}
+          <span className="bd-th-arrow" aria-hidden="true">{active ? (sort!.dir === 'asc' ? '↑' : '↓') : '↕'}</span>
+        </button>
+      </th>
+    );
+  };
   return (
     <div className="bd-table-wrap">
       <table className="bd-table">
         <thead>
-          <tr>
-            <th>Date</th>
-            <th>Libellé</th>
-            <th>Catégorie</th>
-            <th>Compte</th>
-            <th className="bd-num">Montant</th>
-          </tr>
+          <tr>{visible.map(head)}</tr>
         </thead>
         <tbody>
           {rows.map((r) => {
             const neutral = !!NEUTRAL_TYPES[r.type];
             const budgetDate = r.purchaseDate || r.date;
+            const cell: Record<string, ReactNode> = {
+              date: (
+                <td key="date" className="bd-tx-date">
+                  {formatDate(budgetDate)}
+                  {r.purchaseDate && r.purchaseDate !== r.date ? <span className="bd-tx-sub">compté le {formatDate(r.date, true)}</span> : null}
+                </td>
+              ),
+              libelle: (
+                <td key="libelle">
+                  <span className="bd-tx-label">
+                    {r.label}
+                    <TypeBadge type={r.type} contributor={r.contributor} />
+                  </span>
+                  {r.raw && show('brut') ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
+                  {cardInLabel && r.card ? <span className="bd-tx-sub">{r.card}</span> : null}
+                </td>
+              ),
+              categorie: <td key="categorie">{neutral ? <span className="bd-tx-sub">—</span> : <CategoryTag {...(r.category || {})} />}</td>,
+              compte: (
+                <td key="compte">
+                  {r.account}
+                  {r.card && !show('carte') ? <span className="bd-tx-sub">{r.card}</span> : null}
+                </td>
+              ),
+              carte: <td key="carte">{r.card ? r.card.replace(/^Carte /, '') : <span className="bd-tx-sub">—</span>}</td>,
+              montant: (
+                <td key="montant" className="bd-num">
+                  <Amount cents={r.cents} variant={neutral ? 'neutral' : 'transaction'} />
+                </td>
+              ),
+            };
             return (
               <tr
                 key={r.id}
@@ -251,25 +311,7 @@ export function TransactionTable({ rows, onRowClick, totals, selectedId }: Trans
                 tabIndex={onRowClick ? 0 : undefined}
                 onKeyDown={onRowClick ? (e) => e.key === 'Enter' && onRowClick(r) : undefined}
               >
-                <td className="bd-tx-date">
-                  {formatDate(budgetDate)}
-                  {r.purchaseDate && r.purchaseDate !== r.date ? <span className="bd-tx-sub">compté le {formatDate(r.date, true)}</span> : null}
-                </td>
-                <td>
-                  <span className="bd-tx-label">
-                    {r.label}
-                    <TypeBadge type={r.type} contributor={r.contributor} />
-                  </span>
-                  {r.raw ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
-                </td>
-                <td>{neutral ? <span className="bd-tx-sub">—</span> : <CategoryTag {...(r.category || {})} />}</td>
-                <td>
-                  {r.account}
-                  {r.card ? <span className="bd-tx-sub">{r.card}</span> : null}
-                </td>
-                <td className="bd-num">
-                  <Amount cents={r.cents} variant={neutral ? 'neutral' : 'transaction'} />
-                </td>
+                {visible.map((c) => cell[c.key])}
               </tr>
             );
           })}
@@ -277,7 +319,7 @@ export function TransactionTable({ rows, onRowClick, totals, selectedId }: Trans
         {totals ? (
           <tfoot>
             <tr>
-              <td colSpan={5}>
+              <td colSpan={visible.length}>
                 <div className="bd-totals">
                   <span>Opérations<b>{totals.count.toLocaleString('fr-FR')}</b></span>
                   <span>Moyenne<b>{formatCents(totals.average)}</b></span>

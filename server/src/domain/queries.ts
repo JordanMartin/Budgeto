@@ -20,7 +20,7 @@ export interface TxFilters {
   types?: string[]; // par défaut : normal + contribution (règlements carte et transferts masqués)
   contributeur?: string;
   q?: string;
-  sort?: 'date' | 'montant';
+  sort?: TxSort;
   dir?: 'asc' | 'desc';
   page?: number;
   pageSize?: number;
@@ -72,13 +72,32 @@ const FROM = `FROM "transaction" t
   LEFT JOIN category c ON c.id = t.category_id
   LEFT JOIN category cp ON cp.id = c.parent_id`;
 
+export const TX_SORTS = ['date', 'libelle', 'categorie', 'compte', 'montant'] as const;
+export type TxSort = (typeof TX_SORTS)[number];
+
+function orderBy(f: TxFilters): string {
+  const d = f.dir === 'asc' ? 'ASC' : 'DESC';
+  const byDate = `t.date_budget ${d}, t.date_op ${d}, t.id ${d}`;
+  // Tri secondaire par date, la plus récente d'abord ; les valeurs vides vont toujours à la fin.
+  const then = 't.date_budget DESC, t.date_op DESC, t.id DESC';
+  switch (f.sort) {
+    case 'montant':
+      return `t.montant ${d}, ${then}`;
+    case 'libelle':
+      return `COALESCE(t.libelle_perso, t.libelle_suggere, t.libelle_brut) COLLATE NOCASE ${d}, ${then}`;
+    case 'categorie':
+      return `c.id IS NULL, COALESCE(cp.nom || ' › ' || c.nom, c.nom) COLLATE NOCASE ${d}, ${then}`;
+    case 'compte':
+      return `a.nom COLLATE NOCASE ${d}, k.nom IS NULL, k.nom COLLATE NOCASE ${d}, ${then}`;
+    default:
+      return byDate;
+  }
+}
+
 export function listTransactions(db: DB, f: TxFilters) {
   const { sql, params } = buildWhere(f);
   const amountExpr = 't.montant';
-  const order =
-    f.sort === 'montant'
-      ? `t.montant ${f.dir === 'desc' ? 'DESC' : 'ASC'}, t.id`
-      : `t.date_budget ${f.dir === 'asc' ? 'ASC' : 'DESC'}, t.date_op ${f.dir === 'asc' ? 'ASC' : 'DESC'}, t.id ${f.dir === 'asc' ? 'ASC' : 'DESC'}`;
+  const order = orderBy(f);
   const pageSize = Math.min(Math.max(f.pageSize ?? 50, 1), 500);
   const page = Math.max(f.page ?? 1, 1);
 
