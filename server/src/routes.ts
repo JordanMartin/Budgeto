@@ -1,0 +1,238 @@
+import type { FastifyInstance } from 'fastify';
+import type { DB } from './db.js';
+import { cancelImport, commitImport, ImportError, previewImport, type UploadedFile } from './domain/importer.js';
+import { reconcile } from './domain/reconcile.js';
+import { accounts360, anomalies, exportTransactionsCsv, listTransactions, type TxFilters } from './domain/queries.js';
+import { parseAmountFr } from './domain/csv.js';
+
+const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'quote_part_defaut', 'groupe_360', 'actif'] as const;
+const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement'] as const;
+const CATEGORY_FIELDS = ['parent_id', 'nom', 'couleur', 'quote_part'] as const;
+
+function pick<T extends readonly string[]>(body: Record<string, unknown>, fields: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of fields) if (f in body) out[f] = body[f] === '' ? null : body[f];
+  return out;
+}
+
+function update(db: DB, table: string, id: number, values: Record<string, unknown>) {
+  const keys = Object.keys(values);
+  if (!keys.length) return;
+  db.prepare(`UPDATE "${table}" SET ${keys.map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...values, id });
+}
+
+function insert(db: DB, table: string, values: Record<string, unknown>): number {
+  const keys = Object.keys(values);
+  return Number(db.prepare(`INSERT INTO "${table}" (${keys.join(', ')}) VALUES (${keys.map((k) => '@' + k).join(', ')})`).run(values).lastInsertRowid);
+}
+
+const list = (v: unknown) =>
+  v == null || v === ''
+    ? undefined
+    : String(v)
+        .split(',')
+        .filter(Boolean);
+const nums = (v: unknown) => list(v)?.map(Number).filter((n) => Number.isFinite(n));
+const cents = (v: unknown) => {
+  if (v == null || v === '') return undefined;
+  try {
+    return Math.abs(parseAmountFr(String(v)));
+  } catch {
+    return undefined;
+  }
+};
+
+function filtersFromQuery(q: Record<string, unknown>): TxFilters {
+  return {
+    accounts: nums(q.accounts),
+    cards: nums(q.cards),
+    from: (q.from as string) || undefined,
+    to: (q.to as string) || undefined,
+    min: cents(q.min),
+    max: cents(q.max),
+    sens: q.sens === 'debit' || q.sens === 'credit' ? q.sens : undefined,
+    categories: nums(q.categories),
+    types: list(q.types),
+    contributeur: (q.contributeur as string) || undefined,
+    q: (q.q as string) || undefined,
+    sort: q.sort === 'montant' ? 'montant' : 'date',
+    dir: q.dir === 'asc' ? 'asc' : 'desc',
+    lecture: q.lecture === 'moi' ? 'moi' : 'foyer',
+    page: q.page ? Number(q.page) : 1,
+    pageSize: q.pageSize ? Number(q.pageSize) : 50,
+  };
+}
+
+export function registerApiRoutes(app: FastifyInstance, db: DB) {
+  // ---------------------------------------------------------------- Référentiels
+  app.get('/api/meta', async () => ({
+    accounts: db.prepare('SELECT id, nom, nature, type, groupe_360, proprietaire, actif FROM account ORDER BY nature, nom').all(),
+    cards: db.prepare('SELECT id, nom, last4, account_id FROM card ORDER BY nom').all(),
+    categories: db.prepare('SELECT id, parent_id, nom, couleur, quote_part FROM category ORDER BY nom').all(),
+    contributeurs: db.prepare("SELECT DISTINCT contributeur FROM \"transaction\" WHERE contributeur IS NOT NULL UNION SELECT contributeur FROM contribution_rule UNION SELECT proprietaire FROM account WHERE proprietaire IS NOT NULL").pluck().all(),
+    anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
+  }));
+
+  // ---------------------------------------------------------------- Comptes
+  app.get('/api/accounts', async () => db.prepare('SELECT * FROM account ORDER BY nature, nom').all());
+  app.post<{ Body: Record<string, unknown> }>('/api/accounts', async (req, reply) => {
+    const v = pick(req.body, ACCOUNT_FIELDS);
+    if (!v.nom || !v.nature) return reply.code(400).send({ error: 'Nom et nature obligatoires.' });
+    const id = insert(db, 'account', v);
+    reconcile(db);
+    return { id };
+  });
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/accounts/:id', async (req) => {
+    update(db, 'account', Number(req.params.id), pick(req.body, ACCOUNT_FIELDS));
+    reconcile(db);
+    return { ok: true };
+  });
+  app.get<{ Params: { id: string } }>('/api/accounts/:id/balances', async (req) =>
+    db.prepare("SELECT id, date, montant, source FROM balance_snapshot WHERE account_id = ? AND source = 'manual' ORDER BY date DESC").all(Number(req.params.id)),
+  );
+  app.post<{ Params: { id: string }; Body: { date: string; montant: string | number } }>('/api/accounts/:id/balances', async (req, reply) => {
+    const montant = typeof req.body.montant === 'number' ? req.body.montant : parseAmountFr(String(req.body.montant));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(req.body.date ?? '')) return reply.code(400).send({ error: 'Date invalide.' });
+    db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, ?, ?, 'manual')
+      ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`).run(Number(req.params.id), req.body.date, montant);
+    return { ok: true };
+  });
+  app.delete<{ Params: { id: string; sid: string } }>('/api/accounts/:id/balances/:sid', async (req) => {
+    db.prepare("DELETE FROM balance_snapshot WHERE id = ? AND account_id = ? AND source = 'manual'").run(Number(req.params.sid), Number(req.params.id));
+    return { ok: true };
+  });
+  app.get('/api/overview', async () => accounts360(db));
+
+  // ---------------------------------------------------------------- Cartes
+  app.get('/api/cards', async () => {
+    const cards = db.prepare('SELECT c.*, a.nom AS compte_nom FROM card c JOIN account a ON a.id = c.account_id ORDER BY c.nom').all() as any[];
+    const modes = db.prepare('SELECT id, card_id, mode, date_effet FROM card_mode ORDER BY date_effet').all() as any[];
+    return cards.map((c) => ({ ...c, modes: modes.filter((m) => m.card_id === c.id) }));
+  });
+  app.post<{ Body: Record<string, any> }>('/api/cards', async (req, reply) => {
+    const b = req.body;
+    const numero = String(b.numero_masque ?? '').replace(/\s/g, '');
+    if (!/^\d{4}\*{4,}\d{4}$/.test(numero) || !b.account_id) return reply.code(400).send({ error: 'Numéro de carte masqué et compte obligatoires.' });
+    const id = db.transaction(() => {
+      const cardId = insert(db, 'card', { ...pick(b, CARD_FIELDS), numero_masque: numero, last4: numero.slice(-4), nom: b.nom || `Carte … ${numero.slice(-4)}`, libelle_compte: b.libelle_compte ?? null });
+      db.prepare('INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(cardId, b.mode === 'immediate' ? 'immediate' : 'deferred', b.date_effet || '1900-01-01');
+      return cardId;
+    })();
+    reconcile(db);
+    return { id };
+  });
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/cards/:id', async (req) => {
+    update(db, 'card', Number(req.params.id), pick(req.body, CARD_FIELDS));
+    reconcile(db);
+    return { ok: true };
+  });
+  app.post<{ Params: { id: string }; Body: { mode: string; date_effet: string } }>('/api/cards/:id/modes', async (req, reply) => {
+    if (!['deferred', 'immediate'].includes(req.body.mode) || !/^\d{4}-\d{2}-\d{2}$/.test(req.body.date_effet ?? ''))
+      return reply.code(400).send({ error: 'Mode et date d’effet obligatoires.' });
+    db.prepare('INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, ?, ?) ON CONFLICT (card_id, date_effet) DO UPDATE SET mode = excluded.mode').run(
+      Number(req.params.id), req.body.mode, req.body.date_effet,
+    );
+    reconcile(db);
+    return { ok: true };
+  });
+  app.delete<{ Params: { id: string; mid: string } }>('/api/cards/:id/modes/:mid', async (req, reply) => {
+    const n = db.prepare('SELECT COUNT(*) FROM card_mode WHERE card_id = ?').pluck().get(Number(req.params.id)) as number;
+    if (n <= 1) return reply.code(400).send({ error: 'Une carte garde au moins un mode.' });
+    db.prepare('DELETE FROM card_mode WHERE id = ? AND card_id = ?').run(Number(req.params.mid), Number(req.params.id));
+    reconcile(db);
+    return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- Catégories et règles
+  app.get('/api/categories', async () => db.prepare('SELECT * FROM category ORDER BY nom').all());
+  app.post<{ Body: Record<string, unknown> }>('/api/categories', async (req, reply) => {
+    const v = pick(req.body, CATEGORY_FIELDS);
+    if (!v.nom) return reply.code(400).send({ error: 'Nom obligatoire.' });
+    return { id: insert(db, 'category', v) };
+  });
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/categories/:id', async (req) => {
+    update(db, 'category', Number(req.params.id), pick(req.body, CATEGORY_FIELDS));
+    return { ok: true };
+  });
+
+  app.get('/api/contribution-rules', async () =>
+    db.prepare('SELECT r.*, a.nom AS compte_nom FROM contribution_rule r LEFT JOIN account a ON a.id = r.account_id ORDER BY r.id').all(),
+  );
+  app.post<{ Body: Record<string, any> }>('/api/contribution-rules', async (req, reply) => {
+    const b = req.body;
+    if (!b.motif || !b.contributeur) return reply.code(400).send({ error: 'Motif et contributeur obligatoires.' });
+    const id = insert(db, 'contribution_rule', {
+      account_id: b.account_id || null,
+      motif: String(b.motif).trim(),
+      montant: b.montant ? parseAmountFr(String(b.montant)) : null,
+      contributeur: String(b.contributeur).trim(),
+    });
+    reconcile(db);
+    return { id };
+  });
+  app.delete<{ Params: { id: string } }>('/api/contribution-rules/:id', async (req) => {
+    db.prepare('DELETE FROM contribution_rule WHERE id = ?').run(Number(req.params.id));
+    reconcile(db);
+    return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- Import
+  app.post<{ Body: { files: UploadedFile[] } }>('/api/import/preview', async (req) => previewImport(db, req.body.files ?? []));
+  app.post<{ Body: { files: UploadedFile[] } }>('/api/import', async (req, reply) => {
+    try {
+      return commitImport(db, req.body.files ?? []);
+    } catch (e) {
+      if (e instanceof ImportError) return reply.code(409).send({ error: e.message });
+      throw e;
+    }
+  });
+  app.get('/api/imports', async () => db.prepare('SELECT * FROM import_batch ORDER BY importe_le DESC, id DESC').all());
+  app.post<{ Params: { id: string } }>('/api/imports/:id/cancel', async (req) => {
+    cancelImport(db, Number(req.params.id));
+    return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- Transactions
+  app.get<{ Querystring: Record<string, unknown> }>('/api/transactions', async (req) => listTransactions(db, filtersFromQuery(req.query)));
+  app.get<{ Querystring: Record<string, unknown> }>('/api/transactions/export', async (req, reply) => {
+    reply.header('content-type', 'text/csv; charset=utf-8');
+    reply.header('content-disposition', `attachment; filename="budgeto-transactions-${new Date().toISOString().slice(0, 10)}.csv"`);
+    return exportTransactionsCsv(db, filtersFromQuery(req.query));
+  });
+  app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/transactions/:id', async (req, reply) => {
+    const id = Number(req.params.id);
+    const b = req.body;
+    const v: Record<string, unknown> = pick(b, ['libelle_perso', 'note', 'category_id', 'quote_part'] as const);
+    let needsReconcile = false;
+    if ('type' in b) {
+      if (b.type === 'auto' || b.type == null) {
+        v.type_manuel = 0;
+        needsReconcile = true;
+      } else {
+        if (!['normal', 'transfert_interne', 'reglement_carte', 'contribution'].includes(b.type)) return reply.code(400).send({ error: 'Type inconnu.' });
+        v.type = b.type;
+        v.type_manuel = 1;
+      }
+    }
+    if ('contributeur' in b) {
+      v.contributeur = b.contributeur || null;
+      v.type_manuel = 1;
+      if (!('type' in b) && b.contributeur) v.type = 'contribution';
+    }
+    update(db, 'transaction', id, v);
+    if (needsReconcile) reconcile(db);
+    return db.prepare('SELECT * FROM "transaction" WHERE id = ?').get(id);
+  });
+
+  // ---------------------------------------------------------------- Anomalies et transferts
+  app.get('/api/anomalies', async () => anomalies(db));
+  app.post<{ Body: { outId: number; inId: number } }>('/api/transfers', async (req, reply) => {
+    const { outId, inId } = req.body;
+    const o = db.prepare('SELECT montant, account_id FROM "transaction" WHERE id = ?').get(outId) as any;
+    const i = db.prepare('SELECT montant, account_id FROM "transaction" WHERE id = ?').get(inId) as any;
+    if (!o || !i || o.montant !== -i.montant || o.account_id === i.account_id) return reply.code(400).send({ error: 'Paire invalide.' });
+    db.prepare('INSERT INTO transfer_link (tx_out_id, tx_in_id, confirme) VALUES (?, ?, 1)').run(outId, inId);
+    reconcile(db);
+    return { ok: true };
+  });
+}

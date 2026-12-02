@@ -1,0 +1,288 @@
+import type { DB } from '../db.js';
+import { checkBalances, pairTransfers } from './matching.js';
+
+// ---------------------------------------------------------------------------
+// Transactions
+// ---------------------------------------------------------------------------
+
+export const NEUTRAL_TYPES = ['transfert_interne', 'reglement_carte'] as const;
+export const ALL_TYPES = ['normal', 'transfert_interne', 'reglement_carte', 'contribution'] as const;
+
+export interface TxFilters {
+  accounts?: number[];
+  cards?: number[];
+  from?: string;
+  to?: string;
+  min?: number; // centimes, sur la valeur absolue
+  max?: number;
+  sens?: 'debit' | 'credit';
+  categories?: number[];
+  types?: string[]; // par défaut : normal + contribution (règlements carte et transferts masqués)
+  contributeur?: string;
+  q?: string;
+  sort?: 'date' | 'montant';
+  dir?: 'asc' | 'desc';
+  lecture?: 'foyer' | 'moi';
+  page?: number;
+  pageSize?: number;
+}
+
+/** Quote-part effective (part de Jordan, en %) = transaction ?? catégorie ?? compte ?? 100. */
+const QUOTE_PART_SQL = `COALESCE(t.quote_part, c.quote_part, cp.quote_part, a.quote_part_defaut, 100)`;
+
+function ftsQuery(q: string): string {
+  // Chaque mot devient un préfixe ; les guillemets sont neutralisés.
+  return q
+    .split(/\s+/)
+    .map((w) => w.replace(/"/g, ''))
+    .filter(Boolean)
+    .map((w) => `"${w}"*`)
+    .join(' ');
+}
+
+function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const inList = (col: string, values: unknown[]) => {
+    where.push(`${col} IN (${values.map(() => '?').join(',')})`);
+    params.push(...values);
+  };
+  if (f.accounts?.length) inList('t.account_id', f.accounts);
+  if (f.cards?.length) inList('t.card_id', f.cards);
+  if (f.from) (where.push('t.date_budget >= ?'), params.push(f.from));
+  if (f.to) (where.push('t.date_budget <= ?'), params.push(f.to));
+  if (f.min != null) (where.push('ABS(t.montant) >= ?'), params.push(f.min));
+  if (f.max != null) (where.push('ABS(t.montant) <= ?'), params.push(f.max));
+  if (f.sens === 'debit') where.push('t.montant < 0');
+  if (f.sens === 'credit') where.push('t.montant > 0');
+  if (f.categories?.length) {
+    const marks = f.categories.map(() => '?').join(',');
+    where.push(`(t.category_id IN (${marks}) OR c.parent_id IN (${marks}))`);
+    params.push(...f.categories, ...f.categories);
+  }
+  inList('t.type', f.types?.length ? f.types : ['normal', 'contribution']);
+  if (f.contributeur) (where.push('t.contributeur = ?'), params.push(f.contributeur));
+  if (f.q?.trim()) {
+    where.push('t.id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?)');
+    params.push(ftsQuery(f.q));
+  }
+  // Le filtre de type est toujours présent : la clause WHERE n'est jamais vide.
+  return { sql: 'WHERE ' + where.join(' AND '), params };
+}
+
+const FROM = `FROM "transaction" t
+  JOIN account a ON a.id = t.account_id
+  LEFT JOIN card k ON k.id = t.card_id
+  LEFT JOIN category c ON c.id = t.category_id
+  LEFT JOIN category cp ON cp.id = c.parent_id`;
+
+export function listTransactions(db: DB, f: TxFilters) {
+  const { sql, params } = buildWhere(f);
+  const moi = f.lecture === 'moi';
+  const amountExpr = moi ? `CAST(ROUND(t.montant * ${QUOTE_PART_SQL} / 100.0) AS INTEGER)` : 't.montant';
+  const order =
+    f.sort === 'montant'
+      ? `t.montant ${f.dir === 'desc' ? 'DESC' : 'ASC'}, t.id`
+      : `t.date_budget ${f.dir === 'asc' ? 'ASC' : 'DESC'}, t.date_op ${f.dir === 'asc' ? 'ASC' : 'DESC'}, t.id ${f.dir === 'asc' ? 'ASC' : 'DESC'}`;
+  const pageSize = Math.min(Math.max(f.pageSize ?? 50, 1), 500);
+  const page = Math.max(f.page ?? 1, 1);
+
+  const rows = db
+    .prepare(
+      `SELECT t.*, ${amountExpr} AS montant_lecture, ${QUOTE_PART_SQL} AS quote_part_effective,
+        a.nom AS compte_nom, k.nom AS carte_nom, k.last4 AS carte_last4,
+        c.nom AS categorie_nom, c.couleur AS categorie_couleur, cp.nom AS categorie_parent_nom, cp.couleur AS categorie_parent_couleur
+       ${FROM} ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    )
+    .all(...params, pageSize, (page - 1) * pageSize);
+
+  const totals = db
+    .prepare(
+      `SELECT COUNT(*) AS nombre, COALESCE(SUM(${amountExpr}), 0) AS somme,
+        COALESCE(SUM(CASE WHEN t.montant < 0 THEN ${amountExpr} END), 0) AS depenses,
+        COALESCE(SUM(CASE WHEN t.montant > 0 THEN ${amountExpr} END), 0) AS revenus
+       ${FROM} ${sql} AND t.type NOT IN ('transfert_interne', 'reglement_carte')`,
+    )
+    .get(...params) as { nombre: number; somme: number; depenses: number; revenus: number };
+  const total = db.prepare(`SELECT COUNT(*) ${FROM} ${sql}`).pluck().get(...params) as number;
+
+  return {
+    rows,
+    page,
+    pageSize,
+    total,
+    totaux: { ...totals, moyenne: totals.nombre ? Math.round(totals.somme / totals.nombre) : 0 },
+  };
+}
+
+export function exportTransactionsCsv(db: DB, f: TxFilters): string {
+  const { rows } = listTransactions(db, { ...f, page: 1, pageSize: 500 });
+  const all: Record<string, unknown>[] = [];
+  let page = 1;
+  let batch = rows as Record<string, unknown>[];
+  while (batch.length) {
+    all.push(...batch);
+    if (batch.length < 500) break;
+    page++;
+    batch = listTransactions(db, { ...f, page, pageSize: 500 }).rows as Record<string, unknown>[];
+  }
+  const head = ['Date budget', 'Date opération', 'Date valeur', 'Libellé', 'Libellé brut', 'Catégorie', 'Compte', 'Carte', 'Type', 'Contributeur', 'Montant', 'Note'];
+  const esc = (v: unknown) => {
+    const s = v == null ? '' : String(v);
+    return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const fr = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
+  const lines = all.map((r) =>
+    [
+      r.date_budget, r.date_op, r.date_valeur,
+      r.libelle_perso ?? r.libelle_suggere ?? r.libelle_brut, r.libelle_brut,
+      r.categorie_parent_nom ? `${r.categorie_parent_nom} › ${r.categorie_nom}` : r.categorie_nom,
+      r.compte_nom, r.carte_last4 ? `… ${r.carte_last4}` : '', r.type, r.contributeur,
+      fr(r.montant_lecture as number), r.note,
+    ].map(esc).join(';'),
+  );
+  return '﻿' + [head.join(';'), ...lines].join('\r\n') + '\r\n';
+}
+
+// ---------------------------------------------------------------------------
+// Vue 360
+// ---------------------------------------------------------------------------
+
+const STALE_DAYS = 92;
+
+export function addDays(iso: string, days: number): string {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** En-cours non réglé d'une carte différée : opérations postérieures au dernier lot réglé. */
+export function cardPending(db: DB, cardId: number): number {
+  const last = db.prepare('SELECT MAX(date_op) FROM "transaction" WHERE card_id = ? AND settlement_id IS NOT NULL').pluck().get(cardId) as
+    | string
+    | null;
+  return (db
+    .prepare(`SELECT COALESCE(SUM(montant), 0) FROM "transaction" WHERE card_id = ? AND settlement_id IS NULL AND date_op > ?`)
+    .pluck()
+    .get(cardId, last ?? '0000-00-00') as number);
+}
+
+export function accounts360(db: DB, ref = today()) {
+  const accounts = db.prepare('SELECT * FROM account WHERE actif = 1 ORDER BY groupe_360, nature, nom').all() as Record<string, any>[];
+  const lastSnap = db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date DESC, source = \'manual\' DESC LIMIT 1');
+  const cards = db.prepare('SELECT id, nom, last4 FROM card WHERE account_id = ?');
+  const staleLimit = addDays(ref, -STALE_DAYS);
+  const items = accounts.map((a) => {
+    const snap = lastSnap.get(a.id) as { date: string; montant: number; source: string } | undefined;
+    const cs = (cards.all(a.id) as { id: number; nom: string; last4: string }[]).map((c) => ({ ...c, enCours: cardPending(db, c.id) }));
+    return {
+      id: a.id,
+      nom: a.nom,
+      nature: a.nature,
+      type: a.type,
+      institution: a.institution,
+      groupe: a.groupe_360,
+      proprietaire: a.proprietaire,
+      quotePart: a.quote_part_defaut ?? 100,
+      solde: snap?.montant ?? 0,
+      date: snap?.date ?? null,
+      manuel: snap?.source === 'manual',
+      ancien: a.nature === 'external' && (!snap || snap.date < staleLimit),
+      cartes: cs,
+      enCours: cs.reduce((s, c) => s + c.enCours, 0),
+    };
+  });
+  const groups = (['courant', 'epargne', 'placement'] as const).map((g) => {
+    const accs = items.filter((i) => i.groupe === g);
+    return { groupe: g, total: accs.reduce((s, x) => s + x.solde, 0), comptes: accs };
+  });
+  return { date: ref, total: items.reduce((s, x) => s + x.solde, 0), groupes: groups };
+}
+
+// ---------------------------------------------------------------------------
+// Anomalies
+// ---------------------------------------------------------------------------
+
+export interface Anomaly {
+  id: string;
+  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche';
+  tone: 'danger' | 'warning' | 'success';
+  date: string | null;
+  data: Record<string, unknown>;
+}
+
+export function anomalies(db: DB, ref = today()): Anomaly[] {
+  const out: Anomaly[] = [];
+
+  // Écarts de solde (en date de valeur) sur les comptes importés.
+  const imported = db.prepare("SELECT id, nom FROM account WHERE nature = 'imported'").all() as { id: number; nom: string }[];
+  for (const a of imported) {
+    const txs = db
+      .prepare('SELECT COALESCE(date_valeur, date_op) AS dateValeur, montant FROM "transaction" WHERE account_id = ? AND card_id IS NULL')
+      .all(a.id) as { dateValeur: string; montant: number }[];
+    const snaps = db.prepare("SELECT date, montant FROM balance_snapshot WHERE account_id = ? AND source = 'csv'").all(a.id) as {
+      date: string; montant: number;
+    }[];
+    for (const g of checkBalances(txs, snaps))
+      out.push({ id: `solde-${a.id}-${g.date}`, kind: 'ecart_solde', tone: 'danger', date: g.date, data: { compte: a.nom, accountId: a.id, ...g, ecart: g.attendu - g.calcule } });
+  }
+
+  // Règlements carte.
+  const settlements = db
+    .prepare(
+      `SELECT s.id, s.statut, t.date_op, t.montant, k.last4, k.id AS card_id,
+        (SELECT COUNT(*) FROM "transaction" o WHERE o.settlement_id = s.id) AS nb,
+        (SELECT MIN(date_op) FROM "transaction" o WHERE o.settlement_id = s.id) AS du,
+        (SELECT MAX(date_op) FROM "transaction" o WHERE o.settlement_id = s.id) AS au
+       FROM settlement s JOIN "transaction" t ON t.id = s.transaction_id JOIN card k ON k.id = s.card_id ORDER BY t.date_op DESC`,
+    )
+    .all() as Record<string, any>[];
+  const recent = addDays(ref, -62);
+  for (const s of settlements) {
+    if (s.statut === 'unmatched')
+      out.push({ id: `reglement-${s.id}`, kind: 'reglement_non_rapproche', tone: 'warning', date: s.date_op, data: { last4: s.last4, cardId: s.card_id, montant: s.montant } });
+    else if (s.date_op >= recent)
+      out.push({ id: `reglement-${s.id}`, kind: 'reglement_rapproche', tone: 'success', date: s.date_op, data: { last4: s.last4, montant: s.montant, nb: s.nb, du: s.du, au: s.au } });
+  }
+
+  // Paires de transferts ambiguës.
+  const remaining = db
+    .prepare(`SELECT t.id, t.account_id AS accountId, t.date_op AS dateOp, t.montant, t.libelle_brut, a.nom AS compte
+      FROM "transaction" t JOIN account a ON a.id = t.account_id WHERE t.card_id IS NULL AND t.type IN ('normal', 'contribution') AND t.type_manuel = 0`)
+    .all() as { id: number; accountId: number; dateOp: string; montant: number; libelle_brut: string; compte: string }[];
+  const byId = new Map(remaining.map((r) => [r.id, r]));
+  for (const amb of pairTransfers(remaining).ambiguous) {
+    const o = byId.get(amb.outId)!;
+    out.push({
+      id: `transfert-${amb.outId}`,
+      kind: 'transfert_ambigu',
+      tone: 'warning',
+      date: o.dateOp,
+      data: {
+        sortie: { id: o.id, compte: o.compte, date: o.dateOp, montant: o.montant, libelle: o.libelle_brut },
+        candidats: amb.inIds.map((id) => {
+          const i = byId.get(id)!;
+          return { id: i.id, compte: i.compte, date: i.dateOp, montant: i.montant, libelle: i.libelle_brut };
+        }),
+      },
+    });
+  }
+
+  // Relevés externes de plus de 3 mois.
+  const limit = addDays(ref, -STALE_DAYS);
+  const externals = db
+    .prepare(`SELECT a.id, a.nom, (SELECT date FROM balance_snapshot WHERE account_id = a.id ORDER BY date DESC LIMIT 1) AS date,
+      (SELECT montant FROM balance_snapshot WHERE account_id = a.id ORDER BY date DESC LIMIT 1) AS montant
+      FROM account a WHERE a.nature = 'external' AND a.actif = 1`)
+    .all() as { id: number; nom: string; date: string | null; montant: number | null }[];
+  for (const e of externals)
+    if (!e.date || e.date < limit)
+      out.push({ id: `releve-${e.id}`, kind: 'releve_ancien', tone: 'warning', date: e.date, data: { compte: e.nom, accountId: e.id, montant: e.montant } });
+
+  const rank = { danger: 0, warning: 1, success: 2 };
+  return out.sort((a, b) => rank[a.tone] - rank[b.tone] || (b.date ?? '').localeCompare(a.date ?? ''));
+}

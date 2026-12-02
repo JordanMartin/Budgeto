@@ -1,0 +1,256 @@
+import { describe, expect, it } from 'vitest';
+import { cancelImport, commitImport, previewImport } from '../src/domain/importer.js';
+import { anomalies, listTransactions } from '../src/domain/queries.js';
+import { createAccount, createCard, csvBrut, csvLivret, memoryDb, type Line } from './helpers.js';
+
+const PERSO = '00040000001';
+const JOINT = '00040000002';
+const LIVRET = '00040000003';
+
+const persoLines: Line[] = [
+  { op: '2026-07-06', lib: 'VIR SEPA NOTAIRE', amount: -400000, num: PERSO, compte: 'BoursoBank', solde: 200000 },
+  { op: '2026-07-06', lib: 'VIR SEPA NOTAIRE', amount: -400000, num: PERSO, compte: 'BoursoBank', solde: 200000 },
+  { op: '2026-07-01', lib: 'VIR SALAIRE ACME', amount: 1000000, num: PERSO, compte: 'BoursoBank', solde: 1000000 },
+  { op: '2026-07-03', lib: 'CARTE 02/07/26 BOULANGERIE CB*9211', cat: 'Courses', parent: 'Alimentation', amount: -350, num: '4810********9211', compte: 'ULTIM' },
+];
+
+describe('import', () => {
+  it('propose de configurer les comptes et cartes inconnus avant d’importer', () => {
+    const db = memoryDb();
+    const p = previewImport(db, [{ name: 'perso.csv', content: csvBrut(persoLines) }]);
+    expect(p.pret).toBe(false);
+    expect(p.comptesInconnus.map((c) => c.numero)).toEqual([PERSO]);
+    expect(p.cartesInconnues).toMatchObject([{ last4: '9211', parentNumero: PERSO }]);
+    expect(() => commitImport(db, [{ name: 'perso.csv', content: csvBrut(persoLines) }])).toThrow();
+  });
+
+  it('réimporter un fichier ajoute 0 transaction ; les 2 × −4 000 € restent 2 lignes', () => {
+    const db = memoryDb();
+    const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso' });
+    createCard(db, acc, '4810********9211');
+    const file = { name: 'perso.csv', content: csvBrut(persoLines) };
+    const first = commitImport(db, [file]);
+    expect(first.preview.total.nouvelles).toBe(4);
+    const again = previewImport(db, [file]);
+    expect(again.total).toMatchObject({ nouvelles: 0, ignorees: 4 });
+    // La version « livret » (ou Excel) du même fichier est reconnue identique.
+    expect(previewImport(db, [{ name: 'perso-excel.csv', content: csvLivret(persoLines) }]).total.nouvelles).toBe(0);
+    commitImport(db, [file]);
+    const n = db.prepare('SELECT COUNT(*) FROM "transaction" WHERE montant = -400000').pluck().get();
+    expect(n).toBe(2);
+  });
+
+  it('un export qui chevauche n’ajoute que les nouvelles opérations', () => {
+    const db = memoryDb();
+    createAccount(db, { numero: PERSO, nom: 'Compte perso' });
+    const lines = persoLines.slice(0, 3);
+    commitImport(db, [{ name: 'a.csv', content: csvBrut(lines.slice(1)) }]);
+    const p = previewImport(db, [{ name: 'b.csv', content: csvBrut(lines) }]);
+    // Le second −4 000 € est de rang 1 dans b.csv mais rang 0 dans a.csv : le rang suit le fichier.
+    expect(p.total.nouvelles).toBe(1);
+  });
+
+  it('annule un import et ses transactions', () => {
+    const db = memoryDb();
+    const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso' });
+    createCard(db, acc, '4810********9211');
+    const { batches } = commitImport(db, [{ name: 'perso.csv', content: csvBrut(persoLines) }]);
+    cancelImport(db, batches[0]);
+    expect(db.prepare('SELECT COUNT(*) FROM "transaction"').pluck().get()).toBe(0);
+    expect(db.prepare('SELECT statut FROM import_batch').pluck().get()).toBe('cancelled');
+  });
+
+  it('crée les catégories depuis celles de Bourso et rattache l’achat carte à sa date d’achat', () => {
+    const db = memoryDb();
+    const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso' });
+    createCard(db, acc, '4810********9211');
+    commitImport(db, [{ name: 'perso.csv', content: csvBrut(persoLines) }]);
+    const tx = db.prepare("SELECT t.date_budget, c.nom, p.nom AS parent FROM \"transaction\" t JOIN category c ON c.id = t.category_id JOIN category p ON p.id = c.parent_id WHERE t.card_id IS NOT NULL").get();
+    expect(tx).toEqual({ date_budget: '2026-07-02', nom: 'Courses', parent: 'Alimentation' });
+  });
+});
+
+describe('débit différé', () => {
+  function setup(mode: 'deferred' | 'immediate' = 'deferred') {
+    const db = memoryDb();
+    const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint' });
+    const card = createCard(db, joint, '4810********6565', mode);
+    return { db, joint, card };
+  }
+  const card = (op: string, achat: string, amount: number, lib = 'MAGASIN'): Line => ({
+    op,
+    lib: `${amount > 0 ? 'AVOIR' : 'CARTE'} ${achat.slice(8, 10)}/${achat.slice(5, 7)}/${achat.slice(2, 4)} ${lib} CB*6565`,
+    amount,
+    num: '4810********6565',
+    compte: 'BoursoBank (joint)',
+  });
+  const account = (op: string, lib: string, amount: number, solde = 0): Line => ({ op, lib, amount, num: JOINT, compte: 'BoursoBank (joint)', solde });
+
+  // Cycle du 01/12/2026 : opérations comptées du 29/10 au 26/11 ; celles du 27/11 au 01/12 passent au cycle suivant.
+  const cycle: Line[] = [
+    card('2026-10-29', '2026-10-28', -100000),
+    card('2026-11-06', '2026-11-05', 1198, 'VINTED'),
+    card('2026-11-15', '2026-11-14', -22980),
+    card('2026-11-26', '2026-11-25', -10000),
+    card('2026-11-28', '2026-11-27', -5000),
+    card('2026-12-01', '2026-11-30', -8423, 'CARREFOUR'),
+    account('2026-12-01', 'Relevé différé Carte 4810********6565', -132980),
+    account('2026-12-01', 'Crédit Carte 4810********6565', 1198),
+  ];
+
+  it('rapproche les deux lignes du 01/12 (débit et avoir) par montant, pas par mois', () => {
+    const { db } = setup();
+    commitImport(db, [{ name: 'joint.csv', content: csvBrut(cycle) }]);
+    const s = db.prepare('SELECT t.montant, s.statut, (SELECT COUNT(*) FROM "transaction" o WHERE o.settlement_id = s.id) AS nb FROM settlement s JOIN "transaction" t ON t.id = s.transaction_id ORDER BY t.montant').all();
+    expect(s).toEqual([
+      { montant: -132980, statut: 'matched', nb: 3 },
+      { montant: 1198, statut: 'matched', nb: 1 },
+    ]);
+    // Les opérations du 28/11 et du 01/12 restent en-cours.
+    const pending = db.prepare('SELECT SUM(montant) FROM "transaction" WHERE card_id IS NOT NULL AND settlement_id IS NULL').pluck().get();
+    expect(pending).toBe(-13423);
+  });
+
+  it('ne compte aucune opération carte deux fois dans les totaux', () => {
+    const { db } = setup();
+    commitImport(db, [{ name: 'joint.csv', content: csvBrut(cycle) }]);
+    const r = listTransactions(db, {});
+    expect(r.rows.every((t: any) => t.type !== 'reglement_carte')).toBe(true);
+    expect(r.totaux.somme).toBe(-100000 + 1198 - 22980 - 10000 - 5000 - 8423);
+  });
+
+  it('rattache un achat du 30/11 compté le 01/12 au budget de novembre', () => {
+    const { db } = setup();
+    commitImport(db, [{ name: 'joint.csv', content: csvBrut(cycle) }]);
+    const nov = listTransactions(db, { from: '2026-11-01', to: '2026-11-30', q: 'carrefour' });
+    expect(nov.total).toBe(1);
+  });
+
+  it('signale un règlement non rapproché en début d’historique', () => {
+    const { db } = setup();
+    commitImport(db, [{ name: 'joint.csv', content: csvBrut([card('2026-11-15', '2026-11-14', -5000), account('2026-12-01', 'Relevé différé Carte 4810********6565', -23989)]) }]);
+    const a = anomalies(db, '2026-12-02').filter((x) => x.kind === 'reglement_non_rapproche');
+    expect(a).toHaveLength(1);
+    expect(a[0].data).toMatchObject({ last4: '6565', montant: -23989 });
+  });
+
+  it('accepte des opérations orphelines en début d’historique puis rapproche les cycles suivants', () => {
+    const { db } = setup();
+    const lines = [
+      card('2026-09-20', '2026-09-19', -1111), // cycle réglé le 01/10, dont le reste précède l'import
+      account('2026-10-01', 'Relevé différé Carte 4810********6565', -9999),
+      card('2026-10-05', '2026-10-04', -2000),
+      card('2026-10-20', '2026-10-19', -3000),
+      account('2026-11-01', 'Relevé différé Carte 4810********6565', -5000),
+    ];
+    commitImport(db, [{ name: 'joint.csv', content: csvBrut(lines) }]);
+    const st = db.prepare('SELECT t.date_op, s.statut FROM settlement s JOIN "transaction" t ON t.id = s.transaction_id ORDER BY t.date_op').all();
+    expect(st).toEqual([
+      { date_op: '2026-10-01', statut: 'unmatched' },
+      { date_op: '2026-11-01', statut: 'matched' },
+    ]);
+  });
+
+  it('respecte le passage d’une carte en débit immédiat à une date donnée', () => {
+    const { db, card: cardId } = setup();
+    db.prepare("INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, 'immediate', '2026-11-01')").run(cardId);
+    const lines = [
+      card('2026-10-10', '2026-10-09', -2000),
+      account('2026-11-01', 'Relevé différé Carte 4810********6565', -2000),
+      card('2026-11-10', '2026-11-09', -3000),
+    ];
+    commitImport(db, [{ name: 'joint.csv', content: csvBrut(lines) }]);
+    const st = db.prepare('SELECT statut FROM settlement').pluck().all();
+    expect(st).toEqual(['matched']);
+    const after = db.prepare("SELECT settlement_id, type FROM \"transaction\" WHERE date_op = '2026-11-10'").get();
+    expect(after).toEqual({ settlement_id: null, type: 'normal' });
+  });
+});
+
+describe('transferts et contributions', () => {
+  function setup() {
+    const db = memoryDb();
+    const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Jordan' });
+    const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', proprietaire: 'Commun' });
+    const livret = createAccount(db, { numero: LIVRET, nom: 'Livret A', proprietaire: 'Jordan', groupe: 'epargne', type: 'livret' });
+    return { db, perso, joint, livret };
+  }
+  const types = (db: ReturnType<typeof memoryDb>) =>
+    db.prepare('SELECT libelle_brut AS lib, account_id AS acc, type, sous_type AS st, contributeur AS c FROM "transaction" ORDER BY id').all();
+
+  it('apparie les virements entre comptes suivis et les exclut des totaux', () => {
+    const { db, perso, livret } = setup();
+    commitImport(db, [
+      { name: 'perso.csv', content: csvBrut([{ op: '2026-11-14', lib: 'VIR Livret A', amount: -50000, num: PERSO, compte: 'BoursoBank', solde: 0 }]) },
+      { name: 'livret.csv', content: csvLivret([{ op: '2026-11-15', lib: 'VIR Regularisation du compte BoursoB', amount: 50000, num: LIVRET, compte: 'LIVRET A', solde: 50000 }]) },
+    ]);
+    expect(types(db)).toEqual([
+      { lib: 'VIR Livret A', acc: perso, type: 'transfert_interne', st: null, c: null },
+      { lib: 'VIR Regularisation du compte BoursoB', acc: livret, type: 'transfert_interne', st: null, c: null },
+    ]);
+    expect(listTransactions(db, {}).total).toBe(0);
+  });
+
+  it('un virement perso → joint est un transfert interne et une contribution de Jordan', () => {
+    const { db } = setup();
+    commitImport(db, [
+      { name: 'perso.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Vers joint', amount: -120000, num: PERSO, compte: 'BoursoBank', solde: 0 }]) },
+      { name: 'joint.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Regularisation du compte BoursoB', amount: 120000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) },
+    ]);
+    const t = types(db) as any[];
+    expect(t[0].type).toBe('transfert_interne');
+    expect(t[1]).toMatchObject({ type: 'contribution', c: 'Jordan' });
+    expect(listTransactions(db, { contributeur: 'Jordan' }).total).toBe(1);
+  });
+
+  it('signale une paire ambiguë au lieu de choisir', () => {
+    const { db } = setup();
+    commitImport(db, [
+      { name: 'perso.csv', content: csvBrut([{ op: '2026-11-14', lib: 'VIR 500', amount: -50000, num: PERSO, compte: 'BoursoBank', solde: 0 }]) },
+      { name: 'joint.csv', content: csvBrut([{ op: '2026-11-15', lib: 'VIR Regularisation du compte BoursoB', amount: 50000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) },
+      { name: 'livret.csv', content: csvLivret([{ op: '2026-11-14', lib: 'VIR Regularisation du compte BoursoB', amount: 50000, num: LIVRET, compte: 'LIVRET A', solde: 0 }]) },
+    ]);
+    expect((types(db) as any[]).every((t) => t.type === 'normal')).toBe(true);
+    const a = anomalies(db, '2026-12-02').filter((x) => x.kind === 'transfert_ambigu');
+    expect(a).toHaveLength(1);
+    expect((a[0].data.candidats as unknown[]).length).toBe(2);
+  });
+
+  it('reconnaît les contributions de la conjointe par règle de libellé', () => {
+    const { db, joint } = setup();
+    db.prepare("INSERT INTO contribution_rule (account_id, motif, contributeur) VALUES (?, 'VIR Virement depuis CCP BOURSORAMA P', 'Conjointe')").run(joint);
+    commitImport(db, [{ name: 'joint.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Virement depuis CCP BOURSORAMA P', amount: 90000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) }]);
+    expect(types(db)[0]).toMatchObject({ type: 'contribution', c: 'Conjointe' });
+  });
+
+  it('reconnaît un versement vers un compte externe (épargne) par motif de libellé', () => {
+    const { db } = setup();
+    createAccount(db, { nom: 'PEA', nature: 'external', groupe: 'placement', motif: 'PEA BOURSO' });
+    commitImport(db, [{ name: 'perso.csv', content: csvBrut([{ op: '2026-11-10', lib: 'VIR PEA BOURSO 1234', amount: -30000, num: PERSO, compte: 'BoursoBank', solde: 0 }]) }]);
+    expect(types(db)[0]).toMatchObject({ type: 'transfert_interne', st: 'epargne' });
+  });
+});
+
+describe('contrôle des soldes', () => {
+  it('recalcule les soldes en date de valeur et signale un écart', () => {
+    const db = memoryDb();
+    createAccount(db, { numero: PERSO, nom: 'Compte perso' });
+    const lines: Line[] = [
+      { op: '2026-11-25', lib: 'OUVERTURE', amount: 100000, num: PERSO, compte: 'BoursoBank', solde: 100000 },
+      // Virement du 27 avec valeur au 26 : compte dès le 26.
+      { op: '2026-11-27', val: '2026-11-26', lib: 'VIR RECU', amount: 5000, num: PERSO, compte: 'BoursoBank', solde: 103000 },
+      { op: '2026-11-26', lib: 'PRLV EDF', amount: -2000, num: PERSO, compte: 'BoursoBank', solde: 103000 },
+      { op: '2026-11-28', lib: 'PRLV FREE', amount: -1000, num: PERSO, compte: 'BoursoBank', solde: 102000 },
+    ];
+    commitImport(db, [{ name: 'perso.csv', content: csvBrut(lines) }]);
+    expect(anomalies(db, '2026-12-02').filter((a) => a.kind === 'ecart_solde')).toEqual([]);
+
+    const db2 = memoryDb();
+    createAccount(db2, { numero: PERSO, nom: 'Compte perso' });
+    const missing = lines.map((l) => (l.lib === 'PRLV FREE' ? { ...l, solde: 101000 } : l));
+    commitImport(db2, [{ name: 'perso.csv', content: csvBrut(missing) }]);
+    const gaps = anomalies(db2, '2026-12-02').filter((a) => a.kind === 'ecart_solde');
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0].data).toMatchObject({ date: '2026-11-28', attendu: 101000, calcule: 102000, ecart: -1000 });
+  });
+});
