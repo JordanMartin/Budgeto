@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
-import { AccountGroup, Alert, Amount, Button, Field, Panel, Segmented, SelectField, type AccountItem } from '../ds';
+import { AccountGroup, Alert, Amount, Button, Field, Panel, SelectField, type AccountItem } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 
@@ -13,7 +13,7 @@ interface Overview {
     total: number;
     comptes: {
       id: number; nom: string; nature: string; institution: string | null; solde: number; date: string | null; manuel: boolean;
-      ancien: boolean; enCours: number; quotePart: number; cartes: { id: number; nom: string; last4: string; enCours: number }[];
+      ancien: boolean; enCours: number; cartes: { id: number; nom: string; last4: string; enCours: number }[];
     }[];
   }[];
 }
@@ -22,15 +22,10 @@ const TITLES = { courant: 'Disponible', epargne: 'Épargne réglementée', place
 
 export function Comptes({ refreshMeta }: ScreenProps) {
   const { data, reload } = useApi<Overview>('/api/overview');
-  const [lecture, setLecture] = useState<'foyer' | 'moi'>('foyer');
   const [releve, setReleve] = useState<number | 'choose' | null>(null);
 
   if (!data) return <main className="main" />;
-  const share = (cents: number, qp: number) => (lecture === 'moi' ? Math.round((cents * qp) / 100) : cents);
-  const groups = data.groupes.map((g) => ({
-    ...g,
-    comptes: g.comptes.map((c) => ({ ...c, solde: share(c.solde, c.quotePart), enCours: share(c.enCours, c.quotePart) })),
-  }));
+  const groups = data.groupes;
   const groupTotal = (g: (typeof groups)[number]) => g.comptes.reduce((s, c) => s + c.solde, 0);
   const total = groups.reduce((s, g) => s + groupTotal(g), 0);
   const positive = groups.map((g) => Math.max(groupTotal(g), 0));
@@ -69,11 +64,10 @@ export function Comptes({ refreshMeta }: ScreenProps) {
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Comptes</h1>
-          <p className="page-sub">Patrimoine total au {formatDate(data.date)}{lecture === 'moi' ? ' · quote-part appliquée' : ''}</p>
+          <p className="page-sub">Patrimoine total au {formatDate(data.date)}</p>
           <Amount cents={total} variant="balance" size="xl" />
         </div>
         <div className="page-actions">
-          <Segmented label="Lecture" value={lecture} onChange={setLecture} options={[{ value: 'foyer', label: 'Foyer' }, { value: 'moi', label: 'Mes finances' }]} />
           <Button icon="plus" onClick={() => setReleve('choose')} disabled={externals.length === 0}>
             Saisir un relevé
           </Button>

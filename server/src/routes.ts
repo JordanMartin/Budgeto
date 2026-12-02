@@ -2,12 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import type { DB } from './db.js';
 import { cancelImport, commitImport, ImportError, previewImport, type UploadedFile } from './domain/importer.js';
 import { reconcile } from './domain/reconcile.js';
-import { accounts360, anomalies, commonShare, exportTransactionsCsv, listTransactions, type TxFilters } from './domain/queries.js';
+import { accounts360, anomalies, exportTransactionsCsv, listTransactions, type TxFilters } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
 
 const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif'] as const;
 const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement'] as const;
-const CATEGORY_FIELDS = ['parent_id', 'nom', 'couleur', 'quote_part'] as const;
+const CATEGORY_FIELDS = ['parent_id', 'nom', 'couleur'] as const;
 
 function pick<T extends readonly string[]>(body: Record<string, unknown>, fields: T): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -57,7 +57,6 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     q: (q.q as string) || undefined,
     sort: q.sort === 'montant' ? 'montant' : 'date',
     dir: q.dir === 'asc' ? 'asc' : 'desc',
-    lecture: q.lecture === 'moi' ? 'moi' : 'foyer',
     page: q.page ? Number(q.page) : 1,
     pageSize: q.pageSize ? Number(q.pageSize) : 50,
   };
@@ -68,19 +67,10 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get('/api/meta', async () => ({
     accounts: db.prepare('SELECT id, nom, nature, type, groupe_360, proprietaire, actif FROM account ORDER BY nature, nom').all(),
     cards: db.prepare('SELECT id, nom, last4, account_id FROM card ORDER BY nom').all(),
-    categories: db.prepare('SELECT id, parent_id, nom, couleur, quote_part FROM category ORDER BY nom').all(),
+    categories: db.prepare('SELECT id, parent_id, nom, couleur FROM category ORDER BY nom').all(),
     contributeurs: db.prepare("SELECT DISTINCT contributeur FROM \"transaction\" WHERE contributeur IS NOT NULL UNION SELECT contributeur FROM contribution_rule UNION SELECT proprietaire FROM account WHERE proprietaire IS NOT NULL").pluck().all(),
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
   }));
-
-  // ---------------------------------------------------------------- Réglages
-  app.get('/api/settings', async () => ({ quote_part_commun: commonShare(db) }));
-  app.put<{ Body: { quote_part_commun: number } }>('/api/settings', async (req, reply) => {
-    const v = Number(req.body.quote_part_commun);
-    if (!Number.isInteger(v) || v < 0 || v > 100) return reply.code(400).send({ error: 'Une part entière entre 0 et 100 %.' });
-    db.prepare("INSERT INTO setting (key, value) VALUES ('quote_part_commun', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(v));
-    return { quote_part_commun: v };
-  });
 
   // ---------------------------------------------------------------- Comptes
   app.get('/api/accounts', async () => db.prepare('SELECT * FROM account ORDER BY nature, nom').all());
@@ -211,7 +201,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/transactions/:id', async (req, reply) => {
     const id = Number(req.params.id);
     const b = req.body;
-    const v: Record<string, unknown> = pick(b, ['libelle_perso', 'note', 'category_id', 'quote_part'] as const);
+    const v: Record<string, unknown> = pick(b, ['libelle_perso', 'note', 'category_id'] as const);
     let needsReconcile = false;
     if ('type' in b) {
       if (b.type === 'auto' || b.type == null) {

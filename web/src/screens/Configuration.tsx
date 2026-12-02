@@ -9,7 +9,7 @@ import { RecoveryCodes } from './RecoveryCodes';
 
 /**
  * Configuration : comptes, cartes (mode historisé), comptes externes, catégories, règles de
- * contribution, quote-parts et sécurité. Pas encore de maquette : composants du design system seuls.
+ * contribution et sécurité. Pas encore de maquette : composants du design system seuls.
  */
 
 interface Account {
@@ -18,7 +18,7 @@ interface Account {
 }
 interface Card { id: number; nom: string; last4: string; numero_masque: string; account_id: number; compte_nom: string; motif_reglement: string | null; modes: { id: number; mode: string; date_effet: string }[] }
 interface Rule { id: number; account_id: number | null; compte_nom: string | null; motif: string; montant: number | null; contributeur: string }
-interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null; quote_part: number | null }
+interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null }
 
 const TYPES = [
   { value: 'courant', label: 'Compte courant' }, { value: 'livret', label: 'Livret' }, { value: 'pea', label: 'PEA' },
@@ -113,18 +113,16 @@ export function Configuration({ refreshMeta }: ScreenProps) {
         />
       </Panel>
 
-      <CommonShare onSaved={refresh} />
-
       <ContributionRules rules={rules.data ?? []} accounts={imported} onChange={refresh} onError={setError} />
 
       <Panel
         title="Catégories"
-        subtitle="Deux niveaux, créées depuis les catégories Bourso rencontrées à l’import. Une quote-part de catégorie remplace la part commune sur les comptes communs."
+        subtitle="Deux niveaux, créées depuis les catégories Bourso rencontrées à l’import."
         actions={<Button size="sm" icon="plus" onClick={() => setEditCategory({ parent_id: null })}>Ajouter une catégorie</Button>}
         flush
       >
         <SimpleTable
-          head={['Catégorie', 'Ta part sur les comptes communs', '']}
+          head={['Catégorie', '']}
           empty="Aucune catégorie : elles apparaîtront au premier import."
           rows={cats
             .filter((c) => c.parent_id === null)
@@ -135,7 +133,6 @@ export function Configuration({ refreshMeta }: ScreenProps) {
                 <span style={{ paddingLeft: parent ? 24 : 0, display: 'inline-flex' }}>
                   <CategoryTag name={c.nom} color={c.couleur ?? parent?.couleur} />
                 </span>,
-                c.quote_part != null ? `${c.quote_part} %` : <span className="muted">{parent?.quote_part != null ? `${parent.quote_part} % (parente)` : 'Part commune'}</span>,
                 <Button size="sm" variant="quiet" onClick={() => setEditCategory(c)}>Modifier</Button>,
               ];
             })}
@@ -283,10 +280,9 @@ function CategoryDialog({ category, parents, onClose, onSaved }: { category: Par
   const [c, setC] = useState(category);
   const { error, run } = useSave(onSaved);
   const isNew = !c.id;
-  const qp = c.quote_part as unknown as string | number | null | undefined;
   const save = () =>
     run(() => {
-      const body = { nom: c.nom, parent_id: c.parent_id || null, couleur: c.couleur || null, quote_part: qp === '' || qp == null ? null : Number(qp) };
+      const body = { nom: c.nom, parent_id: c.parent_id || null, couleur: c.couleur || null };
       return isNew ? api('/api/categories', { body }) : api(`/api/categories/${c.id}`, { method: 'PATCH', body });
     });
   return (
@@ -296,7 +292,6 @@ function CategoryDialog({ category, parents, onClose, onSaved }: { category: Par
           <Field label="Nom" value={c.nom ?? ''} onChange={(e) => setC({ ...c, nom: e.target.value })} />
           <SelectField label="Catégorie parente" value={c.parent_id ?? ''} onChange={(e) => setC({ ...c, parent_id: e.target.value ? Number(e.target.value) : null })} options={[{ value: '', label: 'Aucune (niveau 1)' }, ...parents.map((p) => ({ value: p.id, label: p.nom }))]} />
           <SelectField label="Couleur" value={c.couleur ?? ''} onChange={(e) => setC({ ...c, couleur: e.target.value })} options={[{ value: '', label: c.parent_id ? 'Celle de la parente' : 'Gris' }, ...COLORS]} />
-          <Field label="Quote-part de Jordan (%)" amount value={qp ?? ''} onChange={(e) => setC({ ...c, quote_part: e.target.value as unknown as number })} hint="Sur les comptes communs. Vide : part commune" />
         </div>
         {error ? <Alert tone="danger" title="Catégorie non enregistrée">{error}</Alert> : null}
         <div className="row row-end">
@@ -305,45 +300,6 @@ function CategoryDialog({ category, parents, onClose, onSaved }: { category: Par
         </div>
       </form>
     </Dialog>
-  );
-}
-
-function CommonShare({ onSaved }: { onSaved: () => void }) {
-  const { data, reload } = useApi<{ quote_part_commun: number }>('/api/settings');
-  const [value, setValue] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const v = value ?? (data ? String(data.quote_part_commun) : '');
-  const bad = v !== '' && !(/^\d+$/.test(v) && Number(v) <= 100);
-  const save = async () => {
-    setError(null);
-    try {
-      await api('/api/settings', { method: 'PUT', body: { quote_part_commun: Number(v) } });
-      setValue(null);
-      setSaved(true);
-      reload();
-      onSaved();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-  return (
-    <Panel title="Répartition des comptes communs" subtitle="Pour la lecture « Mes finances » : la part des dépenses et revenus des comptes communs (propriétaire « Commun ») qui te revient">
-      <form className="form-grid" onSubmit={(e) => (e.preventDefault(), !bad && v !== '' && save())}>
-        <Field
-          label="Ta part (%)"
-          amount
-          value={v}
-          onChange={(e) => (setValue(e.target.value), setSaved(false))}
-          error={bad ? 'Un nombre entier entre 0 et 100.' : error ?? undefined}
-          hint={!bad && v !== '' ? `Conjointe : ${100 - Number(v)} %. Exceptions possibles par catégorie et par transaction.` : undefined}
-        />
-        <div className="row" style={{ alignSelf: 'start', marginTop: 22 }}>
-          <Button type="submit" disabled={bad || v === '' || value === null}>Enregistrer la répartition</Button>
-          {saved ? <span className="caption">Enregistrée</span> : null}
-        </div>
-      </form>
-    </Panel>
   );
 }
 

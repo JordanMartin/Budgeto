@@ -11,14 +11,13 @@ const TYPE_OPTIONS = [
   { value: 'reglement_carte', label: 'Règlement carte' },
 ];
 
-/** Panneau d'édition : libellé perso, note, catégorie, type, contributeur, quote-part. */
+/** Panneau d'édition : libellé perso, note, catégorie, type, contributeur. */
 export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta: Meta | null; onClose: () => void; onSaved: () => void }) {
   const [libelle, setLibelle] = useState(tx.libelle_perso ?? '');
   const [note, setNote] = useState(tx.note ?? '');
   const [category, setCategory] = useState(tx.category_id ? String(tx.category_id) : '');
   const [type, setType] = useState(tx.type_manuel ? tx.type : 'auto');
   const [contributeur, setContributeur] = useState(tx.contributeur ?? '');
-  const [quotePart, setQuotePart] = useState(tx.quote_part != null ? String(tx.quote_part) : '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -35,7 +34,6 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
       .filter((c) => c.parent_id === null)
       .flatMap((p) => [{ value: String(p.id), label: p.nom }, ...cats.filter((c) => c.parent_id === p.id).map((c) => ({ value: String(c.id), label: `${p.nom} › ${c.nom}` }))]),
   ];
-  const qpBad = quotePart !== '' && !(/^\d+$/.test(quotePart) && Number(quotePart) <= 100);
 
   const save = async () => {
     setBusy(true);
@@ -45,7 +43,6 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
         libelle_perso: libelle.trim() || null,
         note: note.trim() || null,
         category_id: category ? Number(category) : null,
-        quote_part: quotePart === '' ? null : Number(quotePart),
       };
       const typeChanged = type !== (tx.type_manuel ? tx.type : 'auto');
       if (typeChanged) body.type = type;
@@ -92,8 +89,6 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
             ) : null}
             <dt>Catégorie Bourso</dt>
             <dd>{tx.categorie_bourso ?? '—'}</dd>
-            <dt>Quote-part</dt>
-            <dd>{tx.quote_part_effective} % pour Jordan</dd>
           </dl>
 
           <Field label="Libellé" placeholder={tx.libelle_suggere || tx.libelle_brut} value={libelle} onChange={(e) => setLibelle(e.target.value)} hint="Remplace le libellé affiché." />
@@ -107,15 +102,6 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
               <option key={c} value={c} />
             ))}
           </datalist>
-          <Field
-            label="Quote-part de Jordan (%)"
-            amount
-            placeholder={String(tx.quote_part_effective)}
-            value={quotePart}
-            onChange={(e) => setQuotePart(e.target.value)}
-            error={qpBad ? 'Un nombre entier entre 0 et 100.' : undefined}
-            hint="Vide : part commune sur un compte commun (ou celle de la catégorie), sinon 100 %."
-          />
           <div className="bd-field">
             <label className="bd-field-label" htmlFor="tx-note">Note</label>
             <textarea id="tx-note" className="bd-input" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -124,7 +110,7 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
         </div>
         <footer className="drawer-foot">
           <Button variant="quiet" onClick={onClose}>Annuler</Button>
-          <Button variant="primary" onClick={save} disabled={busy || qpBad}>Enregistrer la transaction</Button>
+          <Button variant="primary" onClick={save} disabled={busy}>Enregistrer la transaction</Button>
         </footer>
       </aside>
     </>

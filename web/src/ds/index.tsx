@@ -386,6 +386,17 @@ export function Panel({ title, subtitle, actions, flush, className, children }: 
   );
 }
 
+/** Logo complet (B frappé + nom), version claire ou sombre selon le thème. */
+export function Logo({ height = 28 }: { height?: number }) {
+  const width = Math.round((height * 250) / 64);
+  return (
+    <span className="bd-logo" role="img" aria-label="Budgeto">
+      <img className="bd-logo-light" src="/brand/budgeto-logo.svg" alt="" width={width} height={height} />
+      <img className="bd-logo-dark" src="/brand/budgeto-logo-sombre.svg" alt="" width={width} height={height} />
+    </span>
+  );
+}
+
 export interface AppNavItem {
   id: string;
   label: string;
@@ -395,10 +406,8 @@ export interface AppNavItem {
 export function AppNav({ items, active, onSelect, footer }: { items: AppNavItem[]; active: string; onSelect: (id: string) => void; footer?: ReactNode }) {
   return (
     <nav className="bd-nav" aria-label="Navigation principale">
-      {/* Logo provisoire du design system : il sera remplacé par le logo choisi. */}
       <div className="bd-nav-brand">
-        <span className="bd-nav-mark" aria-hidden="true" />
-        Budgeto
+        <Logo />
       </div>
       {items.map((it) => (
         <a

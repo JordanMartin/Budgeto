@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { api } from '../api';
-import { Alert, Button, Field, Panel } from '../ds';
+import { Alert, Button, Field, Logo, Panel } from '../ds';
 import { RecoveryCodes } from './RecoveryCodes';
 
 /** Connexion par passkey. Au tout premier lancement : création de la première passkey. */
@@ -51,9 +51,8 @@ export function Login({ setup, onDone }: { setup: boolean; onDone: () => void })
   return (
     <div className="login">
       <div className="login-card stack-lg">
-        <div className="bd-nav-brand" style={{ justifyContent: 'center', padding: 0 }}>
-          <span className="bd-nav-mark" aria-hidden="true" />
-          Budgeto
+        <div className="row" style={{ justifyContent: 'center' }}>
+          <Logo height={40} />
         </div>
         {codes ? (
           <Panel title="Codes de récupération" subtitle="À conserver hors ligne. Chaque code ne sert qu’une fois.">

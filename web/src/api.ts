@@ -34,7 +34,7 @@ export const qs = (params: Record<string, unknown>) =>
 export interface Meta {
   accounts: { id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; proprietaire: string | null; actif: number }[];
   cards: { id: number; nom: string; last4: string; account_id: number }[];
-  categories: { id: number; parent_id: number | null; nom: string; couleur: string | null; quote_part: number | null }[];
+  categories: { id: number; parent_id: number | null; nom: string; couleur: string | null }[];
   contributeurs: string[];
   anomalies: number;
 }
@@ -48,7 +48,6 @@ export interface Tx {
   date_achat: string | null;
   date_budget: string;
   montant: number;
-  montant_lecture: number;
   libelle_brut: string;
   libelle_suggere: string | null;
   libelle_perso: string | null;
@@ -61,8 +60,6 @@ export interface Tx {
   type: 'normal' | 'transfert_interne' | 'reglement_carte' | 'contribution';
   sous_type: string | null;
   contributeur: string | null;
-  quote_part: number | null;
-  quote_part_effective: number;
   type_manuel: number;
   note: string | null;
   compte_nom: string;

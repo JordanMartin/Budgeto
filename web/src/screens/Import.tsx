@@ -303,7 +303,7 @@ function ConfigureDialog({
             {target.kind === 'account' ? (
               <div className="form-grid">
                 <SelectField label="Type" value={type} onChange={(e) => setType(e.target.value)} options={ACCOUNT_TYPES} />
-                <SelectField label="Propriétaire" value={proprietaire} onChange={(e) => setProprietaire(e.target.value)} options={OWNERS} hint="« Commun » : ta part se règle dans Configuration" />
+                <SelectField label="Propriétaire" value={proprietaire} onChange={(e) => setProprietaire(e.target.value)} options={OWNERS} hint="« Commun » pour un compte partagé, comme le joint" />
               </div>
             ) : (
               <div className="form-grid">

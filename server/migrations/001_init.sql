@@ -12,7 +12,6 @@ CREATE TABLE account (
   iban TEXT,
   motif_libelle TEXT,                            -- motif pour reconnaître les virements vers ce compte
   proprietaire TEXT,                             -- ex. Jordan, Conjointe, Commun
-  quote_part_defaut INTEGER,                     -- part de Jordan en %, null = 100
   groupe_360 TEXT NOT NULL DEFAULT 'courant' CHECK (groupe_360 IN ('courant', 'epargne', 'placement')),
   actif INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -63,7 +62,6 @@ CREATE TABLE category (
   parent_id INTEGER REFERENCES category(id),
   nom TEXT NOT NULL,
   couleur TEXT,
-  quote_part INTEGER,
   UNIQUE (parent_id, nom)
 );
 
@@ -93,7 +91,6 @@ CREATE TABLE "transaction" (
   type TEXT NOT NULL DEFAULT 'normal' CHECK (type IN ('normal', 'transfert_interne', 'reglement_carte', 'contribution')),
   sous_type TEXT,                                -- epargne, rachat, interet
   contributeur TEXT,
-  quote_part INTEGER,
   type_manuel INTEGER NOT NULL DEFAULT 0,        -- 1 si le type a été fixé à la main (non recalculé)
   note TEXT,
   pointage INTEGER,
@@ -142,7 +139,8 @@ CREATE TABLE recurring (
   jour INTEGER,
   tolerance INTEGER,
   category_id INTEGER REFERENCES category(id),
-  account_id INTEGER REFERENCES account(id)
+  account_id INTEGER REFERENCES account(id),
+  repartition TEXT                               -- JSON : part de chacun (ex. {"Jordan": 70, "Conjointe": 30})
 );
 
 -- Authentification

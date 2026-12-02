@@ -57,7 +57,6 @@ function initialFilters(p: URLSearchParams): Filters {
 export function Transactions({ meta, params }: ScreenProps) {
   const [f, setF] = useState<Filters>(() => initialFilters(params));
   const [q, setQ] = useState(f.q);
-  const [lecture, setLecture] = useState<'foyer' | 'moi'>('foyer');
   const [sort, setSort] = useState<'date' | 'montant'>('date');
   const [dir, setDir] = useState<'desc' | 'asc'>('desc');
   const [page, setPage] = useState(1);
@@ -68,7 +67,7 @@ export function Transactions({ meta, params }: ScreenProps) {
     const t = setTimeout(() => setF((x) => (x.q === q ? x : { ...x, q })), 250);
     return () => clearTimeout(t);
   }, [q]);
-  useEffect(() => setPage(1), [f, lecture, sort, dir]);
+  useEffect(() => setPage(1), [f, sort, dir]);
 
   const query = qs({
     q: f.q,
@@ -82,7 +81,6 @@ export function Transactions({ meta, params }: ScreenProps) {
     categories: f.categories,
     types: f.types,
     contributeur: f.contributeur,
-    lecture,
     sort,
     dir,
     page,
@@ -109,7 +107,7 @@ export function Transactions({ meta, params }: ScreenProps) {
       : null,
     account: t.compte_nom,
     card: t.carte_last4 ? `Carte … ${t.carte_last4}` : null,
-    cents: t.montant_lecture,
+    cents: t.montant,
     type: t.type,
     contributor: t.contributeur,
   }));
@@ -142,7 +140,6 @@ export function Transactions({ meta, params }: ScreenProps) {
           <p className="page-sub">{subtitle}</p>
         </div>
         <div className="page-actions">
-          <Segmented label="Lecture" value={lecture} onChange={setLecture} options={[{ value: 'foyer', label: 'Foyer' }, { value: 'moi', label: 'Mes finances' }]} />
           <a className="bd-btn bd-btn-secondary" href={`/api/transactions/export?${query}`} download style={{ textDecoration: 'none' }}>
             Exporter en CSV
           </a>
@@ -202,7 +199,7 @@ export function Transactions({ meta, params }: ScreenProps) {
 
       <section className="stats" aria-label="Totaux de la sélection">
         <Stat label="Dépenses" cents={t?.depenses ?? 0} variant="transaction" hint="hors mouvements internes" />
-        <Stat label="Revenus et contributions" cents={t?.revenus ?? 0} variant="transaction" hint={lecture === 'moi' ? 'quote-part appliquée' : '100 % des montants'} />
+        <Stat label="Revenus et contributions" cents={t?.revenus ?? 0} variant="transaction" hint="hors mouvements internes" />
         <Stat label="Solde de la sélection" cents={t?.somme ?? 0} hint="revenus − dépenses" />
         <Stat label="En-cours cartes" cents={enCours} hint="opérations carte non encore réglées" />
       </section>
