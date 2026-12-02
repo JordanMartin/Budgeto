@@ -13,8 +13,8 @@ textarea.bd-input { height: auto; min-height: 72px; padding: var(--space-2) var(
 /* Logo : la version sombre ne change que la couleur du nom */
 .bd-logo { display: inline-flex; }
 .bd-logo img { display: block; }
-.bd-logo-dark, [data-theme='dark'] .bd-logo-light { display: none; }
-[data-theme='dark'] .bd-logo-dark { display: block; }
+.bd-logo .bd-logo-dark, [data-theme='dark'] .bd-logo .bd-logo-light { display: none; }
+[data-theme='dark'] .bd-logo .bd-logo-dark { display: block; }
 
 /* Coquille */
 .app { display: flex; min-height: 100vh; }
