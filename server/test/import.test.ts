@@ -254,3 +254,30 @@ describe('contrôle des soldes', () => {
     expect(gaps[0].data).toMatchObject({ date: '2026-11-28', attendu: 101000, calcule: 102000, ecart: -1000 });
   });
 });
+
+describe('lecture « mes finances »', () => {
+  it('applique la part commune sur le joint, les exceptions de catégorie et de transaction, 100 % ailleurs', () => {
+    const db = memoryDb();
+    createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Jordan' });
+    createAccount(db, { numero: JOINT, nom: 'Compte joint', proprietaire: 'Commun' });
+    commitImport(db, [
+      { name: 'perso.csv', content: csvBrut([{ op: '2026-11-10', lib: 'PRLV FREE', amount: -10000, num: PERSO, compte: 'BoursoBank', solde: 0 }]) },
+      {
+        name: 'joint.csv',
+        content: csvBrut([
+          { op: '2026-11-05', lib: 'PRLV LOYER', cat: 'Loyer', parent: 'Logement', amount: -100000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 },
+          { op: '2026-11-06', lib: 'PRLV CRECHE', cat: 'Garde', parent: 'Enfants', amount: -40000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 },
+          { op: '2026-11-07', lib: 'CADEAU POUR MOI', amount: -5000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 },
+        ]),
+      },
+    ]);
+    db.prepare("UPDATE category SET quote_part = 50 WHERE nom = 'Enfants'").run();
+    db.prepare("UPDATE \"transaction\" SET quote_part = 100 WHERE libelle_brut = 'CADEAU POUR MOI'").run();
+    const amounts = (lecture: 'foyer' | 'moi') =>
+      Object.fromEntries((listTransactions(db, { lecture }).rows as any[]).map((r) => [r.libelle_brut, r.montant_lecture]));
+    expect(amounts('moi')).toEqual({ 'PRLV FREE': -10000, 'PRLV LOYER': -70000, 'PRLV CRECHE': -20000, 'CADEAU POUR MOI': -5000 });
+    db.prepare("UPDATE setting SET value = '60' WHERE key = 'quote_part_commun'").run();
+    expect(amounts('moi')['PRLV LOYER']).toBe(-60000);
+    expect(amounts('foyer')['PRLV LOYER']).toBe(-100000);
+  });
+});

@@ -114,7 +114,7 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
             value={quotePart}
             onChange={(e) => setQuotePart(e.target.value)}
             error={qpBad ? 'Un nombre entier entre 0 et 100.' : undefined}
-            hint="Vide : celle de la catégorie ou du compte."
+            hint="Vide : part commune sur un compte commun (ou celle de la catégorie), sinon 100 %."
           />
           <div className="bd-field">
             <label className="bd-field-label" htmlFor="tx-note">Note</label>

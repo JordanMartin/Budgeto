@@ -27,8 +27,18 @@ export interface TxFilters {
   pageSize?: number;
 }
 
-/** Quote-part effective (part de Jordan, en %) = transaction ?? catégorie ?? compte ?? 100. */
-const QUOTE_PART_SQL = `COALESCE(t.quote_part, c.quote_part, cp.quote_part, a.quote_part_defaut, 100)`;
+/**
+ * Quote-part effective (part de Jordan, en %) : celle de la transaction si elle est fixée ;
+ * sinon, sur un compte commun, celle de la catégorie ou le réglage « quote_part_commun » ;
+ * sinon 100 % (comptes personnels).
+ */
+const QUOTE_PART_SQL = `COALESCE(t.quote_part, CASE WHEN a.proprietaire = 'Commun' THEN COALESCE(c.quote_part, cp.quote_part,
+  (SELECT CAST(value AS INTEGER) FROM setting WHERE key = 'quote_part_commun'), 70) ELSE 100 END)`;
+
+export function commonShare(db: DB): number {
+  const v = db.prepare("SELECT value FROM setting WHERE key = 'quote_part_commun'").pluck().get() as string | undefined;
+  return v != null ? Number(v) : 70;
+}
 
 function ftsQuery(q: string): string {
   // Chaque mot devient un préfixe ; les guillemets sont neutralisés.
@@ -176,6 +186,7 @@ export function accounts360(db: DB, ref = today()) {
   const lastSnap = db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date DESC, source = \'manual\' DESC LIMIT 1');
   const cards = db.prepare('SELECT id, nom, last4 FROM card WHERE account_id = ?');
   const staleLimit = addDays(ref, -STALE_DAYS);
+  const share = commonShare(db);
   const items = accounts.map((a) => {
     const snap = lastSnap.get(a.id) as { date: string; montant: number; source: string } | undefined;
     const cs = (cards.all(a.id) as { id: number; nom: string; last4: string }[]).map((c) => ({ ...c, enCours: cardPending(db, c.id) }));
@@ -187,7 +198,7 @@ export function accounts360(db: DB, ref = today()) {
       institution: a.institution,
       groupe: a.groupe_360,
       proprietaire: a.proprietaire,
-      quotePart: a.quote_part_defaut ?? 100,
+      quotePart: a.proprietaire === 'Commun' ? share : 100,
       solde: snap?.montant ?? 0,
       date: snap?.date ?? null,
       manuel: snap?.source === 'manual',
