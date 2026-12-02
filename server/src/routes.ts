@@ -69,7 +69,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     accounts: db.prepare('SELECT id, nom, nature, type, groupe_360, proprietaire, actif FROM account ORDER BY nature, nom').all(),
     cards: db.prepare('SELECT id, nom, last4, account_id FROM card ORDER BY nom').all(),
     categories: db.prepare('SELECT id, parent_id, nom, couleur FROM category ORDER BY nom').all(),
-    contributeurs: db.prepare("SELECT DISTINCT contributeur FROM \"transaction\" WHERE contributeur IS NOT NULL UNION SELECT contributeur FROM contribution_rule UNION SELECT proprietaire FROM account WHERE proprietaire IS NOT NULL").pluck().all(),
+    contributeurs: db.prepare("SELECT DISTINCT contributeur FROM \"transaction\" WHERE contributeur IS NOT NULL UNION SELECT contributeur FROM contribution_rule UNION SELECT proprietaire FROM account WHERE proprietaire IS NOT NULL AND proprietaire <> 'Commun'").pluck().all(),
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
   }));
 
