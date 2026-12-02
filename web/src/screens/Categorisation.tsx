@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
-import { categoryLabel, categoryOptions, LABEL_OPS } from '../categories';
+import { categoryLabel, LABEL_OPS } from '../categories';
+import { CategoryField, CategoryPicker } from '../CategoryPicker';
 import { Alert, Amount, Badge, Button, CategoryTag, Field, Panel, SelectField, Stat } from '../ds';
 import { formatCents, formatDate, parseCents } from '../format';
 import { useApi } from '../hooks';
@@ -298,13 +299,7 @@ function LabelRow({ g, meta, action, onDone, suggested }: { g: LabelGroup; meta:
         {error ? <span className="error-text caption">{error}</span> : null}
       </td>
       <td>
-        <select className="bd-input" aria-label="Catégorie" value={category} onChange={(e) => setCategory(e.target.value)}>
-          {categoryOptions(meta, 'Choisir…').map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+        <CategoryPicker meta={meta} aria-label="Catégorie" emptyLabel={null} placeholder="Choisir…" value={category} onChange={setCategory} />
       </td>
       <td className="bd-num">
         <Button size="sm" variant={suggested ? 'primary' : 'secondary'} disabled={!category || !motif.trim()} onClick={save}>
@@ -372,7 +367,7 @@ function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; me
         <div className="form-grid">
           <SelectField label="Libellé brut" options={LABEL_OPS} value={op} onChange={(e) => setOp(e.target.value as Op)} />
           <Field label="Motif" className="span-2" value={valeur} onChange={(e) => setValeur(e.target.value)} placeholder="CARREFOUR" hint="Sans casse ni accents." />
-          <SelectField label="Catégorie" options={categoryOptions(meta, 'Choisir…')} value={category} onChange={(e) => setCategory(e.target.value)} />
+          <CategoryField label="Catégorie" meta={meta} emptyLabel={null} placeholder="Choisir…" value={category} onChange={setCategory} />
         </div>
         <div className="form-grid">
           <SelectField label="Sens" options={[{ value: '', label: 'Débit ou crédit' }, { value: 'debit', label: 'Débit' }, { value: 'credit', label: 'Crédit' }]} value={sens} onChange={(e) => setSens(e.target.value)} />

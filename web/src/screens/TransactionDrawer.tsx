@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, type Meta, type Tx } from '../api';
 import { Alert, Amount, Button, Field, Icon, SelectField, TypeBadge } from '../ds';
 import { formatCents, formatDate, parseCents } from '../format';
-import { categoryOptions, LABEL_OPS } from '../categories';
+import { LABEL_OPS } from '../categories';
+import { CategoryField, CategoryPicker } from '../CategoryPicker';
 
 const SOURCES: Record<string, string> = {
   manual: 'choisie à la main',
@@ -58,7 +59,6 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const options = categoryOptions(meta);
   const categoryChanged = category !== (tx.category_id ? String(tx.category_id) : '');
   const sign = tx.montant < 0 ? -1 : 1;
   const partCents = (parts ?? []).map((p) => parseCents(p.montant));
@@ -154,11 +154,11 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
           <Field label="Libellé" placeholder={tx.libelle_suggere || tx.libelle_brut} value={libelle} onChange={(e) => setLibelle(e.target.value)} hint="Remplace le libellé affiché." />
           {parts ? null : (
             <div className="stack" style={{ gap: 'var(--space-2)' }}>
-              <SelectField
+              <CategoryField
                 label="Catégorie"
-                options={options}
+                meta={meta}
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
+                onChange={setCategory}
                 hint={tx.category_source ? `Actuellement ${SOURCES[tx.category_source]}.` : undefined}
               />
               {categoryChanged && category ? (
@@ -209,13 +209,7 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
               </legend>
               {parts.map((p, i) => (
                 <div key={i} className="split-part">
-                  <select className="bd-input" aria-label={`Catégorie de la part ${i + 1}`} value={p.category} onChange={(e) => setPart(i, { category: e.target.value })}>
-                    {options.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
+                  <CategoryPicker meta={meta} aria-label={`Catégorie de la part ${i + 1}`} value={p.category} onChange={(v) => setPart(i, { category: v })} />
                   <input className="bd-input bd-input-amount" inputMode="decimal" aria-label={`Montant de la part ${i + 1}`} value={p.montant} onChange={(e) => setPart(i, { montant: e.target.value })} />
                   <Button size="sm" variant="quiet" icon="x" aria-label={`Retirer la part ${i + 1}`} disabled={parts.length <= 2} onClick={() => setParts(parts.filter((_, j) => j !== i))} />
                 </div>

@@ -3,7 +3,8 @@ import { api } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
 import { Meter } from '../charts';
-import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField, Stat } from '../ds';
+import { CategoryField } from '../CategoryPicker';
+import { Alert, Badge, Button, CategoryTag, Field, Panel, Stat } from '../ds';
 import { formatCents, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
 import { ym } from './Analyse';
@@ -45,13 +46,6 @@ export function BudgetsScreen({ meta }: ScreenProps) {
   const [edit, setEdit] = useState<{ categoryId: string; montant: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const cats = meta?.categories ?? [];
-  const categoryOptions = [
-    { value: '', label: 'Choisir une catégorie' },
-    ...cats
-      .filter((c) => c.parent_id === null)
-      .flatMap((p) => [{ value: String(p.id), label: `${p.nom} (et sous-catégories)` }, ...cats.filter((c) => c.parent_id === p.id).map((c) => ({ value: String(c.id), label: `${p.nom} › ${c.nom}` }))]),
-  ];
 
   const save = async (categoryId: number, cents: number) => {
     setFormError(null);
@@ -107,7 +101,16 @@ export function BudgetsScreen({ meta }: ScreenProps) {
       {edit ? (
         <Panel title={edit.categoryId && data?.lignes.some((l) => String(l.categoryId) === edit.categoryId) ? 'Modifier le budget' : 'Nouveau budget'}>
           <div className="form-grid">
-            <SelectField label="Catégorie" options={categoryOptions} value={edit.categoryId} onChange={(e) => setEdit({ ...edit, categoryId: e.target.value })} />
+            <CategoryField
+              label="Catégorie"
+              meta={meta}
+              emptyLabel={null}
+              placeholder="Choisir une catégorie"
+              parentHint="et sous-catégories"
+              value={edit.categoryId}
+              onChange={(v) => setEdit({ ...edit, categoryId: v })}
+              hint={meta?.categories.find((c) => String(c.id) === edit.categoryId)?.parent_id === null ? 'Couvre aussi ses sous-catégories.' : undefined}
+            />
             <Field label="Montant mensuel" amount inputMode="decimal" placeholder="400" value={edit.montant} onChange={(e) => setEdit({ ...edit, montant: e.target.value })} hint={`À partir de ${formatMonth(mois)}`} />
           </div>
           {formError ? <p className="error-text">{formError}</p> : null}

@@ -5,6 +5,7 @@ import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Panel, Segmented, Stat,
 import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../format';
 import { useApi, useDismiss } from '../hooks';
 import { TransactionDrawer } from './TransactionDrawer';
+import { CategoryChecklist } from '../CategoryPicker';
 
 type TypeKey = Tx['type'];
 const TYPE_LABELS: Record<TypeKey, string> = {
@@ -249,7 +250,7 @@ export function Transactions({ meta, params }: ScreenProps) {
           <Segmented label="Sens" value={f.sens} onChange={(v) => set('sens', v)} options={[{ value: '', label: 'Tous' }, { value: 'debit', label: 'Débit' }, { value: 'credit', label: 'Crédit' }]} />
         </ChipPopover>
         <ChipPopover label="Catégorie" value={nameOf(meta?.categories ?? [], f.categories, (c) => c.nom)} onRemove={f.categories.length ? () => set('categories', []) : undefined}>
-          <CategoryList meta={meta} value={f.categories} onChange={(v) => set('categories', v)} />
+          <CategoryChecklist meta={meta} value={f.categories} onChange={(v) => set('categories', v)} />
         </ChipPopover>
         <ChipPopover
           label="Catégorisation"
@@ -402,14 +403,6 @@ function CheckList<T extends string | number>({ items, value, onChange }: { item
       {items.length === 0 ? <span className="caption">Rien à filtrer pour l’instant.</span> : null}
     </div>
   );
-}
-
-function CategoryList({ meta, value, onChange }: { meta: Meta | null; value: number[]; onChange: (v: number[]) => void }) {
-  const cats = meta?.categories ?? [];
-  const items = cats
-    .filter((c) => c.parent_id === null)
-    .flatMap((p) => [{ id: p.id, label: p.nom }, ...cats.filter((c) => c.parent_id === p.id).map((c) => ({ id: c.id, label: c.nom, child: true }))]);
-  return <CheckList items={items} value={value} onChange={onChange} />;
 }
 
 function PeriodPicker({ from, to, onChange }: { from: string; to: string; onChange: (from: string, to: string) => void }) {
