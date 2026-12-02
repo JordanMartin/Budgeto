@@ -4,3 +4,8 @@ dist/
 *.db-*
 data/
 .env
+
+# IDE
+.idea/
+.vscode/
+*.iml
