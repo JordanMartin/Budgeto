@@ -1,6 +1,6 @@
 import type { DB } from '../db.js';
 import { fingerprints, parseBoursoCsv, type CsvRow } from './csv.js';
-import { ensureCategory } from './categories.js';
+import { categorize } from './rules.js';
 import { reconcile } from './reconcile.js';
 
 export interface UploadedFile {
@@ -180,7 +180,6 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
           if (r.solde !== null) upsertSnapshot.run(accId, r.dateValeur ?? r.dateOp, r.solde, batch);
         }
         if (!a.isNew[i]) return;
-        const categoryId = r.categorie ? ensureCategory(db, r.categorieParente, r.categorie) : null;
         insertTx.run({
           account_id: accId,
           card_id: cardId,
@@ -194,7 +193,7 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
           libelle_suggere: r.libelleSuggere,
           categorie_bourso: r.categorie,
           categorie_parente_bourso: r.categorieParente,
-          category_id: categoryId,
+          category_id: null,
           note: r.commentaire,
           pointage: r.pointage === null ? null : r.pointage ? 1 : 0,
           empreinte: a.prints[i],
@@ -204,6 +203,8 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
       });
     }
     reconcile(db);
+    // Catégories : règles, puis catégorie Bourso, puis suggestions LLM déjà connues.
+    categorize(db);
     return { batches, preview };
   });
   return run();

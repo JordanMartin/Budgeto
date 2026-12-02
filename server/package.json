@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/static": "^11.0.0",
     "@simplewebauthn/server": "^14.1.0",
