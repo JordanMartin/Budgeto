@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, qs, type Meta, type Tx } from '../api';
 import type { ScreenProps } from '../App';
-import { Button, FilterChip, Panel, Segmented, Stat, TransactionTable, type TransactionRow } from '../ds';
+import { Amount, Button, FilterChip, Panel, Segmented, Stat, TransactionTable, type TransactionRow } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../format';
 import { useApi, useDismiss } from '../hooks';
 import { TransactionDrawer } from './TransactionDrawer';
@@ -37,11 +37,21 @@ function monthRange(offset: number): [string, string] {
   return [iso(start), iso(end)];
 }
 
-function initialFilters(p: URLSearchParams): Filters {
+const ACCOUNTS_KEY = 'budgeto.transactions.comptes';
+const savedAccounts = (): number[] => {
+  try {
+    return JSON.parse(localStorage.getItem(ACCOUNTS_KEY) ?? '[]');
+  } catch {
+    return [];
+  }
+};
+
+function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
   const ids = (k: string) => (p.get(k) ? p.get(k)!.split(',').map(Number) : []);
   return {
     q: p.get('q') ?? '',
-    accounts: ids('accounts'),
+    // Le choix de comptes est mémorisé ; un lien qui en impose un (depuis Comptes ou Anomalies) l'emporte.
+    accounts: p.get('accounts') ? ids('accounts') : keepAccounts ? savedAccounts() : [],
     cards: ids('cards'),
     from: p.get('from') ?? '',
     to: p.get('to') ?? '',
@@ -68,6 +78,13 @@ export function Transactions({ meta, params }: ScreenProps) {
     return () => clearTimeout(t);
   }, [q]);
   useEffect(() => setPage(1), [f, sort, dir]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(f.accounts));
+    } catch {
+      /* stockage indisponible : le choix n'est simplement pas mémorisé */
+    }
+  }, [f.accounts]);
 
   const query = qs({
     q: f.q,
@@ -89,10 +106,13 @@ export function Transactions({ meta, params }: ScreenProps) {
   const { data, reload } = useApi<{ rows: Tx[]; total: number; page: number; pageSize: number; totaux: { nombre: number; somme: number; moyenne: number; depenses: number; revenus: number } }>(
     `/api/transactions?${query}`,
   );
-  const overview = useApi<{ groupes: { comptes: { id: number; enCours: number }[] }[] }>('/api/overview');
+  const overview = useApi<{ groupes: { comptes: { id: number; nom: string; nature: string; solde: number; date: string | null; enCours: number }[] }[] }>('/api/overview');
 
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setF((x) => ({ ...x, [k]: v }));
-  const accounts = meta?.accounts.filter((a) => a.nature === 'imported') ?? [];
+  const accounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif) ?? [];
+  const balances = new Map((overview.data?.groupes.flatMap((g) => g.comptes) ?? []).map((c) => [c.id, c]));
+  // Sélection : un clic ajoute ou retire le compte ; « Tous les comptes » vide la sélection.
+  const toggleAccount = (id: number) => set('accounts', f.accounts.includes(id) ? f.accounts.filter((x) => x !== id) : [...f.accounts, id]);
   const nameOf = <T extends { id: number }>(list: T[], ids: number[], label: (x: T) => string) =>
     ids.length === 0 ? undefined : ids.length === 1 ? label(list.find((x) => x.id === ids[0]) ?? ({ id: ids[0] } as T)) ?? '1' : `${ids.length}`;
 
@@ -123,10 +143,10 @@ export function Transactions({ meta, params }: ScreenProps) {
     f.types.includes('reglement_carte') || f.types.includes('transfert_interne') ? 'mouvements internes affichés' : 'hors règlements carte et transferts internes',
   ].join(' · ');
 
-  const hasFilters = f.q || f.accounts.length || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.contributeur || f.types.join() !== DEFAULT_TYPES.join();
+  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.contributeur || f.types.join() !== DEFAULT_TYPES.join();
   const clear = () => {
     setQ('');
-    setF(initialFilters(new URLSearchParams()));
+    setF((x) => ({ ...initialFilters(new URLSearchParams(), false), accounts: x.accounts }));
   };
 
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
@@ -146,13 +166,30 @@ export function Transactions({ meta, params }: ScreenProps) {
         </div>
       </header>
 
+      <section className="acct-picker" aria-label="Comptes affichés">
+        <button type="button" className="acct-tab" aria-pressed={f.accounts.length === 0} onClick={() => set('accounts', [])}>
+          <span className="acct-tab-name">Tous les comptes</span>
+          <span className="acct-tab-sub">{accounts.length} compte{accounts.length > 1 ? 's' : ''}</span>
+        </button>
+        {accounts.map((a) => {
+          const b = balances.get(a.id);
+          const on = f.accounts.includes(a.id);
+          return (
+            <button key={a.id} type="button" className="acct-tab" aria-pressed={on} onClick={() => toggleAccount(a.id)} title={on ? 'Retirer de la sélection' : 'Ajouter à la sélection'}>
+              <span className="acct-tab-name">
+                <span className="acct-tab-check" aria-hidden="true">{on ? '✓' : ''}</span>
+                {a.nom}
+              </span>
+              {b ? <Amount cents={b.solde} variant="balance" className="acct-tab-amount" /> : <span className="acct-tab-sub">—</span>}
+            </button>
+          );
+        })}
+      </section>
+
       <section className="filters" aria-label="Filtres">
         <label htmlFor="recherche" className="bd-sr">Rechercher</label>
         <input id="recherche" className="bd-input" type="search" placeholder="Rechercher un libellé, une note…" value={q} onChange={(e) => setQ(e.target.value)} />
 
-        <ChipPopover label="Compte" value={nameOf(accounts, f.accounts, (a) => a.nom)} onRemove={f.accounts.length ? () => set('accounts', []) : undefined}>
-          <CheckList items={accounts.map((a) => ({ id: a.id, label: a.nom }))} value={f.accounts} onChange={(v) => set('accounts', v)} />
-        </ChipPopover>
         <ChipPopover label="Période" value={f.from || f.to ? periodLabel(f.from, f.to) : undefined} onRemove={f.from || f.to ? () => setF((x) => ({ ...x, from: '', to: '' })) : undefined}>
           <PeriodPicker from={f.from} to={f.to} onChange={(from, to) => setF((x) => ({ ...x, from, to }))} />
         </ChipPopover>
