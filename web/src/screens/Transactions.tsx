@@ -1,3 +1,4 @@
+import { AccIcon } from '../ds';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, qs, type Meta, type Tx } from '../api';
 import type { ScreenProps } from '../App';
@@ -223,6 +224,7 @@ export function Transactions({ meta, params }: ScreenProps) {
             <button key={a.id} type="button" className="acct-tab" aria-pressed={on} onClick={() => toggleAccount(a.id)} title={on ? 'Retirer de la sélection' : 'Ajouter à la sélection'}>
               <span className="acct-tab-name">
                 <span className="acct-tab-check" aria-hidden="true">{on ? '✓' : ''}</span>
+                <AccIcon group={a.groupe_360} name={a.nom} big />
                 {a.nom}
               </span>
               {b ? <Amount cents={b.solde} variant="balance" className="acct-tab-amount" /> : <span className="acct-tab-sub">—</span>}

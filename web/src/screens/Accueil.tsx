@@ -1,3 +1,4 @@
+import { CategoryIcon } from '../categoryIcons';
 import { useState } from 'react';
 import type { Tx } from '../api';
 import type { ScreenProps, Screen } from '../App';
@@ -299,7 +300,7 @@ export function Accueil({ params }: ScreenProps) {
                       const autres = c.id == null && c.nom !== 'Sans catégorie';
                       const label = (
                         <>
-                          <span className={'dash-cat-name' + (autres ? ' muted' : '')}>{c.nom}</span>
+                          <span className={'dash-cat-name' + (autres ? ' muted' : '')}><CategoryIcon size="sm" name={c.id == null ? null : c.nom} color={c.couleur} />{c.nom}</span>
                           <span className="dash-cat-track">
                             <span className={'dash-cat-fill' + (autres ? ' is-other' : '')} style={{ width: `${Math.max(1, (c.total / max) * 100)}%` }} />
                           </span>

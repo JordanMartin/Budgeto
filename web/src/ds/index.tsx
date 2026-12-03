@@ -4,10 +4,11 @@
  */
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
-  ArrowDownUp, BanknoteArrowDown, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, Ellipsis, Eye, FilePen, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
+  ArrowDownUp, ArrowDownLeft, ArrowUpRight, Scale, CircleDashed, Inbox, ListTodo, Landmark, History, ChartPie, ListFilter, ArrowLeftRight, CandlestickChart, ShieldCheck, Users, BanknoteArrowDown, CreditCard, HandCoins, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, Ellipsis, Eye, FilePen, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
   Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
+import { CategoryIcon } from '../categoryIcons';
 
 export { formatCents, formatDate };
 
@@ -194,10 +195,10 @@ export interface CategoryTagProps {
   color?: string | null;
 }
 export function CategoryTag({ name, parent, color }: CategoryTagProps) {
-  if (!name) return <span className="bd-cat bd-cat-none">Sans catégorie</span>;
+  if (!name) return <span className="bd-cat bd-cat-none"><CategoryIcon size="xs" />Sans catégorie</span>;
   return (
     <span className="bd-cat">
-      <span className="bd-cat-dot" style={{ background: color || 'var(--chart-8)' }} />
+      <CategoryIcon size="xs" name={name} parent={parent} color={color} />
       {parent ? <span className="bd-cat-parent">{parent + ' › '}</span> : null}
       <span>{name}</span>
     </span>
@@ -220,6 +221,12 @@ export interface TransactionRow {
   cents: number;
   type: TxType;
   contributor?: string | null;
+}
+const TYPE_AVATAR: Partial<Record<TxType, LucideIcon>> = { transfert_interne: ArrowLeftRight, reglement_carte: CreditCard, contribution: HandCoins };
+function TxAvatar({ row }: { row: TransactionRow }) {
+  const T = TYPE_AVATAR[row.type];
+  if (T) return <span className="cat-ico cat-ico-md cat-ico-none" aria-hidden="true"><T size={16} strokeWidth={1.9} /></span>;
+  return <CategoryIcon size="md" name={row.category?.name} parent={row.category?.parent} color={row.category?.color} />;
 }
 const NEUTRAL_TYPES: Partial<Record<TxType, 1>> = { transfert_interne: 1, reglement_carte: 1 };
 
@@ -283,16 +290,21 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
               ),
               libelle: (
                 <td key="libelle">
+                  <div className="tx-lead">
+                    <TxAvatar row={r} />
+                    <div className="tx-lead-text">
                   <span className="bd-tx-label">
                     {r.label}
                     <TypeBadge type={r.type} contributor={r.contributor} />
                   </span>
                   {r.raw && show('brut') ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
                   {cardInLabel && r.card ? <span className="bd-tx-sub">{r.card}</span> : null}
+                    </div>
+                  </div>
                 </td>
               ),
               categorie: (
-                <td key="categorie">
+                <td key="categorie" className="tx-cat-cell">
                   {neutral ? (
                     <span className="bd-tx-sub">—</span>
                   ) : r.parts ? (
@@ -395,13 +407,30 @@ export function RowMenu({ items, label }: { items: RowMenuItem[]; label: string 
     </div>
   );
 }
+/** Prototype : icône de compte, déduite du groupe et du nom (modifiable dans « Modifier le compte »). */
+export function accountIconFor(group: string, name = ''): LucideIcon {
+  if (/joint|commun/i.test(name)) return Users;
+  if (/assurance/i.test(name)) return ShieldCheck;
+  if (/pea|cto|titre|bourse/i.test(name)) return CandlestickChart;
+  if (/livret|ldd|pel|cel/i.test(name)) return PiggyBank;
+  return group === 'epargne' ? PiggyBank : group === 'placement' ? TrendingUp : Wallet;
+}
+export function AccIcon({ group, name, big }: { group: string; name?: string; big?: boolean }) {
+  const C = big ? (group === 'epargne' ? PiggyBank : group === 'placement' ? TrendingUp : Wallet) : accountIconFor(group, name);
+  return (
+    <span className={big ? 'cat-ico cat-ico-sm' : 'cat-ico cat-ico-md'} style={{ ['--c' as string]: `var(--group-${group})` }} aria-hidden="true">
+      <C size={big ? 14 : 16} strokeWidth={1.9} />
+    </span>
+  );
+}
+
 export function AccountGroup({ group, title, accounts, menu }: { group: keyof typeof GROUPS; title: string; accounts: AccountItem[]; menu?: RowMenuItem[] }) {
   const total = accounts.reduce((a, x) => a + (x.cents || 0), 0);
   return (
     <section className="bd-acc">
       <header className="bd-acc-head">
         <h3 className="bd-acc-title">
-          <span className="bd-acc-swatch" style={{ background: GROUPS[group] }} />
+          <AccIcon group={group} big />
           {title}
         </h3>
         <span className="bd-acc-head-right">
@@ -412,12 +441,15 @@ export function AccountGroup({ group, title, accounts, menu }: { group: keyof ty
       {accounts.length === 0 ? <div className="bd-acc-row bd-acc-empty">Aucun compte dans ce groupe</div> : null}
       {accounts.map((a) => (
         <div className={a.menu?.length ? 'bd-acc-row has-menu' : 'bd-acc-row'} key={a.id ?? a.name}>
-          <div>
+          <div className="tx-lead">
+            <AccIcon group={group} name={a.name} />
+            <div>
             <div className="bd-acc-name">{a.name}</div>
             <div className="bd-acc-meta">
               <span>{a.institution}</span>
               {a.pendingCents ? <span>en-cours cartes {formatCents(a.pendingCents)}</span> : null}
               {a.action}
+            </div>
             </div>
           </div>
           <div className="bd-acc-right">
@@ -444,10 +476,23 @@ export interface StatProps {
   variant?: AmountProps['variant'];
   hint?: string;
 }
+/** Prototype : icônes d'indicateurs et de panneaux, choisies par libellé. */
+const STAT_ICONS: [RegExp, LucideIcon][] = [
+  [/^Dépensé|^Dépenses/, ArrowUpRight], [/^Revenus/, ArrowDownLeft], [/^Solde/, Scale], [/^Épargne/, PiggyBank], [/^En-cours/, CreditCard],
+  [/^Prévu/, CalendarClock], [/^Reste/, Wallet], [/^Hors budget/, CircleDashed],
+];
+const PANEL_ICONS: [RegExp, LucideIcon][] = [
+  [/^Revenus fixes/, BanknoteArrowDown], [/^Charges fixes/, CalendarClock], [/^Enveloppes/, Inbox], [/^Balance/, Scale], [/^À traiter/, ListTodo], [/^Patrimoine/, Landmark],
+  [/^Dernières opérations/, History], [/^Budget de/, PiggyBank], [/^Où part/, ChartPie], [/^Cartes/, CreditCard], [/^Personnes/, Users], [/^Règles de contribution/, HandCoins],
+  [/^Catégories/, Tags], [/^Règles de catégorisation/, ListFilter], [/^Ce que chacun|^Revenus de chacun/, Users],
+];
+const iconFor = (list: [RegExp, LucideIcon][], label: unknown) => (typeof label === 'string' ? list.find(([re]) => re.test(label))?.[1] : undefined);
+
 export function Stat({ label, value, cents, variant = 'balance', hint }: StatProps) {
+  const SI = iconFor(STAT_ICONS, label);
   return (
     <div className="bd-stat">
-      <span className="bd-stat-label">{label}</span>
+      <span className="bd-stat-label">{SI ? <SI className="bd-stat-ico" size={14} strokeWidth={2} aria-hidden="true" /> : null}{label}</span>
       <span className="bd-stat-value">{cents != null ? <Amount cents={cents} variant={variant} size="lg" /> : value}</span>
       {hint ? <span className="bd-stat-hint">{hint}</span> : null}
     </div>
@@ -470,7 +515,7 @@ export function Panel({ title, subtitle, actions, flush, className, children }: 
       {title || actions ? (
         <header className="bd-panel-head">
           <div>
-            {title ? <h2 className="bd-panel-title">{title}</h2> : null}
+            {title ? <h2 className="bd-panel-title">{(() => { const PI = iconFor(PANEL_ICONS, title); return PI ? <span className="bd-panel-ico" aria-hidden="true"><PI size={16} strokeWidth={1.9} /></span> : null; })()}{title}</h2> : null}
             {subtitle ? <p className="bd-panel-sub">{subtitle}</p> : null}
           </div>
           {actions ? <div className="bd-panel-actions">{actions}</div> : null}
@@ -497,8 +542,13 @@ export interface AppNavItem {
   label: string;
   count?: number;
   icon: IconName;
+  /** Prototype : titre de groupe affiché avant l'entrée. */
+  section?: string;
+  /** Prototype : raccourcis sous l'entrée active. */
+  subs?: { label: string; href: string }[];
 }
-export function AppNav({ items, active, onSelect, footer, home = items[0]?.id }: { items: AppNavItem[]; active: string; onSelect: (id: string) => void; footer?: ReactNode; home?: string }) {
+export function AppNav({ items, active, onSelect, footer, home = items[0]?.id, top }: { items: AppNavItem[]; active: string; onSelect: (id: string) => void; footer?: ReactNode; home?: string; top?: ReactNode }) {
+  const [more, setMore] = useState(() => new URLSearchParams(window.location.search).has('plus'));
   return (
     <nav className="bd-nav" aria-label="Navigation principale">
       {home ? (
@@ -518,9 +568,11 @@ export function AppNav({ items, active, onSelect, footer, home = items[0]?.id }:
           <Logo />
         </div>
       )}
+      {top}
       {items.map((it) => (
+        <div key={it.id} className={items.indexOf(it) >= 4 ? 'bd-nav-entry bd-nav-extra' : 'bd-nav-entry'}>
+        {it.section ? <div className="bd-nav-section">{it.section}</div> : null}
         <a
-          key={it.id}
           href={'#/' + it.id}
           className="bd-nav-item"
           aria-current={it.id === active ? 'page' : undefined}
@@ -533,7 +585,35 @@ export function AppNav({ items, active, onSelect, footer, home = items[0]?.id }:
           <span className="bd-nav-label">{it.label}</span>
           {it.count ? <span className="bd-nav-count" aria-label={it.count + ' à traiter'}>{it.count}</span> : null}
         </a>
+        {it.subs && it.id === active ? (
+          <div className="bd-nav-subs">
+            {it.subs.map((sub) => (
+              <a key={sub.href} href={sub.href} className="bd-nav-sub">{sub.label}</a>
+            ))}
+          </div>
+        ) : null}
+        </div>
       ))}
+      <button type="button" className="bd-nav-item bd-nav-more" aria-expanded={more} onClick={() => setMore((m) => !m)}>
+        <Ellipsis size={16} strokeWidth={1.75} />
+        <span className="bd-nav-label">Plus</span>
+        {items.slice(4).some((i) => i.count) ? <span className="bd-nav-count">{items.slice(4).reduce((a, i) => a + (i.count ?? 0), 0)}</span> : null}
+      </button>
+      {more ? (
+        <div className="bd-nav-sheet" onClick={() => setMore(false)}>
+          <div className="bd-nav-sheet-card" onClick={(e) => e.stopPropagation()}>
+            {top}
+            {items.slice(4).map((it) => (
+              <a key={it.id} href={'#/' + it.id} className="bd-nav-sheet-item" onClick={() => setMore(false)}>
+                <Icon name={it.icon} />
+                <span>{it.label}</span>
+                {it.count ? <span className="bd-nav-count">{it.count}</span> : null}
+              </a>
+            ))}
+            {footer ? <div className="bd-nav-sheet-foot">{footer}</div> : null}
+          </div>
+        </div>
+      ) : null}
       {footer ? <div className="bd-nav-footer">{footer}</div> : null}
     </nav>
   );

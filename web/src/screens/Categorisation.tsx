@@ -1,3 +1,4 @@
+import { CATEGORY_ICONS, CategoryIcon, ICON_GROUPS, guessIcon, type CategoryIconName } from '../categoryIcons';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
@@ -269,8 +270,9 @@ export function CategorisationSection({ meta, refreshMeta }: Pick<ScreenProps, '
             .map((x) => {
               const parent = cats.find((p) => p.id === x.parent_id);
               return [
-                <span style={{ paddingLeft: parent ? 24 : 0, display: 'inline-flex' }}>
-                  <CategoryTag name={x.nom} color={x.couleur ?? parent?.couleur} />
+                <span style={{ paddingLeft: parent ? 36 : 0, display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                  <CategoryIcon size={parent ? 'sm' : 'md'} name={x.nom} parent={parent?.nom} color={x.couleur ?? parent?.couleur} />
+                  <span style={{ fontWeight: parent ? 400 : 600 }}>{x.nom}</span>
                 </span>,
                 <Button size="sm" variant="quiet" onClick={() => setEditCategory(x)}>Modifier</Button>,
               ];
@@ -299,6 +301,63 @@ function RulesSummary({ rules }: { rules: Rule[] }) {
   );
 }
 
+/** Prototype : choix de l'icône et de la couleur d'une catégorie. */
+function IconColorPicker({ nom, couleur, parentCouleur, onColor }: { nom: string; couleur: string | null; parentCouleur: string | null; onColor: (v: string | null) => void }) {
+  const auto = guessIcon(nom);
+  const [icon, setIcon] = useState<CategoryIconName | null>(null);
+  const [q, setQ] = useState('');
+  const color = couleur || parentCouleur || 'var(--chart-8)';
+  const shown = icon ?? auto;
+  return (
+    <div className="icp">
+      <div className="icp-preview">
+        <CategoryIcon size="lg" name={nom || '—'} icon={shown} color={color} />
+        <div>
+          <div className="icp-name">{nom || 'Nouvelle catégorie'}</div>
+          <div className="caption">{icon ? 'Icône choisie' : `Icône proposée d’après le nom`}</div>
+        </div>
+        {icon ? <Button size="sm" variant="quiet" onClick={() => setIcon(null)}>Revenir à l’icône proposée</Button> : null}
+      </div>
+      <div>
+        <div className="icp-label">Couleur</div>
+        <div className="icp-colors">
+          <button type="button" className="icp-color icp-color-auto" aria-pressed={!couleur} onClick={() => onColor(null)} title={parentCouleur ? 'Celle de la parente' : 'Gris'}>Auto</button>
+          {COLORS.map((o) => (
+            <button key={o.value} type="button" className="icp-color" aria-pressed={couleur === o.value} title={o.label} style={{ background: o.value }} onClick={() => onColor(o.value)} />
+          ))}
+        </div>
+      </div>
+      <div>
+        <div className="icp-label-row">
+          <span className="icp-label">Icône</span>
+          <input className="bd-input icp-search" placeholder="Filtrer…" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <div className="icp-groups">
+          {ICON_GROUPS.map((g) => {
+            const icons = g.icons.filter((k) => !q || k.includes(q.toLowerCase()) || g.label.toLowerCase().includes(q.toLowerCase()));
+            if (!icons.length) return null;
+            return (
+              <div key={g.label} className="icp-group">
+                <div className="caption">{g.label}</div>
+                <div className="icp-grid">
+                  {icons.map((k) => {
+                    const C = CATEGORY_ICONS[k];
+                    return (
+                      <button key={k} type="button" className="icp-cell" aria-pressed={shown === k} title={k} onClick={() => setIcon(k)} style={{ ['--c' as string]: color }}>
+                        <C size={18} strokeWidth={1.8} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CategoryDialog({ category, parents, onClose, onSaved }: { category: Partial<Category>; parents: Category[]; onClose: () => void; onSaved: () => void }) {
   const [c, setC] = useState(category);
   const { error, run } = useSave(onSaved);
@@ -314,8 +373,8 @@ function CategoryDialog({ category, parents, onClose, onSaved }: { category: Par
         <div className="form-grid">
           <Field label="Nom" value={c.nom ?? ''} onChange={(e) => setC({ ...c, nom: e.target.value })} />
           <SelectField label="Catégorie parente" value={c.parent_id ?? ''} onChange={(e) => setC({ ...c, parent_id: e.target.value ? Number(e.target.value) : null })} options={[{ value: '', label: 'Aucune (niveau 1)' }, ...parents.map((p) => ({ value: p.id, label: p.nom }))]} />
-          <SelectField label="Couleur" value={c.couleur ?? ''} onChange={(e) => setC({ ...c, couleur: e.target.value })} options={[{ value: '', label: c.parent_id ? 'Celle de la parente' : 'Gris' }, ...COLORS]} />
         </div>
+        <IconColorPicker nom={c.nom ?? ''} couleur={c.couleur ?? null} parentCouleur={parents.find((p) => p.id === c.parent_id)?.couleur ?? null} onColor={(v) => setC({ ...c, couleur: v })} />
         {error ? <Alert tone="danger" title="Catégorie non enregistrée">{error}</Alert> : null}
         <div className="row row-end">
           <Button variant="quiet" onClick={onClose}>Annuler</Button>

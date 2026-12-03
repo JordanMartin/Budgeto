@@ -1,3 +1,5 @@
+import { Search, Upload } from 'lucide-react';
+import { CommandPalette } from './CommandPalette';
 import { useCallback, useEffect, useState } from 'react';
 import { api, setUnauthorizedHandler, type Meta } from './api';
 import { AppNav, Button, type AppNavItem } from './ds';
@@ -42,6 +44,18 @@ export function App() {
   const [route, setRoute] = useState(readRoute);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [theme, setTheme] = useState(currentTheme);
+  const [palette, setPalette] = useState(() => new URLSearchParams(window.location.search).has('cmdk'));
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPalette((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const checkAuth = useCallback(async () => {
     const s = await api<{ authenticated: boolean; setupRequired: boolean }>('/api/auth/status');
@@ -73,12 +87,19 @@ export function App() {
 
   const items: AppNavItem[] = [
     { id: 'accueil', label: 'Accueil', icon: 'home' },
-    { id: 'transactions', label: 'Transactions', icon: 'list' },
+    { id: 'transactions', label: 'Transactions', icon: 'list', section: 'Suivre' },
     { id: 'analyse', label: 'Analyse', icon: 'chart' },
-    { id: 'budget', label: 'Budget', icon: 'budget' },
-    { id: 'comptes', label: 'Comptes', icon: 'wallet' },
-    { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined },
-    { id: 'configuration', label: 'Configuration', icon: 'settings', count: meta?.aVerifier || undefined },
+    { id: 'budget', label: 'Budget', icon: 'budget', section: 'Prévoir', subs: [
+      { label: 'Revenus fixes', href: '#/budget?voir=revenus-fixes' },
+      { label: 'Charges fixes', href: '#/budget?voir=charges-fixes' },
+      { label: 'Enveloppes', href: '#/budget?voir=enveloppes' },
+    ] },
+    { id: 'comptes', label: 'Comptes', icon: 'wallet', section: 'Patrimoine' },
+    { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined, section: 'Gérer' },
+    { id: 'configuration', label: 'Configuration', icon: 'settings', count: meta?.aVerifier || undefined, subs: [
+      { label: 'Foyer et contributions', href: '#/configuration?voir=foyer' },
+      { label: 'Catégories et icônes', href: '#/configuration?voir=categorisation' },
+    ] },
   ];
 
   const logout = async () => {
@@ -94,6 +115,22 @@ export function App() {
         active={route.screen}
         home="accueil"
         onSelect={(id) => navigate(id as Screen)}
+        top={
+          <div className="nav-top">
+            <button type="button" className="nav-search" onClick={() => setPalette(true)}>
+              <Search size={15} strokeWidth={1.9} />
+              <span>Rechercher</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <button type="button" className="nav-import" onClick={() => navigate('import')}>
+              <Upload size={15} strokeWidth={1.9} />
+              <span className="nav-import-text">
+                Importer des relevés
+                <span className="caption">dernier import il y a 2 j</span>
+              </span>
+            </button>
+          </div>
+        }
         footer={
           <>
             <Button variant="quiet" size="sm" icon={theme === 'dark' ? 'sun' : 'moon'} onClick={() => setTheme(toggleTheme())} aria-label="Changer de thème">
@@ -105,6 +142,7 @@ export function App() {
           </>
         }
       />
+      <CommandPalette meta={meta} open={palette} onClose={() => setPalette(false)} initial={new URLSearchParams(window.location.search).get('cmdk') ?? ''} />
       {route.screen === 'accueil' && <Accueil key={route.params.toString()} {...props} />}
       {route.screen === 'transactions' && <Transactions key={route.params.toString()} {...props} />}
       {route.screen === 'analyse' && <Analyse {...props} />}

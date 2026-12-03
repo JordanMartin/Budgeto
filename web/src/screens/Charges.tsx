@@ -1,3 +1,4 @@
+import { BanknoteArrowDown, CalendarClock } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
@@ -455,9 +456,11 @@ export const ChargesSection = forwardRef<
               </table>
             </div>
           ) : (
-            <div className="empty">
+            <div className="empty empty-ico">
+              {charges.length ? null : <span className="empty-badge" aria-hidden="true">{T.id === 'charges-fixes' ? <CalendarClock size={22} strokeWidth={1.75} /> : <BanknoteArrowDown size={22} strokeWidth={1.75} />}</span>}
               <p>{charges.length ? `Aucune échéance en ${formatMonth(mois)}.` : T.vide}</p>
               {charges.length ? null : <p className="caption">{T.videAide}</p>}
+              {charges.length ? null : <div className="row" style={{ justifyContent: 'center', marginTop: 8 }}><Button size="sm" icon="plus">{T.id === 'charges-fixes' ? 'Déclarer une charge' : 'Déclarer un revenu'}</Button><Button size="sm" variant="quiet" icon="sparkles">Voir les détections</Button></div>}
             </div>
           )}
         </FoldPanel>
