@@ -116,6 +116,23 @@ export function accountPositions(db: DB, accountId: number, ref = today()): Acco
   };
 }
 
+/**
+ * Valeur d'un compte suivi par positions à une date passée : quantités actuelles × dernier cours connu à
+ * cette date, plus les liquidités actuelles (ni quantités ni liquidités ne sont historisées).
+ * null si un titre détenu n'a aucun cours à cette date : pas de comparaison possible.
+ */
+export function positionsValueAt(db: DB, accountId: number, date: string): number | null {
+  const rows = db.prepare('SELECT instrument_id, quantite FROM position WHERE account_id = ? AND quantite > 0').all(accountId) as { instrument_id: number; quantite: number }[];
+  const price = db.prepare('SELECT cours FROM price_quote WHERE instrument_id = ? AND date <= ? ORDER BY date DESC LIMIT 1').pluck();
+  let total = (db.prepare('SELECT liquidites FROM account WHERE id = ?').pluck().get(accountId) as number | null) ?? 0;
+  for (const r of rows) {
+    const c = price.get(r.instrument_id, date) as number | undefined;
+    if (c === undefined) return null;
+    total += Math.round(r.quantite * c * 100);
+  }
+  return total;
+}
+
 /** Comptes suivis par positions : ceux qui ont au moins une ligne. */
 export function trackedAccountIds(db: DB): Set<number> {
   return new Set(db.prepare('SELECT DISTINCT account_id FROM position').pluck().all() as number[]);

@@ -4,6 +4,7 @@ import { AppNav, Button, type AppNavItem } from './ds';
 import { currentTheme, toggleTheme } from './theme';
 import { Login } from './screens/Login';
 import { Transactions } from './screens/Transactions';
+import { Accueil } from './screens/Accueil';
 import { Comptes } from './screens/Comptes';
 import { ImportScreen } from './screens/Import';
 import { Anomalies } from './screens/Anomalies';
@@ -14,12 +15,12 @@ import { Categorisation } from './screens/Categorisation';
 import { ChargesScreen } from './screens/Charges';
 import { PlacementsScreen } from './screens/Placements';
 
-const SCREENS = ['import', 'transactions', 'analyse', 'budgets', 'charges', 'comptes', 'placements', 'categorisation', 'anomalies', 'configuration'] as const;
+const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budgets', 'charges', 'comptes', 'placements', 'categorisation', 'anomalies', 'configuration'] as const;
 export type Screen = (typeof SCREENS)[number];
 
 function readRoute(): { screen: Screen; params: URLSearchParams } {
   const [path, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?');
-  const screen = (SCREENS as readonly string[]).includes(path) ? (path as Screen) : 'transactions';
+  const screen = (SCREENS as readonly string[]).includes(path) ? (path as Screen) : 'accueil';
   return { screen, params: new URLSearchParams(query) };
 }
 
@@ -65,6 +66,7 @@ export function App() {
   if (auth !== 'ok') return <Login setup={auth === 'setup'} onDone={() => setAuth('ok')} />;
 
   const items: AppNavItem[] = [
+    { id: 'accueil', label: 'Accueil', icon: 'home' },
     { id: 'import', label: 'Import', icon: 'upload' },
     { id: 'transactions', label: 'Transactions', icon: 'list' },
     { id: 'analyse', label: 'Analyse', icon: 'chart' },
@@ -100,6 +102,7 @@ export function App() {
           </>
         }
       />
+      {route.screen === 'accueil' && <Accueil key={route.params.toString()} {...props} />}
       {route.screen === 'transactions' && <Transactions key={route.params.toString()} {...props} />}
       {route.screen === 'analyse' && <Analyse {...props} />}
       {route.screen === 'budgets' && <BudgetsScreen {...props} />}
