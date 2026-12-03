@@ -76,7 +76,7 @@ export function dashboard(db: DB, moisDemande?: string, ref = today(), moi?: num
     categories.push({ id: null, nom: plural(reste.length, 'autre catégorie', 'autres catégories'), couleur: null, total: reste.reduce((s, c) => s + c.total, 0), moyenne3: null });
 
   // Budgets : les plus consommés d'abord.
-  const b = budgetsForMonth(db, mois);
+  const b = budgetsForMonth(db, mois, moi ?? 0);
   const budgets = {
     total: b.total,
     lignes: [...b.lignes].sort((x, y) => y.depense / (y.budget || 1) - x.depense / (x.budget || 1)),
@@ -147,7 +147,7 @@ export function dashboard(db: DB, moisDemande?: string, ref = today(), moi?: num
     budgets,
     charges,
     /** Revenus fixes contre dépenses prévues (charges fixes + enveloppes), comme sur l'écran Budget. */
-    balance: monthBalance(db, mois, ref),
+    balance: monthBalance(db, mois, ref, moi),
     aVerifier: { total: marquees.total, operations: marquees.rows },
     patrimoine,
     operations,

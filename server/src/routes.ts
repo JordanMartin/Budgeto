@@ -111,6 +111,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (n >= niveau) return null;
     return n === 0 ? reply.code(404).send({ error: 'Compte introuvable.' }) : reply.code(403).send({ error: 'Ce compte ne partage que ses totaux.' });
   };
+  /** Vue Moi de l'utilisateur connecté : sa personne, sinon 0 (vue Foyer). */
+  const moiDe = (req: any): number => (req.utilisateur?.vue === 'moi' && req.utilisateur.personne_id != null ? req.utilisateur.personne_id : 0);
   const refuseOperation = (reply: any, txId: number) => (voitOperation(db, txId) ? null : reply.code(404).send({ error: 'Opération introuvable.' }));
   /** La visibilité d'un compte se règle par ses titulaires (par tous s'il n'en a pas). */
   const peutRegler = (req: any, accountId: number) => {
@@ -167,8 +169,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get<{ Querystring: { mois?: string } }>('/api/dashboard', async (req, reply) => {
     const mois = req.query.mois || undefined;
     if (mois && !/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
-    const u = req.utilisateur;
-    return dashboard(db, mois, undefined, u?.vue === 'moi' && u.personne_id != null ? u.personne_id : undefined);
+    return dashboard(db, mois, undefined, moiDe(req) || undefined);
   });
 
   // ---------------------------------------------------------------- Comptes
@@ -373,13 +374,24 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.post<{ Body: { files: UploadedFile[] } }>('/api/import/preview', async (req) => previewImport(db, req.body.files ?? []));
   app.post<{ Body: { files: UploadedFile[] } }>('/api/import', async (req, reply) => {
     try {
-      return commitImport(db, req.body.files ?? []);
+      const r = commitImport(db, req.body.files ?? []);
+      // Qui a importé : affiché dans l'historique des imports.
+      const set = db.prepare('UPDATE import_batch SET utilisateur_id = ? WHERE id = ?');
+      for (const id of r.batches) set.run(req.utilisateur?.id ?? null, id);
+      return r;
     } catch (e) {
       if (e instanceof ImportError) return reply.code(409).send({ error: e.message });
       throw e;
     }
   });
-  app.get('/api/imports', async () => db.prepare('SELECT * FROM import_batch ORDER BY importe_le DESC, id DESC').all());
+  app.get('/api/imports', async () =>
+    db
+      .prepare(
+        `SELECT b.*, p.nom AS importe_par FROM import_batch b LEFT JOIN utilisateur u ON u.id = b.utilisateur_id LEFT JOIN personne p ON p.id = u.personne_id
+         ORDER BY b.importe_le DESC, b.id DESC`,
+      )
+      .all(),
+  );
   app.post<{ Params: { id: string } }>('/api/imports/:id/cancel', async (req) => {
     cancelImport(db, Number(req.params.id));
     return { ok: true };
@@ -536,7 +548,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get<{ Querystring: { mois?: string } }>('/api/budgets', async (req, reply) => {
     const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
-    return budgetsForMonth(db, mois);
+    return budgetsForMonth(db, mois, moiDe(req));
   });
   app.put<{ Body: { category_id: number; mois_debut: string; montant: number | string } }>('/api/budgets', async (req, reply) => {
     const { category_id, mois_debut } = req.body;
@@ -551,15 +563,15 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (montant > 0) {
       const cat = db.prepare('SELECT id, parent_id FROM category WHERE id = ?').get(category_id) as { id: number; parent_id: number | null } | undefined;
       if (!cat) return reply.code(400).send({ error: 'Catégorie inconnue.' });
-      const active = new Set(activeBudgets(db, mois_debut).map((b) => b.category_id));
+      const active = new Set(activeBudgets(db, mois_debut, moiDe(req)).map((b) => b.category_id));
       if (cat.parent_id && active.has(cat.parent_id)) return reply.code(400).send({ error: 'Sa catégorie parente a déjà un budget, qui la couvre.' });
       const children = db.prepare('SELECT id FROM category WHERE parent_id = ?').pluck().all(cat.id) as number[];
       if (children.some((c) => active.has(c))) return reply.code(400).send({ error: 'Une de ses sous-catégories a déjà un budget : arrêtez-le d’abord.' });
     }
-    setBudget(db, Number(category_id), mois_debut, montant);
+    setBudget(db, Number(category_id), mois_debut, montant, moiDe(req));
     return { ok: true };
   });
-  app.get<{ Params: { id: string } }>('/api/budgets/:id/history', async (req) => budgetHistory(db, Number(req.params.id)));
+  app.get<{ Params: { id: string } }>('/api/budgets/:id/history', async (req) => budgetHistory(db, Number(req.params.id), moiDe(req)));
 
   // ---------------------------------------------------------------- Charges fixes (V3)
   const recurringBody = (b: Record<string, any>): RecurringInput => {
@@ -592,7 +604,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get<{ Querystring: { mois?: string } }>('/api/budget/balance', async (req, reply) => {
     const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
-    return monthBalance(db, mois);
+    return monthBalance(db, mois, undefined, moiDe(req) || undefined);
   });
   app.post<{ Body: Record<string, any> }>('/api/recurring', async (req, reply) => {
     let v: RecurringInput;

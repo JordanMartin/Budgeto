@@ -4,6 +4,9 @@ import { loadConfig } from '../src/config.js';
 import { dashboard } from '../src/domain/dashboard.js';
 import { commitImport } from '../src/domain/importer.js';
 import { frontiereMoi } from '../src/domain/stats.js';
+import { budgetsForMonth, setBudget } from '../src/domain/budgets.js';
+import { monthBalance } from '../src/domain/balance.js';
+import { matchRecurring } from '../src/domain/recurring.js';
 import { connecter, createAccount, csvBrut, memoryDb, personneId } from './helpers.js';
 
 const SAM = '00040000011';
@@ -73,5 +76,25 @@ describe('vue Moi', () => {
     const moi = await get();
     expect(moi.vue).toBe('moi');
     expect(moi.totaux.depenses).toBe(4000);
+  });
+
+  it('enveloppes : celles du foyer comptent tout, celles d’une personne ses seules dépenses', () => {
+    const db = foyerSepare();
+    const sam = personneId(db, 'Sam');
+    const cat = Number(db.prepare("INSERT INTO category (nom) VALUES ('Sport')").run().lastInsertRowid);
+    db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut LIKE '%SPORT%' OR libelle_brut LIKE '%MUTUELLE%'").run(cat);
+    setBudget(db, cat, '2026-11', 20000);
+    setBudget(db, cat, '2026-11', 5000, sam);
+    expect(budgetsForMonth(db, '2026-11').lignes[0]).toMatchObject({ budget: 20000, depense: 10000 });
+    expect(budgetsForMonth(db, '2026-11', sam).lignes[0]).toMatchObject({ budget: 5000, depense: 4000 });
+    // La part des charges fixes suit leur répartition.
+    db.prepare(`INSERT INTO recurring (nom, libelle_op, libelle_valeur, account_id, montant_attendu, repartition) VALUES ('Loyer', 'contient', 'LOYER', ?, 115000, '{"Alex":60,"Sam":40}')`).run(
+      db.prepare("SELECT id FROM account WHERE nom = 'Joint'").pluck().get(),
+    );
+    matchRecurring(db);
+    const b = monthBalance(db, '2026-11', '2026-12-03', sam);
+    expect(b.part).toBe(true);
+    expect(b.depenses).toMatchObject({ charges: 46000, enveloppes: 5000 });
+    expect(monthBalance(db, '2026-11', '2026-12-03').depenses).toMatchObject({ charges: 115000, enveloppes: 20000 });
   });
 });

@@ -115,6 +115,7 @@ export function deletePersonne(db: DB, id: number): { ok: true } | { error: stri
   if (uses.length) return { error: `${p.nom} est encore ${uses.join(', ')}. Modifiez-les d'abord.` };
   db.transaction(() => {
     db.prepare('UPDATE "transaction" SET personne_id = NULL, personne_manuelle = 0 WHERE personne_id = ?').run(id);
+    db.prepare('DELETE FROM budget WHERE personne_id = ?').run(id);
     db.prepare('DELETE FROM personne WHERE id = ?').run(id);
   })();
   return { ok: true };
