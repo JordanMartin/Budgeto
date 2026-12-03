@@ -1,8 +1,8 @@
-import { Search, Upload } from 'lucide-react';
 import { CommandPalette } from './CommandPalette';
+import { setIconRegistry } from './icons';
 import { useCallback, useEffect, useState } from 'react';
 import { api, setUnauthorizedHandler, type Meta } from './api';
-import { AppNav, Button, type AppNavItem } from './ds';
+import { AppNav, Button, Icon, type AppNavItem } from './ds';
 import { currentTheme, toggleTheme } from './theme';
 import { Login } from './screens/Login';
 import { Transactions } from './screens/Transactions';
@@ -37,6 +37,27 @@ export function navigate(screen: Screen, params?: Record<string, string>) {
   window.location.hash = `#/${screen}${q}`;
 }
 
+/** Raccourcis « G » puis une lettre. */
+export const GOTO: Record<string, Screen> = { h: 'accueil', t: 'transactions', a: 'analyse', b: 'budget', c: 'comptes', i: 'import', n: 'anomalies', p: 'configuration' };
+export const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+function isTyping(t: EventTarget | null) {
+  const el = t as HTMLElement | null;
+  return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+}
+
+/** « dernier import aujourd'hui / hier / il y a 3 j / le 12/10 » ; la date de la base est en UTC. */
+function lastImportLabel(utc: string | null | undefined) {
+  if (!utc) return 'aucun import pour l’instant';
+  const d = new Date(utc.replace(' ', 'T') + 'Z');
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const n = Math.round((day(new Date()) - day(d)) / 86400000);
+  if (n <= 0) return 'dernier import aujourd’hui';
+  if (n === 1) return 'dernier import hier';
+  if (n < 31) return `dernier import il y a ${n} j`;
+  return `dernier import le ${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}`;
+}
+
 type AuthState = 'loading' | 'setup' | 'login' | 'ok';
 
 export function App() {
@@ -44,14 +65,24 @@ export function App() {
   const [route, setRoute] = useState(readRoute);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [theme, setTheme] = useState(currentTheme);
-  const [palette, setPalette] = useState(() => new URLSearchParams(window.location.search).has('cmdk'));
+  const [palette, setPalette] = useState(false);
 
+  // Ctrl K / ⌘ K : recherche rapide. « G » puis une lettre : aller à un écran (hors champs de saisie).
   useEffect(() => {
+    let g = 0;
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPalette((o) => !o);
+        return;
       }
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (g && Date.now() - g < 1200 && GOTO[key]) {
+        e.preventDefault();
+        g = 0;
+        navigate(GOTO[key]);
+      } else g = key === 'g' ? Date.now() : 0;
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -82,6 +113,7 @@ export function App() {
     if (auth === 'ok') refreshMeta();
   }, [auth, refreshMeta, route.screen]);
 
+  setIconRegistry(meta);
   if (auth === 'loading') return null;
   if (auth !== 'ok') return <Login setup={auth === 'setup'} onDone={() => setAuth('ok')} />;
 
@@ -117,16 +149,16 @@ export function App() {
         onSelect={(id) => navigate(id as Screen)}
         top={
           <div className="nav-top">
-            <button type="button" className="nav-search" onClick={() => setPalette(true)}>
-              <Search size={15} strokeWidth={1.9} />
+            <button type="button" className="nav-search" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
+              <Icon name="search" />
               <span>Rechercher</span>
-              <kbd>Ctrl K</kbd>
+              <kbd>{MAC ? '⌘ K' : 'Ctrl K'}</kbd>
             </button>
-            <button type="button" className="nav-import" onClick={() => navigate('import')}>
-              <Upload size={15} strokeWidth={1.9} />
+            <button type="button" className="nav-import" aria-current={route.screen === 'import' ? 'page' : undefined} onClick={() => navigate('import')}>
+              <Icon name="upload" />
               <span className="nav-import-text">
                 Importer des relevés
-                <span className="caption">dernier import il y a 2 j</span>
+                <span className="caption">{lastImportLabel(meta?.dernierImport)}</span>
               </span>
             </button>
           </div>
@@ -142,7 +174,7 @@ export function App() {
           </>
         }
       />
-      <CommandPalette meta={meta} open={palette} onClose={() => setPalette(false)} initial={new URLSearchParams(window.location.search).get('cmdk') ?? ''} />
+      <CommandPalette meta={meta} open={palette} onClose={() => setPalette(false)} onToggleTheme={() => setTheme(toggleTheme())} />
       {route.screen === 'accueil' && <Accueil key={route.params.toString()} {...props} />}
       {route.screen === 'transactions' && <Transactions key={route.params.toString()} {...props} />}
       {route.screen === 'analyse' && <Analyse {...props} />}

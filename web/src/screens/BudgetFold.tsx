@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { Icon, Panel } from '../ds';
+import { Icon, Panel , type IconName } from '../ds';
 import { formatCents } from '../format';
 
 /**
@@ -16,10 +16,11 @@ export const FoldContext = createContext<FoldState>({ isOpen: () => true, toggle
 export const useFold = () => useContext(FoldContext);
 
 export function FoldPanel({
-  id, title, subtitle, actions, summary, children, detailLabel = 'Voir le détail', foldable = true,
+  id, title, subtitle, actions, summary, children, detailLabel = 'Voir le détail', foldable = true, icon,
 }: {
   id: string;
   title: string;
+  icon?: IconName;
   subtitle?: ReactNode;
   actions?: ReactNode;
   /** Vue repliée. */
@@ -34,13 +35,14 @@ export function FoldPanel({
   const open = isOpen(id);
   if (!foldable)
     return (
-      <Panel title={title} subtitle={subtitle} actions={actions} flush>
+      <Panel title={title} icon={icon} subtitle={subtitle} actions={actions} flush>
         {children}
       </Panel>
     );
   return (
     <Panel
       title={title}
+      icon={icon}
       subtitle={subtitle}
       className={'fold' + (open ? ' is-open' : '')}
       actions={

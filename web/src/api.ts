@@ -32,9 +32,9 @@ export const qs = (params: Record<string, unknown>) =>
 // ---------------------------------------------------------------- Types partagés
 
 export interface Meta {
-  accounts: { id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; proprietaire: string | null; actif: number }[];
+  accounts: { id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; proprietaire: string | null; actif: number; icone: string | null }[];
   cards: { id: number; nom: string; last4: string; account_id: number; date_fin: string | null }[];
-  categories: { id: number; parent_id: number | null; nom: string; couleur: string | null }[];
+  categories: { id: number; parent_id: number | null; nom: string; couleur: string | null; icone: string | null }[];
   /** Personnes du foyer, dans l'ordre de la configuration. */
   personnes: string[];
   contributeurs: string[];
@@ -44,6 +44,8 @@ export interface Meta {
   llm: boolean;
   /** Charges fixes (V3), pour les rattachements. */
   charges: { id: number; nom: string; actif: number; sens?: 'debit' | 'credit' }[];
+  /** Dernier import (« AAAA-MM-JJ HH:MM:SS », UTC), null avant le premier. */
+  dernierImport: string | null;
 }
 
 export interface Tx {

@@ -1,11 +1,10 @@
-import { BanknoteArrowDown, CalendarClock } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
 import { CategoryField } from '../CategoryPicker';
 import { LABEL_OPS } from '../categories';
-import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField } from '../ds';
+import { Alert, Badge, Button, CategoryTag, Field, Icon, Panel, SelectField, type IconName } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
 import { FoldPanel, RankBars, StatusBar, type StatusSegment } from './BudgetFold';
@@ -125,6 +124,7 @@ type GroupLabels = Partial<Record<StatusSegment['group'], (n: number) => string>
 const TXT = {
   debit: {
     titre: 'Charges fixes',
+    icone: 'recurring' as IconName,
     colonne: 'Charge',
     fait: 'Payé',
     faits: 'payés',
@@ -150,6 +150,7 @@ const TXT = {
   },
   credit: {
     titre: 'Revenus fixes',
+    icone: 'income' as IconName,
     colonne: 'Revenu',
     fait: 'Reçu',
     faits: 'reçus',
@@ -354,6 +355,7 @@ export const ChargesSection = forwardRef<
         <FoldPanel
           id={T.id}
           title={T.titre}
+          icon={T.icone}
           foldable={dues.length > 0}
           detailLabel={`Voir les ${dues.length} échéance${dues.length > 1 ? 's' : ''}`}
           summary={
@@ -457,7 +459,7 @@ export const ChargesSection = forwardRef<
             </div>
           ) : (
             <div className="empty empty-ico">
-              {charges.length ? null : <span className="empty-badge" aria-hidden="true">{T.id === 'charges-fixes' ? <CalendarClock size={22} strokeWidth={1.75} /> : <BanknoteArrowDown size={22} strokeWidth={1.75} />}</span>}
+              {charges.length ? null : <span className="empty-badge" aria-hidden="true"><Icon name={T.icone} /></span>}
               <p>{charges.length ? `Aucune échéance en ${formatMonth(mois)}.` : T.vide}</p>
               {charges.length ? null : <p className="caption">{T.videAide}</p>}
               {charges.length ? null : <div className="row" style={{ justifyContent: 'center', marginTop: 8 }}><Button size="sm" icon="plus">{T.id === 'charges-fixes' ? 'Déclarer une charge' : 'Déclarer un revenu'}</Button><Button size="sm" variant="quiet" icon="sparkles">Voir les détections</Button></div>}
@@ -472,6 +474,7 @@ export const ChargesSection = forwardRef<
         <FoldPanel
           id={T.idChacun}
           title={T.chacun}
+          icon="users"
           subtitle={sansRepartition ? `${T.chacunSous} ${T.sansRep(sansRepartition)}` : T.chacunSous}
           summary={
             <div className="fold-body">
@@ -509,6 +512,7 @@ export const ChargesSection = forwardRef<
           <FoldPanel
             id={T.idDetectes}
             title={T.detectes}
+            icon="sparkles"
             subtitle={T.detectesSous}
             detailLabel="Examiner"
             summary={
@@ -574,6 +578,7 @@ export const ChargesSection = forwardRef<
         <FoldPanel
           id={T.idAutres}
           title={T.autres}
+          icon="layers"
           subtitle={`Sans échéance en ${formatMonth(mois)}, ou arrêtées.`}
           detailLabel="Voir la liste"
           summary={

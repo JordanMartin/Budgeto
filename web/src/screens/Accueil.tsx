@@ -1,4 +1,4 @@
-import { CategoryIcon } from '../categoryIcons';
+import { CategoryIcon } from '../icons';
 import { useState } from 'react';
 import type { Tx } from '../api';
 import type { ScreenProps, Screen } from '../App';
@@ -122,23 +122,26 @@ export function Accueil({ params }: ScreenProps) {
           <section className="stats" aria-label={`Totaux de ${formatMonth(data.mois)}`}>
             <Stat
               label="Dépenses du mois"
+              icon="spend"
               value={<span className="bd-amount bd-amount-lg">{formatCents(-t!.depenses)}</span>}
               hint={t!.depensesMoyenne3 ? `${formatCents(t!.depensesMoyenne3)} en moyenne sur 3 mois` : undefined}
             />
             <Stat
               label="Revenus et contributions"
+              icon="receive"
               cents={t!.revenus}
               variant="transaction"
               hint={contrib.length ? 'dont ' + contrib.map((c) => `${formatCents(c.total)} de ${c.contributeur}`).join(', ') : undefined}
             />
-            <Stat label="Solde du mois" cents={solde} variant="transaction" hint="revenus − dépenses" />
-            <Stat label="Épargne du mois" value={<span className="bd-amount bd-amount-lg">{formatCents(t!.epargne)}</span>} hint="vers livrets et placements" />
+            <Stat icon="scale" label="Solde du mois" cents={solde} variant="transaction" hint="revenus − dépenses" />
+            <Stat icon="budget" label="Épargne du mois" value={<span className="bd-amount bd-amount-lg">{formatCents(t!.epargne)}</span>} hint="vers livrets et placements" />
           </section>
 
           <div className="dash-grid">
             <div className="dash-col dash-col-main">
               <Panel
                 className="dash-o2"
+                icon="budget"
                 title={`Budget de ${formatMonth(data.mois).split(' ')[0]}`}
                 subtitle={
                   prevu ? `${formatCents(data.charges.total.paye + data.budgets.total.depense)} dépensés sur ${formatCents(prevu)} prévus` : undefined
@@ -289,6 +292,7 @@ export function Accueil({ params }: ScreenProps) {
 
               <Panel
                 className="dash-o4"
+                icon="pie"
                 title="Où part l’argent"
                 subtitle="Dépenses du mois par catégorie, écart à la moyenne des 3 mois précédents"
                 actions={<PanelLink label="Voir l’analyse" onClick={() => navigate('analyse')} />}
@@ -300,7 +304,7 @@ export function Accueil({ params }: ScreenProps) {
                       const autres = c.id == null && c.nom !== 'Sans catégorie';
                       const label = (
                         <>
-                          <span className={'dash-cat-name' + (autres ? ' muted' : '')}><CategoryIcon size="sm" name={c.id == null ? null : c.nom} color={c.couleur} />{c.nom}</span>
+                          <span className={'dash-cat-name' + (autres ? ' muted' : '')}><CategoryIcon size="sm" id={c.id} name={c.id == null ? null : c.nom} color={c.couleur} />{c.nom}</span>
                           <span className="dash-cat-track">
                             <span className={'dash-cat-fill' + (autres ? ' is-other' : '')} style={{ width: `${Math.max(1, (c.total / max) * 100)}%` }} />
                           </span>
@@ -336,6 +340,7 @@ export function Accueil({ params }: ScreenProps) {
             <div className="dash-col dash-col-side">
               <Panel
                 className="dash-o1"
+                icon="todo"
                 title="À traiter"
                 subtitle={data.aTraiter.length ? undefined : 'Rien en attente'}
                 flush
@@ -360,7 +365,7 @@ export function Accueil({ params }: ScreenProps) {
                 )}
               </Panel>
 
-              <Panel className="dash-o5" title="Patrimoine" subtitle={`Vue 360 au ${formatDate(data.patrimoine.date)}`} actions={<PanelLink label="Comptes" onClick={() => navigate('comptes')} />}>
+              <Panel className="dash-o5" icon="landmark" title="Patrimoine" subtitle={`Vue 360 au ${formatDate(data.patrimoine.date)}`} actions={<PanelLink label="Comptes" onClick={() => navigate('comptes')} />}>
                 <div className="dash-wealth">
                   <div className="dash-wealth-total">
                     <span className="bd-amount bd-amount-xl">{formatCents(data.patrimoine.total)}</span>
@@ -400,7 +405,7 @@ export function Accueil({ params }: ScreenProps) {
                 </div>
               </Panel>
 
-              <Panel className="dash-o6" title="Dernières opérations" flush actions={<PanelLink label="Toutes les transactions" onClick={() => navigate('transactions')} />}>
+              <Panel className="dash-o6" icon="history" title="Dernières opérations" flush actions={<PanelLink label="Toutes les transactions" onClick={() => navigate('transactions')} />}>
                 {data.operations.length ? (
                   <ul className="dash-list">
                     {data.operations.map((o) => {

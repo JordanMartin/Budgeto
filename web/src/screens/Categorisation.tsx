@@ -1,4 +1,4 @@
-import { CATEGORY_ICONS, CategoryIcon, ICON_GROUPS, guessIcon, type CategoryIconName } from '../categoryIcons';
+import { CategoryIcon, ICON_GROUPS, ICON_LABELS, ICON_SET, IconBadge, IconGrid, guessIcon, suggestCategoryIcon, type IconKey } from '../icons';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
@@ -45,14 +45,14 @@ interface Overview {
 
 const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction', llm: 'Suggestion validée' };
 
-interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null }
+interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null; icone?: string | null }
 const COLORS = Array.from({ length: 8 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
 
 /**
  * Catégorisation, intégrée à l'écran Configuration : suggestions à vérifier, libellés sans catégorie,
  * puis les listes longues (règles de catégorisation, catégories de base) repliées par défaut.
  */
-export function CategorisationSection({ meta, refreshMeta }: Pick<ScreenProps, 'meta' | 'refreshMeta'>) {
+export function CategorisationSection({ meta, refreshMeta, voir }: Pick<ScreenProps, 'meta' | 'refreshMeta'> & { voir?: string | null }) {
   const overview = useApi<Overview>('/api/categorisation');
   const rules = useApi<Rule[]>('/api/rules');
   const categories = useApi<Category[]>('/api/categories');
@@ -60,7 +60,7 @@ export function CategorisationSection({ meta, refreshMeta }: Pick<ScreenProps, '
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; title: string; text?: string } | null>(null);
   const [editing, setEditing] = useState<Partial<Rule> | null>(null);
   const [editCategory, setEditCategory] = useState<Partial<Category> | null>(null);
-  const [opened, setOpened] = useState<Set<string>>(() => new Set());
+  const [opened, setOpened] = useState<Set<string>>(() => new Set(voir === 'regles' || voir === 'categories' ? [voir] : []));
   const fold = useMemo<FoldState>(
     () => ({
       isOpen: (id) => opened.has(id),
@@ -158,12 +158,12 @@ export function CategorisationSection({ meta, refreshMeta }: Pick<ScreenProps, '
       ) : null}
 
       {overview.data?.aVerifier.length ? (
-        <Panel title="Suggestions à vérifier" subtitle={`Proposées par ${overview.data.modele}. Valider crée une règle sur le motif indiqué.`} flush>
+        <Panel icon="sparkles" title="Suggestions à vérifier" subtitle={`Proposées par ${overview.data.modele}. Valider crée une règle sur le motif indiqué.`} flush>
           <LabelTable groups={overview.data.aVerifier} meta={meta} action="Valider" onDone={refresh} suggested />
         </Panel>
       ) : null}
 
-      <Panel title="Libellés sans catégorie" subtitle="Les plus fréquents d'abord. Choisir une catégorie crée une règle." flush>
+      <Panel icon="dashed" title="Libellés sans catégorie" subtitle="Les plus fréquents d'abord. Choisir une catégorie crée une règle." flush>
         {overview.data?.sansCategorie.length ? (
           <LabelTable groups={overview.data.sansCategorie} meta={meta} action="Créer la règle" onDone={refresh} />
         ) : (
@@ -176,6 +176,7 @@ export function CategorisationSection({ meta, refreshMeta }: Pick<ScreenProps, '
       <FoldPanel
         id="regles"
         title="Règles de catégorisation"
+        icon="filter"
         subtitle="Appliquées dans l'ordre de priorité, la plus haute d'abord ; à priorité égale, la plus ancienne."
         detailLabel="Voir les règles"
         foldable={!!rules.data?.length}
@@ -250,7 +251,8 @@ export function CategorisationSection({ meta, refreshMeta }: Pick<ScreenProps, '
 
       <FoldPanel
         id="categories"
-        title="Catégories de base"
+        title="Catégories"
+        icon="tags"
         subtitle="Deux niveaux, créées depuis les catégories de la banque rencontrées à l’import."
         actions={<Button size="sm" icon="plus" onClick={() => setEditCategory({ parent_id: null })}>Ajouter une catégorie</Button>}
         detailLabel="Voir les catégories"
@@ -271,7 +273,7 @@ export function CategorisationSection({ meta, refreshMeta }: Pick<ScreenProps, '
               const parent = cats.find((p) => p.id === x.parent_id);
               return [
                 <span style={{ paddingLeft: parent ? 36 : 0, display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                  <CategoryIcon size={parent ? 'sm' : 'md'} name={x.nom} parent={parent?.nom} color={x.couleur ?? parent?.couleur} />
+                  <CategoryIcon size={parent ? 'sm' : 'md'} id={x.id} name={x.nom} parent={parent?.nom} color={x.couleur ?? parent?.couleur} />
                   <span style={{ fontWeight: parent ? 400 : 600 }}>{x.nom}</span>
                 </span>,
                 <Button size="sm" variant="quiet" onClick={() => setEditCategory(x)}>Modifier</Button>,
@@ -301,58 +303,48 @@ function RulesSummary({ rules }: { rules: Rule[] }) {
   );
 }
 
-/** Prototype : choix de l'icône et de la couleur d'une catégorie. */
-function IconColorPicker({ nom, couleur, parentCouleur, onColor }: { nom: string; couleur: string | null; parentCouleur: string | null; onColor: (v: string | null) => void }) {
-  const auto = guessIcon(nom);
-  const [icon, setIcon] = useState<CategoryIconName | null>(null);
+/** Choix de l'icône et de la couleur d'une catégorie, avec aperçu. `icone` null : icône proposée d'après le nom. */
+function IconColorPicker({ nom, parent, icone, couleur, parentCouleur, onIcon, onColor }: {
+  nom: string; parent: Category | undefined; icone: string | null; couleur: string | null; parentCouleur: string | null;
+  onIcon: (v: IconKey | null) => void; onColor: (v: string | null) => void;
+}) {
   const [q, setQ] = useState('');
+  const auto = suggestCategoryIcon(nom, parent?.id);
+  const chosen = icone && icone in ICON_SET ? (icone as IconKey) : null;
+  const shown = chosen ?? auto;
   const color = couleur || parentCouleur || 'var(--chart-8)';
-  const shown = icon ?? auto;
+  const needle = q.trim().toLowerCase();
+  const groups = ICON_GROUPS.map((g) => ({
+    ...g,
+    icons: needle ? g.icons.filter((k) => g.label.toLowerCase().includes(needle) || (ICON_LABELS[k] ?? k).toLowerCase().includes(needle)) : g.icons,
+  })).filter((g) => g.icons.length);
   return (
     <div className="icp">
       <div className="icp-preview">
-        <CategoryIcon size="lg" name={nom || '—'} icon={shown} color={color} />
+        <IconBadge icon={shown} color={color} size="lg" />
         <div>
           <div className="icp-name">{nom || 'Nouvelle catégorie'}</div>
-          <div className="caption">{icon ? 'Icône choisie' : `Icône proposée d’après le nom`}</div>
+          <div className="caption">{chosen ? 'Icône choisie' : parent && !guessIcon(nom) ? 'Icône de la catégorie parente' : 'Icône proposée d’après le nom'}</div>
         </div>
-        {icon ? <Button size="sm" variant="quiet" onClick={() => setIcon(null)}>Revenir à l’icône proposée</Button> : null}
+        {chosen ? <Button size="sm" variant="quiet" onClick={() => onIcon(null)}>Revenir à l’icône proposée</Button> : null}
       </div>
       <div>
         <div className="icp-label">Couleur</div>
-        <div className="icp-colors">
-          <button type="button" className="icp-color icp-color-auto" aria-pressed={!couleur} onClick={() => onColor(null)} title={parentCouleur ? 'Celle de la parente' : 'Gris'}>Auto</button>
+        <div className="icp-colors" role="radiogroup" aria-label="Couleur">
+          <button type="button" role="radio" className="icp-color icp-color-auto" aria-checked={!couleur} onClick={() => onColor(null)} title={parent ? 'Celle de la catégorie parente' : 'Gris'}>
+            {parent ? 'Parente' : 'Gris'}
+          </button>
           {COLORS.map((o) => (
-            <button key={o.value} type="button" className="icp-color" aria-pressed={couleur === o.value} title={o.label} style={{ background: o.value }} onClick={() => onColor(o.value)} />
+            <button key={o.value} type="button" role="radio" className="icp-color" aria-checked={couleur === o.value} aria-label={o.label} title={o.label} style={{ background: o.value }} onClick={() => onColor(o.value)} />
           ))}
         </div>
       </div>
       <div>
         <div className="icp-label-row">
           <span className="icp-label">Icône</span>
-          <input className="bd-input icp-search" placeholder="Filtrer…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="bd-input icp-search" placeholder="Filtrer : courses, sport…" aria-label="Filtrer les icônes" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <div className="icp-groups">
-          {ICON_GROUPS.map((g) => {
-            const icons = g.icons.filter((k) => !q || k.includes(q.toLowerCase()) || g.label.toLowerCase().includes(q.toLowerCase()));
-            if (!icons.length) return null;
-            return (
-              <div key={g.label} className="icp-group">
-                <div className="caption">{g.label}</div>
-                <div className="icp-grid">
-                  {icons.map((k) => {
-                    const C = CATEGORY_ICONS[k];
-                    return (
-                      <button key={k} type="button" className="icp-cell" aria-pressed={shown === k} title={k} onClick={() => setIcon(k)} style={{ ['--c' as string]: color }}>
-                        <C size={18} strokeWidth={1.8} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        {groups.length ? <IconGrid value={shown} color={color} groups={groups} onChange={(k) => onIcon(k === auto && !chosen ? null : k)} /> : <p className="caption">Aucune icône ne correspond.</p>}
       </div>
     </div>
   );
@@ -364,7 +356,7 @@ function CategoryDialog({ category, parents, onClose, onSaved }: { category: Par
   const isNew = !c.id;
   const save = () =>
     run(() => {
-      const body = { nom: c.nom, parent_id: c.parent_id || null, couleur: c.couleur || null };
+      const body = { nom: c.nom, parent_id: c.parent_id || null, couleur: c.couleur || null, icone: c.icone || null };
       return isNew ? api('/api/categories', { body }) : api(`/api/categories/${c.id}`, { method: 'PATCH', body });
     });
   return (
@@ -374,7 +366,15 @@ function CategoryDialog({ category, parents, onClose, onSaved }: { category: Par
           <Field label="Nom" value={c.nom ?? ''} onChange={(e) => setC({ ...c, nom: e.target.value })} />
           <SelectField label="Catégorie parente" value={c.parent_id ?? ''} onChange={(e) => setC({ ...c, parent_id: e.target.value ? Number(e.target.value) : null })} options={[{ value: '', label: 'Aucune (niveau 1)' }, ...parents.map((p) => ({ value: p.id, label: p.nom }))]} />
         </div>
-        <IconColorPicker nom={c.nom ?? ''} couleur={c.couleur ?? null} parentCouleur={parents.find((p) => p.id === c.parent_id)?.couleur ?? null} onColor={(v) => setC({ ...c, couleur: v })} />
+        <IconColorPicker
+          nom={c.nom ?? ''}
+          parent={parents.find((p) => p.id === c.parent_id)}
+          icone={c.icone ?? null}
+          couleur={c.couleur ?? null}
+          parentCouleur={parents.find((p) => p.id === c.parent_id)?.couleur ?? null}
+          onIcon={(v) => setC({ ...c, icone: v })}
+          onColor={(v) => setC({ ...c, couleur: v })}
+        />
         {error ? <Alert tone="danger" title="Catégorie non enregistrée">{error}</Alert> : null}
         <div className="row row-end">
           <Button variant="quiet" onClick={onClose}>Annuler</Button>

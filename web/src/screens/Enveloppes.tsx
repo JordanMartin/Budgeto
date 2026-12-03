@@ -114,6 +114,7 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
         <FoldPanel
           id="enveloppes"
           title="Enveloppes"
+          icon="inbox"
           foldable={!!data?.lignes.length}
           detailLabel="Gérer les enveloppes"
           summary={
@@ -213,6 +214,7 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
           <FoldPanel
             id="hors-budget"
             title="Dépenses hors budget"
+            icon="dashed"
             subtitle={`${formatCents(hors.reduce((s, h) => s + h.depense, 0))} dans ${hors.length} catégorie${hors.length > 1 ? 's' : ''} sans enveloppe ni charge fixe.`}
             detailLabel="Voir la liste"
             summary={
