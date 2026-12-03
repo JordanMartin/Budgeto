@@ -179,7 +179,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
 /* Mobile : navigation en bas, tableaux qui défilent dans leur panneau */
 @media (max-width: 720px) {
   .app { flex-direction: column; }
-  .app > .bd-nav { position: fixed; z-index: 30; top: auto; bottom: 0; left: 0; right: 0; width: 100%; height: auto; flex-direction: row; justify-content: space-around; padding: 6px var(--space-2) calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); }
+  .app > .bd-nav { position: fixed; z-index: 35; top: auto; bottom: 0; left: 0; right: 0; width: 100%; height: auto; flex-direction: row; justify-content: space-around; padding: 6px var(--space-2) calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); }
   .bd-nav-brand, .bd-nav-footer { display: none; }
   .bd-nav-item { flex-direction: column; gap: 2px; height: auto; width: auto; flex: 1; padding: 6px 2px; font-size: 11px; line-height: 14px; justify-content: center; position: relative; }
   .bd-nav-count { position: absolute; top: 0; right: 18%; margin: 0; min-width: 16px; height: 16px; font-size: 10px; line-height: 16px; padding: 0 4px; }
@@ -757,3 +757,4 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .icp-color[aria-checked="true"] { box-shadow: 0 0 0 2px var(--ink); }
 .icp-cell[aria-checked="true"] { color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); border-color: color-mix(in srgb, var(--c) 45%, transparent); }
 .bd-nav-sheet-item[aria-current="page"] { background: var(--brand-soft); color: var(--brand); }
+.empty-actions { justify-content: center; margin-top: 8px; }
