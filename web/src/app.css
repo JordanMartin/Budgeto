@@ -636,3 +636,11 @@ button.an-mb-col:focus-visible { outline: 2px solid var(--focus); outline-offset
   .an-search { width: 100%; }
 }
 .an-note { margin: calc(-1 * var(--space-3)) 0 0; }
+
+/* Analyse : période libre au jour près */
+.an-cal-custom { display: flex; flex-direction: column; gap: 6px; padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.an-cal-dates { display: flex; align-items: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+.an-cal-dates label { display: flex; flex-direction: column; gap: 2px; }
+.an-cal-dates .bd-input { width: 150px; }
+.an-panel-title .link-btn { font: inherit; color: var(--ink-muted); }
+.an-panel-title .link-btn:hover { color: var(--brand); }

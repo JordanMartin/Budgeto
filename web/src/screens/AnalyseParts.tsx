@@ -48,6 +48,15 @@ export const lastDay = (m: string) => {
   const [y, mm] = m.split('-').map(Number);
   return `${m}-${String(new Date(y, mm, 0).getDate()).padStart(2, '0')}`;
 };
+/** Premier jour d'une borne de période (AAAA-MM ou AAAA-MM-JJ). */
+export const firstDay = (b: string) => (b.length === 7 ? `${b}-01` : b);
+/** Dernier jour d'une borne de période (AAAA-MM ou AAAA-MM-JJ). */
+export const endDay = (b: string) => (b.length === 7 ? lastDay(b) : b);
+/** Même borne un an plus tôt (le 29 février devient le 28). */
+export const minusYear = (b: string) => {
+  const s = `${Number(b.slice(0, 4)) - 1}${b.slice(4)}`;
+  return s.endsWith('-02-29') ? s.slice(0, -2) + '28' : s;
+};
 /** Bornes AAAA-MM-JJ d'une clé de période (mois ou jour). */
 export const keyRange = (k: string): [string, string] => (k.length === 7 ? [`${k}-01`, lastDay(k)] : [k, k]);
 

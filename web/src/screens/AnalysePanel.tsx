@@ -10,7 +10,7 @@ import { Alert } from '../ds';
 import { formatCents } from '../format';
 import { useApi } from '../hooks';
 import {
-  avg, Delta, euros, focusIndex, isPartial, keyLabel, keyRange, lastDay, MiniBars, RefBar, referenceAt, TxRows,
+  avg, Delta, euros, focusIndex, isPartial, keyLabel, keyRange, firstDay, endDay, MiniBars, RefBar, referenceAt, TxRows,
   type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
 
@@ -54,6 +54,36 @@ function txParams(ctx: PanelContext, id: number | null | undefined, from: string
     ...extra,
   };
 }
+/** Bornes d'une colonne, ramenées à la période choisie (une période libre peut commencer en cours de mois). */
+function clipRange(ctx: PanelContext, k: string): [string, string] {
+  const [a, b] = keyRange(k);
+  const lo = firstDay(ctx.from);
+  const hi = endDay(ctx.to);
+  return [a < lo ? lo : a, b > hi ? hi : b];
+}
+
+/**
+ * Série d'un poste : celle de la liste affichée, ou, pour une sous-catégorie ouverte depuis son poste parent,
+ * celle que renvoie /api/stats filtré sur elle (elle n'est pas dans la liste des postes de niveau 1).
+ */
+function usePosteSerie(ctx: PanelContext, id: number | null): { serie: CategorySerie | undefined; loading: boolean } {
+  const inList = ctx.list.find((c) => c.id === id);
+  const own = useApi<Stats>(!inList && id !== null ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, categories: [id] })}&_v=${ctx.version}` : null);
+  if (inList) return { serie: inList, loading: false };
+  const parts = own.data ? own.data[ctx.sens] : [];
+  // Les clés de la réponse peuvent commencer avant celles de l'écran (premiers mois vides retirés) : on aligne sur la fin.
+  const n = ctx.data.mois.length;
+  const align = (m: number[]) => m.slice(Math.max(0, m.length - n));
+  if (!parts.length) return { serie: undefined, loading: own.loading };
+  const cat = ctx.meta?.categories.find((c) => c.id === id);
+  const mois = ctx.data.mois.map((_, i) => parts.reduce((s, p) => s + (align(p.mois)[i] ?? 0), 0));
+  const parent = cat?.parent_id ? (ctx.meta?.categories.find((c) => c.id === cat.parent_id)?.nom ?? null) : null;
+  return {
+    serie: { id, nom: cat?.nom ?? parts[0].nom, parent, couleur: cat?.couleur ?? null, total: mois.reduce((s, v) => s + v, 0), mois },
+    loading: false,
+  };
+}
+
 /** Les plus gros montants d'abord : c'est ce qu'on cherche à identifier. */
 const biggest = (sens: Sens) => ({ sort: 'montant', dir: sens === 'depenses' ? 'asc' : 'desc' });
 
@@ -149,7 +179,7 @@ function MonthPanel({ ctx, k, go, onClose, onOpen }: { ctx: PanelContext; k: str
     .filter((r) => r.v > 0)
     .sort((a, b) => b.v - a.v);
   const max = Math.max(1, ...rows.map((r) => Math.max(r.v, r.base ?? 0)));
-  const [from, to] = keyRange(k);
+  const [from, to] = clipRange(ctx, k);
   const refLabel = ctx.reference === 'n1' ? 'un an plus tôt' : 'moyenne des autres mois';
   return (
     <Shell
@@ -211,13 +241,13 @@ function MonthPanel({ ctx, k, go, onClose, onOpen }: { ctx: PanelContext; k: str
 
 // ---------------------------------------------------------------- Un poste sur la période
 function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: number | null; go: (v: Volet) => void; onClose: () => void; onOpen: (t: Tx) => void }) {
-  const serie = ctx.list.find((c) => c.id === id);
+  const { serie, loading } = usePosteSerie(ctx, id);
   const keys = ctx.data.mois;
   const hasChildren = id !== null && !!ctx.meta?.categories.some((c) => c.parent_id === id);
   const sub = useApi<Stats>(
     hasChildren && serie ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, categories: [id] })}&_v=${ctx.version}` : null,
   );
-  if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">Ce poste n’a rien sur la période.</p></Shell>;
+  if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">{loading ? 'Chargement…' : 'Ce poste n’a rien sur la période.'}</p></Shell>;
   const total = ctx.list.reduce((s, c) => s + c.total, 0);
   const complete = serie.mois.map((v, i) => ({ v, k: keys[i] })).filter((x) => !isPartial(x.k));
   const hi = complete.reduce((a, b) => (b.v > a.v ? b : a), complete[0] ?? { v: 0, k: keys[0] });
@@ -229,18 +259,35 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
   const subMax = Math.max(1, ...subs.flatMap((s) => s.mois));
   const unit = ctx.data.pas === 'jour' ? 'jour' : 'mois';
   const ix = ctx.list.indexOf(serie);
+  // Sous-catégorie ouverte depuis son poste : pas dans la liste, on remonte vers le parent.
+  const parentId = ix < 0 && id !== null ? (ctx.meta?.categories.find((c) => c.id === id)?.parent_id ?? null) : null;
   return (
     <Shell
-      title={serie.nom}
+      title={
+        parentId != null && serie.parent ? (
+          <>
+            <button type="button" className="link-btn" onClick={() => go({ kind: 'poste', id: parentId })}>
+              {serie.parent}
+            </button>{' '}
+            › {serie.nom}
+          </>
+        ) : (
+          serie.nom
+        )
+      }
       sub={
         <>
           {euros(serie.total)} sur la période · {euros(average)} par {unit} · {total ? Math.round((serie.total / total) * 100) : 0} % {ctx.sens === 'depenses' ? 'des dépenses' : 'des revenus'}
         </>
       }
-      nav={{
-        prev: ix > 0 ? () => go({ kind: 'poste', id: ctx.list[ix - 1].id }) : undefined,
-        next: ix < ctx.list.length - 1 ? () => go({ kind: 'poste', id: ctx.list[ix + 1].id }) : undefined,
-      }}
+      nav={
+        ix < 0
+          ? undefined
+          : {
+              prev: ix > 0 ? () => go({ kind: 'poste', id: ctx.list[ix - 1].id }) : undefined,
+              next: ix < ctx.list.length - 1 ? () => go({ kind: 'poste', id: ctx.list[ix + 1].id }) : undefined,
+            }
+      }
       onClose={onClose}
     >
       <section className="an-psection">
@@ -298,7 +345,7 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
       ) : null}
       <section className="an-psection">
         <h3 className="an-psection-title">Plus grosses opérations de la période</h3>
-        <TxBlock ctx={ctx} params={{ ...txParams(ctx, id, `${ctx.from}-01`, lastDay(ctx.to)), ...biggest(ctx.sens) }} onOpen={onOpen} showCategory={hasChildren} step={5} />
+        <TxBlock ctx={ctx} params={{ ...txParams(ctx, id, firstDay(ctx.from), endDay(ctx.to)), ...biggest(ctx.sens) }} onOpen={onOpen} showCategory={hasChildren} step={5} />
       </section>
     </Shell>
   );
@@ -319,14 +366,14 @@ function MiniBarsScaled({ values, max, keys }: { values: number[]; max: number; 
 
 // ---------------------------------------------------------------- Un poste sur un mois
 function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id: number | null; k: string; go: (v: Volet) => void; onClose: () => void; onOpen: (t: Tx) => void }) {
-  const serie = ctx.list.find((c) => c.id === id);
+  const { serie, loading } = usePosteSerie(ctx, id);
   const keys = ctx.data.mois;
   const i = keys.indexOf(k);
-  const [from, to] = keyRange(k);
+  const [from, to] = clipRange(ctx, k);
   const hasChildren = id !== null && !!ctx.meta?.categories.some((c) => c.parent_id === id);
   const params = { ...txParams(ctx, id, from, to), ...biggest(ctx.sens) };
   const { data, error } = useTx(ctx, hasChildren ? { ...params, pageSize: 200 } : null);
-  if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">Ce poste n’a rien sur la période.</p></Shell>;
+  if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">{loading ? 'Chargement…' : 'Ce poste n’a rien sur la période.'}</p></Shell>;
   const v = serie.mois[i] ?? 0;
   const prevSerie = ctx.previous ? (ctx.previous[ctx.sens].find((c) => c.id === id)?.mois ?? []) : null;
   const base = referenceAt(serie.mois, keys, i, ctx.reference, prevSerie);
@@ -388,7 +435,7 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
 
 // ---------------------------------------------------------------- Recherche sur la période
 function SearchPanel({ ctx, onClose, onOpen }: { ctx: PanelContext; onClose: () => void; onOpen: (t: Tx) => void }) {
-  const params = { from: `${ctx.from}-01`, to: lastDay(ctx.to), accounts: ctx.account, categories: ctx.categories, q: ctx.q.trim() };
+  const params = { from: firstDay(ctx.from), to: endDay(ctx.to), accounts: ctx.account, categories: ctx.categories, q: ctx.q.trim() };
   const { data, error, loading } = useTx(ctx, { ...params, pageSize: 50 });
   return (
     <Shell

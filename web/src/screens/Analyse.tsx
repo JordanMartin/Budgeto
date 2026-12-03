@@ -12,7 +12,7 @@ import { Alert, Segmented } from '../ds';
 import { useApi } from '../hooks';
 import { AnalysePanel, type PanelContext, type Volet } from './AnalysePanel';
 import {
-  addMonths, avg, Delta, monthShort, trimLeading, euros, focusIndex, isPartial, keyLabel, lastDay, MiniBars, referenceAt,
+  avg, Delta, endDay, firstDay, minusYear, monthShort, trimLeading, euros, focusIndex, isPartial, keyLabel, MiniBars, referenceAt,
   type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
 import { AnalyseToolbar, presetPeriode, type Periode } from './AnalyseToolbar';
@@ -39,7 +39,7 @@ export function Analyse({ meta }: ScreenProps) {
   const filters = { accounts: account, categories };
   const raw = useApi<Stats>(`/api/stats?${qs({ from, to, ...filters })}&_v=${version}`);
   const { error, loading, reload } = raw;
-  const prev = useApi<Stats>(reference === 'n1' ? `/api/stats?${qs({ from: addMonths(from, -12), to: addMonths(to, -12), ...filters })}&_v=${version}` : null);
+  const prev = useApi<Stats>(reference === 'n1' ? `/api/stats?${qs({ from: minusYear(from), to: minusYear(to), ...filters })}&_v=${version}` : null);
   // Les mois d'avant le premier relevé importé ne comptent pas (ni dans la frise, ni dans les moyennes).
   const trimmed = useMemo(() => (raw.data ? trimLeading(raw.data) : null), [raw.data]);
   const data = trimmed?.data ?? null;
@@ -75,7 +75,7 @@ export function Analyse({ meta }: ScreenProps) {
   const totalList = list.reduce((s, c) => s + c.total, 0);
 
   const ctx: PanelContext | null = data
-    ? { meta, data, previous, reference, sens, list, from: data.mois[0]?.slice(0, 7) ?? from, to, account, categories, q, version }
+    ? { meta, data, previous, reference, sens, list, from: skipped && data.mois[0] ? data.mois[0] : from, to, account, categories, q, version }
     : null;
   const selectedId = volet && (volet.kind === 'poste' || volet.kind === 'case') ? volet.id : undefined;
   const selectedKey = volet && (volet.kind === 'mois' || volet.kind === 'case') ? volet.key : undefined;
@@ -192,8 +192,8 @@ export function Analyse({ meta }: ScreenProps) {
                         navigate('transactions', {
                           types: 'contribution',
                           contributeur: c.contributeur,
-                          from: `${from}-01`,
-                          to: lastDay(to),
+                          from: firstDay(from),
+                          to: endDay(to),
                           ...(account ? { accounts: account } : {}),
                         })
                       }

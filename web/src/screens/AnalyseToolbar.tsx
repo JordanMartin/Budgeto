@@ -5,10 +5,10 @@ import type { Meta } from '../api';
 import { CategoryChecklist } from '../CategoryPicker';
 import { Segmented } from '../ds';
 import { useDismiss } from '../hooks';
-import { addMonths, monthsBetween, monthShort, ym, type Reference, type Sens } from './AnalyseParts';
+import { addMonths, endDay, firstDay, keyLabel, lastDay, monthsBetween, monthShort, ym, type Reference, type Sens } from './AnalyseParts';
 
 export type Preset = 'mois' | 'mois-1' | '3m' | '6m' | '12m' | 'annee' | 'annee-1' | 'perso';
-/** Période en mois entiers (AAAA-MM). */
+/** Période en mois entiers (AAAA-MM), ou en jours (AAAA-MM-JJ) pour une période libre. */
 export interface Periode {
   preset: Preset;
   from: string;
@@ -40,8 +40,22 @@ export function presetPeriode(p: Exclude<Preset, 'perso'>): Periode {
   return { preset: p, from: range[p][0], to: range[p][1] };
 }
 
+const dayLabel = (d: string) => `${keyLabel(d)} ${d.slice(0, 4)}`;
+
+/** Période libre au jour près ; ramenée en mois entiers quand elle en couvre exactement. */
+export function customPeriode(a: string, b: string): Periode {
+  const [from, to] = a <= b ? [a, b] : [b, a];
+  if (from.endsWith('-01') && to === lastDay(to.slice(0, 7))) return { preset: 'perso', from: from.slice(0, 7), to: to.slice(0, 7) };
+  return { preset: 'perso', from, to };
+}
+
 export function periodeTitle(p: Periode): { title: string; range: string } {
   const y = new Date().getFullYear();
+  if (p.from.length === 10 || p.to.length === 10) {
+    const a = firstDay(p.from);
+    const b = endDay(p.to);
+    return { title: a === b ? dayLabel(a) : `${dayLabel(a)} – ${dayLabel(b)}`, range: '' };
+  }
   const range = p.from === p.to ? '' : `${monthShort(p.from)} – ${monthShort(p.to)}`;
   if (p.preset !== 'perso') {
     const label = PRESETS.find((x) => x.value === p.preset)!.label(y);
@@ -54,6 +68,14 @@ export function periodeTitle(p: Periode): { title: string; range: string } {
 
 /** Décale la période de sa propre durée (flèches ‹ ›). */
 export function shiftPeriode(p: Periode, dir: -1 | 1): Periode {
+  if (p.from.length === 10 || p.to.length === 10) {
+    const day = 86_400_000;
+    const a = Date.parse(firstDay(p.from) + 'T00:00:00Z');
+    const b = Date.parse(endDay(p.to) + 'T00:00:00Z');
+    const n = Math.round((b - a) / day) + 1;
+    const iso = (t: number) => new Date(t + dir * n * day).toISOString().slice(0, 10);
+    return { preset: 'perso', from: iso(a), to: iso(b) };
+  }
   const n = monthsBetween(p.from, p.to);
   return { preset: 'perso', from: addMonths(p.from, dir * n), to: addMonths(p.to, dir * n) };
 }
@@ -71,7 +93,11 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
   const ref = useDismiss(open, close);
   const cur = ym(new Date());
   const { title, range } = periodeTitle(value);
-  const canNext = value.to < cur;
+  const today = new Date().toISOString().slice(0, 10);
+  const canNext = value.to.length === 10 ? value.to < today : value.to < cur;
+  const [du, setDu] = useState(firstDay(value.from));
+  const [au, setAu] = useState(endDay(value.to));
+  const okDates = /^\d{4}-\d{2}-\d{2}$/.test(du) && /^\d{4}-\d{2}-\d{2}$/.test(au);
   const pick = (m: string) => {
     if (!start) return setStart(m);
     const [from, to] = start <= m ? [start, m] : [m, start];
@@ -90,6 +116,8 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
         aria-expanded={open}
         onClick={() => {
           setYear(Number(value.to.slice(0, 4)));
+          setDu(firstDay(value.from));
+          setAu(endDay(value.to));
           setOpen(!open);
         }}
       >
@@ -147,8 +175,10 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
                 <div className="an-cal-grid">
                   {MOIS_GRILLE.map((label, i) => {
                     const m = `${y}-${String(i + 1).padStart(2, '0')}`;
-                    const inRange = start ? m === start : m >= value.from && m <= value.to;
-                    const edge = start ? m === start : m === value.from || m === value.to;
+                    const vf = value.from.slice(0, 7);
+                    const vt = value.to.slice(0, 7);
+                    const inRange = start ? m === start : m >= vf && m <= vt;
+                    const edge = start ? m === start : m === vf || m === vt;
                     return (
                       <button key={m} type="button" disabled={m > cur} className={[inRange ? 'is-in' : '', edge ? 'is-edge' : ''].join(' ')} onClick={() => pick(m)}>
                         {label}
@@ -158,6 +188,30 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
                 </div>
               </div>
             ))}
+            <form
+              className="an-cal-custom"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!okDates) return;
+                onChange(customPeriode(du, au));
+                close();
+              }}
+            >
+              <span className="caption">Ou des dates précises</span>
+              <div className="an-cal-dates">
+                <label>
+                  <span className="caption">Du</span>
+                  <input className="bd-input" type="date" value={du} max={today} onChange={(e) => setDu(e.target.value)} />
+                </label>
+                <label>
+                  <span className="caption">Au</span>
+                  <input className="bd-input" type="date" value={au} max={today} onChange={(e) => setAu(e.target.value)} />
+                </label>
+                <button type="submit" className="bd-btn bd-btn-sm" disabled={!okDates}>
+                  Appliquer
+                </button>
+              </div>
+            </form>
             <div className="an-cal-ref">
               <span className="caption">Écarts calculés par rapport à</span>
               <Segmented
@@ -177,45 +231,48 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
   );
 }
 
+/** Comptes retenus : aucun coché = tous les comptes ; la valeur est la liste d'identifiants séparés par des virgules. */
 function AccountFilter({ meta, value, onChange }: { meta: Meta | null; value: string; onChange: (v: string) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
   const accounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif) ?? [];
-  const current = accounts.find((a) => String(a.id) === value);
-  if (accounts.length < 2 && !current) return null;
+  const ids = value ? value.split(',').map(Number) : [];
+  const chosen = accounts.filter((a) => ids.includes(a.id));
+  if (accounts.length < 2 && !chosen.length) return null;
+  const toggle = (id: number) => onChange((ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]).join(','));
+  const label = chosen.length === 0 ? null : chosen.length === 1 ? chosen[0].nom : `${chosen.length} comptes`;
   return (
     <div className="pop-anchor" ref={ref}>
-      <button type="button" className={current ? 'bd-chip bd-chip-active' : 'bd-chip'} aria-expanded={open} onClick={() => setOpen(!open)}>
-        {current ? (
+      <button type="button" className={label ? 'bd-chip bd-chip-active' : 'bd-chip'} aria-expanded={open} onClick={() => setOpen(!open)}>
+        {label ? (
           <>
-            Compte : <b>{current.nom}</b>
+            {chosen.length === 1 ? 'Compte' : 'Comptes'} : <b>{label}</b>
           </>
         ) : (
           'Tous les comptes'
         )}
         <ChevronDown size={14} aria-hidden="true" />
       </button>
-      {current ? (
-        <button type="button" className="an-chip-x" aria-label="Retirer le filtre de compte" onClick={() => onChange('')}>
+      {label ? (
+        <button type="button" className="an-chip-x" aria-label="Retirer le filtre de comptes" onClick={() => onChange('')}>
           <X size={12} />
         </button>
       ) : null}
       {open ? (
-        <div className="popover popover-right an-menu" role="dialog" aria-label="Compte">
-          {[{ id: '', nom: 'Tous les comptes' }, ...accounts.map((a) => ({ id: String(a.id), nom: a.nom }))].map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className={a.id === value ? 'is-on' : undefined}
-              onClick={() => {
-                onChange(a.id);
-                setOpen(false);
-              }}
-            >
-              {a.nom}
-              {a.id === value ? <Check size={14} aria-hidden="true" /> : null}
-            </button>
-          ))}
+        <div className="popover popover-right" role="dialog" aria-label="Comptes">
+          <div className="check-list">
+            <label>
+              <input type="checkbox" checked={ids.length === 0} onChange={() => onChange('')} />
+              Tous les comptes
+            </label>
+            {accounts.map((a) => (
+              <label key={a.id}>
+                <input type="checkbox" checked={ids.includes(a.id)} onChange={() => toggle(a.id)} />
+                {a.nom}
+              </label>
+            ))}
+          </div>
+          <p className="caption">Cochez un ou plusieurs comptes.</p>
         </div>
       ) : null}
     </div>
