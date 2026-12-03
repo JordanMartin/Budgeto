@@ -23,6 +23,8 @@ interface Echeance {
   prevue: string;
   statut: Statut;
   transaction: { id: number; date: string; montant: number; libelle: string } | null;
+  /** Toutes les opérations de l'échéance (plusieurs lignes possibles). */
+  transactions?: { id: number; date: string; montant: number; libelle: string }[];
   paye: number | null;
   ecart: number | null;
 }
@@ -426,7 +428,10 @@ export const ChargesSection = forwardRef<
                           </div>
                         </td>
                         <td>{formatDate(e.prevue, true)}</td>
-                        <td>{e.transaction ? formatDate(e.transaction.date, true) : <span className="muted">—</span>}</td>
+                        <td>
+                          {e.transaction ? formatDate(e.transaction.date, true) : <span className="muted">—</span>}
+                          {(e.transactions?.length ?? 0) > 1 ? <span className="caption"> · {e.transactions!.length} lignes</span> : null}
+                        </td>
                         <td className="bd-num">{c.montant_attendu != null ? formatCents(c.montant_attendu) : <span className="muted">—</span>}</td>
                         <td className="bd-num">{e.paye != null ? formatCents(e.paye) : <span className="muted">—</span>}</td>
                         <td>

@@ -132,3 +132,50 @@ describe('revenus fixes', () => {
     expect(d.aTraiter.some((t) => t.kind === 'revenus_detectes')).toBe(true);
   });
 });
+
+describe('revenu versé en plusieurs lignes dans le mois', () => {
+  /** Salaire en deux virements (fixe le 28, variable le 30) et deux allocations le 5 sous le même libellé. */
+  function setupMulti() {
+    const db = memoryDb();
+    db.prepare("INSERT INTO personne (nom, ordre) VALUES ('Alex', 1)").run();
+    const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Alex' });
+    const out: Line[] = [];
+    for (let m = 5; m <= 11; m++) {
+      const mm = String(m).padStart(2, '0');
+      out.push(p(`2026-${mm}-28`, 'VIR SEPA RECU ACME SALAIRE', 200000));
+      out.push(p(`2026-${mm}-30`, 'VIR SEPA RECU ACME SALAIRE', 50000 + m * 100));
+      out.push(p(`2026-${mm}-05`, 'VIR CAF ALLOCATIONS', 13000));
+      out.push(p(`2026-${mm}-05`, 'VIR CAF ALLOCATIONS', 4000));
+    }
+    commitImport(db, [{ name: 'perso.csv', content: csvBrut(out) }]);
+    return { db, perso };
+  }
+
+  it('compte toutes les lignes de l’échéance, quel que soit le mois affiché', () => {
+    const { db, perso } = setupMulti();
+    createRecurring(db, { nom: 'Salaire', sens: 'credit', libelle_valeur: 'ACME SALAIRE', account_id: perso, montant_attendu: 250000, tolerance: 5000 });
+    createRecurring(db, { nom: 'CAF', sens: 'credit', libelle_valeur: 'CAF ALLOCATIONS', account_id: perso, montant_attendu: 17000 });
+    for (let m = 6; m <= 11; m++) {
+      const mois = `2026-${String(m).padStart(2, '0')}`;
+      const o = recurringOverview(db, mois, REF, 'credit');
+      const sal = o.charges.find((c) => c.nom === 'Salaire')!.echeance!;
+      const caf = o.charges.find((c) => c.nom === 'CAF')!.echeance!;
+      expect(sal.transactions).toHaveLength(2);
+      expect(sal).toMatchObject({ statut: 'payee', paye: 250000 + m * 100 });
+      expect(caf).toMatchObject({ statut: 'payee', paye: 17000 });
+      expect(o.total.paye).toBe(250000 + m * 100 + 17000);
+    }
+    const nov = recurringOverview(db, '2026-11', REF, 'credit');
+    expect(nov.charges.find((c) => c.nom === 'Salaire')!.dernierMontant).toBe(251100);
+  });
+
+  it('détecte un revenu en plusieurs lignes avec son montant mensuel', () => {
+    const { db } = setupMulti();
+    const d = detectRecurring(db, 'credit');
+    const sal = d.find((x) => x.motif.includes('ACME'));
+    const caf = d.find((x) => x.motif.includes('CAF'));
+    expect(sal).toMatchObject({ periodicite: 'mensuel', nb: 7, dernierMontant: 251100 });
+    expect(caf).toMatchObject({ montant: 17000 });
+    expect(previewRecurring(db, { libelle_op: 'contient', libelle_valeur: 'CAF ALLOCATIONS', account_id: 1, sens: 'credit' }).montant).toBe(17000);
+  });
+});
