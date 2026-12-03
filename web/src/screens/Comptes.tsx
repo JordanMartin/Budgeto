@@ -4,6 +4,8 @@ import type { ScreenProps } from '../App';
 import { AccountGroup, Alert, Amount, Button, Field, Panel, SelectField, type AccountItem } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
+import { personnesOf } from '../personnes';
+import { AccountDialog, ComptesReglages, NEW_EXTERNAL } from './ComptesReglages';
 import { CoursDialog, LigneDialog, LiquiditesDialog, PositionsDialog, type Ligne, type PlacementsOverview } from './Positions';
 
 /** Fenêtre ouverte : une seule à la fois ; une ligne ou des liquidités modifiées ramènent aux positions du compte. */
@@ -28,8 +30,16 @@ interface Overview {
 
 const TITLES = { courant: 'Disponible', epargne: 'Épargne réglementée', placement: 'Placements' };
 
-export function Comptes({ refreshMeta, params }: ScreenProps) {
+export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
   const { data, reload } = useApi<Overview>('/api/overview');
+  const [addExternal, setAddExternal] = useState(false);
+  // Incrémentée après un ajout depuis l'en-tête : les tableaux de réglages se rechargent.
+  const [version, setVersion] = useState(0);
+  const changed = () => {
+    reload();
+    placements.reload();
+    refreshMeta();
+  };
   const placements = useApi<PlacementsOverview>('/api/placements');
   const [releve, setReleve] = useState<number | 'choose' | null>(null);
   // Liens directs : Anomalies ouvre la mise à jour des cours, un lien peut ouvrir les positions d'un compte.
@@ -111,6 +121,9 @@ export function Comptes({ refreshMeta, params }: ScreenProps) {
           <Button icon="plus" onClick={() => setReleve('choose')} disabled={externals.length === 0}>
             Saisir un relevé
           </Button>
+          <Button icon="plus" onClick={() => setAddExternal(true)}>
+            Ajouter un compte externe
+          </Button>
         </div>
       </header>
 
@@ -120,7 +133,7 @@ export function Comptes({ refreshMeta, params }: ScreenProps) {
             <p>Aucun compte pour l’instant. Importez un export Bourso ou ajoutez un compte externe.</p>
             <div className="row">
               <a className="bd-btn bd-btn-primary" href="#/import" style={{ textDecoration: 'none' }}>Importer des exports CSV</a>
-              <a className="bd-btn bd-btn-secondary" href="#/configuration" style={{ textDecoration: 'none' }}>Ajouter un compte externe</a>
+              <Button onClick={() => setAddExternal(true)}>Ajouter un compte externe</Button>
             </div>
           </div>
         </Panel>
@@ -200,6 +213,21 @@ export function Comptes({ refreshMeta, params }: ScreenProps) {
           instruments={vue.id != null ? detenus.filter((i) => suivi(vue.id!)?.lignes.some((l) => l.instrument.id === i.id && l.quantite > 0)) : detenus}
           onClose={() => (vue.id != null ? back(vue.id) : setVue(null))}
           onSaved={() => savedPositions(vue.id != null ? { kind: 'positions', id: vue.id } : null)}
+        />
+      ) : null}
+
+      <ComptesReglages personnes={personnesOf(meta)} version={version} onAddExternal={() => setAddExternal(true)} onChange={changed} />
+
+      {addExternal ? (
+        <AccountDialog
+          account={NEW_EXTERNAL}
+          personnes={personnesOf(meta)}
+          onClose={() => setAddExternal(false)}
+          onSaved={() => {
+            setAddExternal(false);
+            setVersion((v) => v + 1);
+            changed();
+          }}
         />
       ) : null}
 

@@ -329,7 +329,7 @@ export function Accueil({ params }: ScreenProps) {
                   <ul className="dash-list">
                     {data.aTraiter.map((a) => (
                       <li key={a.kind}>
-                        <button type="button" className="dash-todo" onClick={() => navigate(a.ecran, a.kind === 'detectees' ? { voir: 'charges-detectees' } : undefined)}>
+                        <button type="button" className="dash-todo" onClick={() => navigate(a.ecran, a.kind === 'detectees' ? { voir: 'charges-detectees' } : a.ecran === 'configuration' ? { voir: 'categorisation' } : undefined)}>
                           <span className={`dash-count dash-count-${a.tone}`}>{a.nombre}</span>
                           <span className="dash-op-text">
                             <b>{a.titre}</b>

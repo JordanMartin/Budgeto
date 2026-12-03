@@ -68,7 +68,7 @@ for (let d = start; d <= end; d = add(d, 1)) {
   if (dom === 2) {
     push(perso, PERSO, 'BoursoBank', d, 'VIR Vers compte joint', -120000);
     push(joint, JOINT, 'BoursoBank (joint)', d, 'VIR Regularisation du compte BoursoB', 120000, { cat: 'Virements reçus', parent: 'Virements' });
-    push(joint, JOINT, 'BoursoBank (joint)', add(d, 1), 'VIR Virement depuis CCP BOURSORAMA P', 90000, { cat: 'Virements reçus', parent: 'Virements' }, -1);
+    push(joint, JOINT, 'BoursoBank (joint)', add(d, 1), 'VIR Virement depuis CCP DURAND', 90000, { cat: 'Virements reçus', parent: 'Virements' }, -1);
   }
   if (dom === 5) push(joint, JOINT, 'BoursoBank (joint)', d, 'PRLV SEPA FONCIA GESTION', -96000, { sugg: 'Foncia', cat: 'Loyer', parent: 'Logement' });
   if (dom === 8) push(joint, JOINT, 'BoursoBank (joint)', d, 'PRLV SEPA EDF CLIENTS PARTICULIERS', -11240, { sugg: 'EDF', cat: 'Électricité', parent: 'Logement' });

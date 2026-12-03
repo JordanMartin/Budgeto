@@ -35,6 +35,8 @@ export interface Meta {
   accounts: { id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; proprietaire: string | null; actif: number }[];
   cards: { id: number; nom: string; last4: string; account_id: number; date_fin: string | null }[];
   categories: { id: number; parent_id: number | null; nom: string; couleur: string | null }[];
+  /** Personnes du foyer, dans l'ordre de la configuration. */
+  personnes: string[];
   contributeurs: string[];
   anomalies: number;
   /** Transactions catégorisées par le LLM, à vérifier. */

@@ -9,6 +9,7 @@ import { formatCents, formatDate, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
 import { FoldPanel, RankBars, StatusBar, type StatusSegment } from './BudgetFold';
 import { Modal, OptionalLinks } from '../Modal';
+import { COMMUN } from '../personnes';
 
 // ---------------------------------------------------------------- Types de l'API
 
@@ -120,7 +121,7 @@ const euros = (cents: number | null) =>
   cents == null ? '' : (cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2, useGrouping: false });
 const pct = (n: number) => `${String(Math.round(n * 100) / 100).replace('.', ',')} %`;
 
-/** « Jordan 70 % · Conjointe 30 % », ou « Non répartie ». */
+/** « Alex 70 % · Sam 30 % », ou « Non répartie ». */
 function repartitionLabel(r: Record<string, number> | null) {
   if (!r) return 'Non répartie';
   const e = Object.entries(r);
@@ -199,17 +200,14 @@ export const ChargesSection = forwardRef<
   const detected = useApi<Detected[]>('/api/recurring/detect');
   const [form, setForm] = useState<Form | null>(null);
 
-  const personnes = useMemo(() => {
-    const s = new Set(meta?.contributeurs ?? []);
-    for (const c of data?.charges ?? []) for (const p of Object.keys(c.repartition ?? {})) s.add(p);
-    return [...s].sort((a, b) => a.localeCompare(b, 'fr'));
-  }, [meta, data]);
+  // Personnes du foyer configurées, dans l'ordre de la configuration.
+  const personnes = useMemo(() => meta?.personnes ?? [], [meta]);
 
   /** Répartition proposée pour un compte : son propriétaire, ou parts égales pour un compte commun. */
   const defaultParts = (accountId: number | null): Part[] => {
     const owner = meta?.accounts.find((a) => a.id === accountId)?.proprietaire;
-    if (owner && owner !== 'Commun' && personnes.includes(owner)) return [{ personne: owner, part: '100' }];
-    const people = meta?.contributeurs ?? [];
+    if (owner && owner !== COMMUN && personnes.includes(owner)) return [{ personne: owner, part: '100' }];
+    const people = personnes;
     if (!people.length) return [];
     const share = Math.floor(10000 / people.length) / 100;
     return people.map((p, i) => ({ personne: p, part: String(i === 0 ? Math.round((100 - share * (people.length - 1)) * 100) / 100 : share).replace('.', ',') }));
@@ -754,13 +752,19 @@ function ChargeForm({
           <legend className="bd-field-label">Répartition entre les personnes</legend>
           {f.parts.map((p, i) => (
             <div key={i} className="charge-part">
-              <input
+              <select
                 className="bd-input"
                 aria-label={`Personne ${i + 1}`}
-                list="charge-personnes"
                 value={p.personne}
                 onChange={(e) => set('parts', f.parts.map((x, j) => (j === i ? { ...x, personne: e.target.value } : x)))}
-              />
+              >
+                <option value="">Choisir…</option>
+                {[...personnes, ...(p.personne && !personnes.includes(p.personne) ? [p.personne] : [])].map((n) => (
+                  <option key={n} value={n} disabled={n !== p.personne && f.parts.some((x) => x.personne === n)}>
+                    {personnes.includes(n) ? n : `${n} (inconnu)`}
+                  </option>
+                ))}
+              </select>
               <span className="charge-part-pct">
                 <input
                   className="bd-input bd-input-amount"
@@ -774,16 +778,13 @@ function ChargeForm({
               <Button size="sm" variant="quiet" icon="x" aria-label={`Retirer ${p.personne || `la personne ${i + 1}`}`} onClick={() => set('parts', f.parts.filter((_, j) => j !== i))} />
             </div>
           ))}
-          <datalist id="charge-personnes">
-            {personnes.map((p) => (
-              <option key={p} value={p} />
-            ))}
-          </datalist>
+          {personnes.length ? null : <p className="caption" style={{ margin: 0 }}>Ajoutez d’abord les personnes du foyer dans Configuration.</p>}
           <div className="row" style={{ flexWrap: 'wrap' }}>
             <Button
               size="sm"
               variant="quiet"
               icon="plus"
+              disabled={!libres.length}
               onClick={() => set('parts', [...f.parts, { personne: libres[0] ?? '', part: f.parts.length ? String(Math.max(0, Math.round((100 - partsTotal) * 100) / 100)).replace('.', ',') : '100' }])}
             >
               Ajouter une personne
