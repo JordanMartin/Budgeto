@@ -7,6 +7,7 @@ import { LABEL_OPS } from '../categories';
 import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
+import { Modal, OptionalLinks } from '../Modal';
 
 // ---------------------------------------------------------------- Types de l'API
 
@@ -571,23 +572,13 @@ function ChargeForm({
 
   const accounts = (meta?.accounts ?? []).filter((a) => a.nature === 'imported');
 
-  // Échap ferme la fenêtre, sauf quand un sélecteur ouvert (catégorie) l'a déjà consommé.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.dialog .popover, .dialog [aria-expanded="true"]')) onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   return (
-    <>
-    <div className="dialog-scrim" onClick={onClose} />
-    <div className="dialog dialog-lg" role="dialog" aria-modal="true" aria-label={isNew ? 'Nouvelle charge fixe' : `Modifier ${initial.nom}`}>
-    <Panel
+    <Modal
+      large
       title={isNew ? 'Nouvelle charge fixe' : `Modifier « ${initial.nom} »`}
+      label={isNew ? 'Nouvelle charge fixe' : `Modifier ${initial.nom}`}
       subtitle={isNew && !externe ? 'Le motif de libellé reconnaît ses opérations, comme une règle de catégorisation.' : undefined}
-      actions={<Button variant="quiet" size="sm" icon="x" aria-label="Fermer" onClick={onClose} />}
+      onClose={onClose}
     >
       <div className="stack">
         <div className="form-grid">
@@ -730,23 +721,13 @@ function ChargeForm({
         </fieldset>
         ) : null}
 
-        {OPTIONS.some((o) => !shown(o.key)) ? (
-          <div className="charge-optional">
-            {OPTIONS.filter((o) => !shown(o.key)).map((o) => (
-              <button
-                key={o.key}
-                type="button"
-                className="link-btn charge-optional-link"
-                onClick={() => {
-                  if (o.key === 'repartition' && !f.parts.length) set('parts', defaultParts(f.account_id ? Number(f.account_id) : null));
-                  reveal(o.key);
-                }}
-              >
-                + {o.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <OptionalLinks
+          options={OPTIONS.filter((o) => !shown(o.key))}
+          onReveal={(k) => {
+            if (k === 'repartition' && !f.parts.length) set('parts', defaultParts(f.account_id ? Number(f.account_id) : null));
+            reveal(k);
+          }}
+        />
 
         <label className="row">
           <input type="checkbox" checked={f.actif} onChange={(e) => set('actif', e.target.checked)} />
@@ -801,8 +782,6 @@ function ChargeForm({
           </Button>
         </div>
       </div>
-    </Panel>
-    </div>
-    </>
+    </Modal>
   );
 }

@@ -5,6 +5,7 @@ import type { ScreenProps } from '../App';
 import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
+import { Modal, OptionalLinks } from '../Modal';
 import { RecoveryCodes } from './RecoveryCodes';
 
 /**
@@ -40,7 +41,6 @@ export function Configuration({ refreshMeta }: ScreenProps) {
   const [editAccount, setEditAccount] = useState<Partial<Account> | null>(null);
   const [editCard, setEditCard] = useState<Card | null>(null);
   const [editCategory, setEditCategory] = useState<Partial<Category> | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const refresh = () => {
     accounts.reload();
@@ -61,7 +61,6 @@ export function Configuration({ refreshMeta }: ScreenProps) {
           <p className="page-sub">Comptes, cartes, catégories et règles. Chaque changement relance les rapprochements.</p>
         </div>
       </header>
-      {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
 
       <Panel title="Comptes importés" subtitle="Créés à l’import d’un export Bourso" flush>
         <SimpleTable
@@ -119,7 +118,7 @@ export function Configuration({ refreshMeta }: ScreenProps) {
         />
       </Panel>
 
-      <ContributionRules rules={rules.data ?? []} accounts={imported} onChange={refresh} onError={setError} />
+      <ContributionRules rules={rules.data ?? []} accounts={imported} onChange={refresh} />
 
       <Panel
         title="Catégories"
@@ -173,14 +172,7 @@ function SimpleTable({ head, rows, empty }: { head: string[]; rows: ReactNode[][
 }
 
 function Dialog({ title, subtitle, children, onClose }: { title: string; subtitle?: ReactNode; children: ReactNode; onClose: () => void }) {
-  return (
-    <>
-      <div className="dialog-scrim" onClick={onClose} />
-      <div className="dialog" role="dialog" aria-label={title}>
-        <Panel title={title} subtitle={subtitle}>{children}</Panel>
-      </div>
-    </>
-  );
+  return <Modal title={title} subtitle={subtitle} onClose={onClose}>{children}</Modal>;
 }
 
 function useSave(onSaved: () => void) {
@@ -317,58 +309,86 @@ function CategoryDialog({ category, parents, onClose, onSaved }: { category: Par
   );
 }
 
-function ContributionRules({ rules, accounts, onChange, onError }: { rules: Rule[]; accounts: Account[]; onChange: () => void; onError: (e: string | null) => void }) {
+function ContributionRules({ rules, accounts, onChange }: { rules: Rule[]; accounts: Account[]; onChange: () => void }) {
+  const [editing, setEditing] = useState<Partial<Rule> | null>(null);
   const joint = accounts.find((a) => a.proprietaire && /commun/i.test(a.proprietaire)) ?? accounts[0];
-  const [motif, setMotif] = useState('');
-  const [contributeur, setContributeur] = useState('Conjointe');
-  const [accountId, setAccountId] = useState(String(joint?.id ?? ''));
-  const [montant, setMontant] = useState('');
-  const bad = montant !== '' && parseCents(montant) == null;
-  const add = async () => {
-    onError(null);
-    try {
-      await api('/api/contribution-rules', { body: { motif, contributeur, account_id: accountId ? Number(accountId) : null, montant: montant || null } });
-      setMotif('');
-      setMontant('');
-      onChange();
-    } catch (e) {
-      onError((e as Error).message);
-    }
-  };
   return (
-    <Panel title="Règles de contribution" subtitle="Virements reçus d’un compte non suivi (ex. la conjointe vers le joint), reconnus par début de libellé">
-      <div className="stack-lg">
-        {rules.length ? (
-          <div className="stack">
-            {rules.map((r) => (
-              <div key={r.id} className="row" style={{ justifyContent: 'space-between', borderBottom: '1px solid var(--line)', paddingBottom: 8 }}>
-                <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                  <span className="raw" style={{ color: 'var(--ink)' }}>{r.motif}…</span>
-                  <span className="caption">
-                    {r.compte_nom ?? 'Tous les comptes'}{r.montant != null ? ` · montant ${formatCents(r.montant)}` : ''}
-                  </span>
-                </div>
-                <div className="row">
-                  <Badge tone="brand">Contribution · {r.contributeur}</Badge>
-                  <Button size="sm" variant="quiet" onClick={async () => (await api(`/api/contribution-rules/${r.id}`, { method: 'DELETE' }), onChange())}>Supprimer</Button>
-                </div>
+    <Panel
+      title="Règles de contribution"
+      subtitle="Virements reçus d’un compte non suivi (ex. la conjointe vers le joint), reconnus par début de libellé"
+      actions={<Button size="sm" icon="plus" onClick={() => setEditing({ contributeur: 'Conjointe', account_id: joint?.id ?? null })}>Ajouter une règle</Button>}
+    >
+      {rules.length ? (
+        <div className="stack">
+          {rules.map((r) => (
+            <div key={r.id} className="row" style={{ justifyContent: 'space-between', borderBottom: '1px solid var(--line)', paddingBottom: 8 }}>
+              <div className="stack" style={{ gap: 2, minWidth: 0 }}>
+                <span className="raw" style={{ color: 'var(--ink)' }}>{r.motif}…</span>
+                <span className="caption">
+                  {r.compte_nom ?? 'Tous les comptes'}{r.montant != null ? ` · montant ${formatCents(r.montant)}` : ''}
+                </span>
               </div>
-            ))}
-          </div>
-        ) : (
-          <p className="muted" style={{ margin: 0 }}>Aucune règle. Les virements entre comptes suivis (perso → joint) sont reconnus sans règle.</p>
-        )}
-        <form className="form-grid" onSubmit={(e) => (e.preventDefault(), add())}>
-          <Field label="Le libellé brut commence par" value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="VIR Virement depuis CCP BOURSORAMA P" className="span-2" />
+              <div className="row">
+                <Badge tone="brand">Contribution · {r.contributeur}</Badge>
+                <Button size="sm" variant="quiet" onClick={() => setEditing(r)}>Modifier</Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="muted" style={{ margin: 0 }}>Aucune règle. Les virements entre comptes suivis (perso → joint) sont reconnus sans règle.</p>
+      )}
+      {editing ? (
+        <ContributionRuleDialog
+          rule={editing}
+          accounts={accounts}
+          onClose={() => setEditing(null)}
+          onSaved={() => (setEditing(null), onChange())}
+        />
+      ) : null}
+    </Panel>
+  );
+}
+
+function ContributionRuleDialog({ rule, accounts, onClose, onSaved }: { rule: Partial<Rule>; accounts: Account[]; onClose: () => void; onSaved: () => void }) {
+  const [motif, setMotif] = useState(rule.motif ?? '');
+  const [contributeur, setContributeur] = useState(rule.contributeur ?? '');
+  const [accountId, setAccountId] = useState(rule.account_id != null ? String(rule.account_id) : '');
+  const [montant, setMontant] = useState(rule.montant != null ? String(rule.montant / 100).replace('.', ',') : '');
+  const [showMontant, setShowMontant] = useState(rule.montant != null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const { error, run } = useSave(onSaved);
+  const bad = montant !== '' && parseCents(montant) == null;
+  const body = { motif, contributeur, account_id: accountId ? Number(accountId) : null, montant: montant || null };
+  const save = () =>
+    run(() => (rule.id ? api(`/api/contribution-rules/${rule.id}`, { method: 'PATCH', body }) : api('/api/contribution-rules', { body })));
+  return (
+    <Dialog title={rule.id ? 'Modifier la règle de contribution' : 'Nouvelle règle de contribution'} subtitle={rule.id ? undefined : 'Reconnaît un virement reçu d’un compte non suivi par le début de son libellé.'} onClose={onClose}>
+      <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
+        <Field label="Le libellé brut commence par" value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="VIR Virement depuis CCP BOURSORAMA P" />
+        <div className="form-grid">
           <Field label="Contributeur" value={contributeur} onChange={(e) => setContributeur(e.target.value)} />
           <SelectField label="Sur le compte" value={accountId} onChange={(e) => setAccountId(e.target.value)} options={[{ value: '', label: 'Tous les comptes' }, ...accounts.map((a) => ({ value: a.id, label: a.nom }))]} />
-          <Field label="Montant exact" amount value={montant} onChange={(e) => setMontant(e.target.value)} hint="Facultatif" error={bad ? 'Montant illisible.' : undefined} />
-          <div className="row" style={{ alignSelf: 'end' }}>
-            <Button type="submit" icon="plus" disabled={!motif.trim() || !contributeur.trim() || bad}>Ajouter la règle</Button>
-          </div>
-        </form>
-      </div>
-    </Panel>
+          {showMontant ? <Field label="Montant exact" amount value={montant} onChange={(e) => setMontant(e.target.value)} hint="Vide : tous les montants." error={bad ? 'Montant illisible.' : undefined} /> : null}
+        </div>
+        {showMontant ? null : <OptionalLinks options={[{ key: 'montant', label: 'Montant exact' }]} onReveal={() => setShowMontant(true)} />}
+        {error ? <Alert tone="danger" title="Règle non enregistrée">{error}</Alert> : null}
+        <div className="row row-end" style={{ flexWrap: 'wrap' }}>
+          {rule.id ? (
+            confirmDelete ? (
+              <Button variant="danger" onClick={() => run(() => api(`/api/contribution-rules/${rule.id}`, { method: 'DELETE' }))}>Supprimer définitivement</Button>
+            ) : (
+              <Button variant="quiet" onClick={() => setConfirmDelete(true)}>Supprimer la règle</Button>
+            )
+          ) : null}
+          <span style={{ flex: 1 }} />
+          <Button variant="quiet" onClick={onClose}>Annuler</Button>
+          <Button type="submit" variant="primary" disabled={!motif.trim() || !contributeur.trim() || bad}>
+            {rule.id ? 'Enregistrer la règle' : 'Ajouter la règle'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
