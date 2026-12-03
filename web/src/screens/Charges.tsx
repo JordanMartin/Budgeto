@@ -12,7 +12,7 @@ import { ym } from './Analyse';
 // ---------------------------------------------------------------- Types de l'API
 
 type Periodicite = 'mensuel' | 'trimestriel' | 'semestriel' | 'annuel';
-type Statut = 'payee' | 'montant_different' | 'a_venir' | 'non_importee' | 'absente';
+type Statut = 'payee' | 'montant_different' | 'a_venir' | 'non_importee' | 'absente' | 'externe';
 
 interface Echeance {
   mois: string;
@@ -100,6 +100,7 @@ const STATUTS: Record<Statut, { label: string; tone: 'credit' | 'warning' | 'neu
   absente: { label: 'Absente', tone: 'warning' },
   a_venir: { label: 'À venir', tone: 'neutral' },
   non_importee: { label: 'Pas encore importée', tone: 'neutral' },
+  externe: { label: 'Non suivie', tone: 'neutral' },
 };
 
 const shift = (m: string, n: number) => {
@@ -245,7 +246,11 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
               Ce mois-ci
             </Button>
           ) : null}
-          <Button variant="primary" icon="plus" onClick={() => setForm({ ...EMPTY, parts: defaultParts(null) })}>
+          <Button variant="primary" icon="plus" onClick={() => {
+              // Par défaut, le premier compte suivi ; « Externe (non suivi) » reste au choix.
+              const first = meta?.accounts.find((a) => a.nature === 'imported' && a.actif);
+              setForm({ ...EMPTY, account_id: first ? String(first.id) : '', parts: [] });
+            }}>
             Ajouter une charge
           </Button>
         </div>
@@ -304,7 +309,7 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
                             {c.nom}
                           </button>
                           <span className="caption">
-                            {[c.compte, c.periodicite !== 'mensuel' ? periodLabel(c.periodicite) : null].filter(Boolean).join(' · ')}
+                            {[c.compte ?? 'Externe (non suivi)', c.periodicite !== 'mensuel' ? periodLabel(c.periodicite) : null].filter(Boolean).join(' · ')}
                           </span>
                         </div>
                       </td>
@@ -320,13 +325,11 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
                       </td>
                       <td className="caption">{repartitionLabel(c.repartition)}</td>
                       <td className="bd-num">
-                        <Button
-                          size="sm"
-                          variant="quiet"
-                          onClick={() => navigate('transactions', { recurring: String(c.id), ...(c.account_id ? { accounts: String(c.account_id) } : {}) })}
-                        >
-                          Opérations
-                        </Button>
+                        {c.account_id ? (
+                          <Button size="sm" variant="quiet" onClick={() => navigate('transactions', { recurring: String(c.id), accounts: String(c.account_id) })}>
+                            Opérations
+                          </Button>
+                        ) : null}
                       </td>
                     </tr>
                   );
@@ -380,7 +383,7 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
       ) : null}
 
       {detected.data?.length ? (
-        <Panel title="Charges détectées" subtitle="Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe." flush>
+        <Panel title="Charges détectées" subtitle="Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant." flush>
           <div className="bd-table-wrap">
             <table className="bd-table simple-table">
               <thead>
@@ -440,7 +443,7 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
                         {c.nom}
                       </button>
                     </td>
-                    <td>{c.compte ?? <span className="muted">Tous les comptes</span>}</td>
+                    <td>{c.compte ?? <span className="muted">Externe (non suivi)</span>}</td>
                     <td>{c.enCours ? `${periodLabel(c.periodicite)}, vers le ${c.jourEffectif}` : c.actif ? 'Hors période' : 'Arrêtée'}</td>
                     <td className="bd-num">{formatCents(c.montant_attendu ?? c.dernierMontant ?? 0)}</td>
                     <td className="caption">{repartitionLabel(c.repartition)}</td>
@@ -456,6 +459,17 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
 }
 
 // ---------------------------------------------------------------- Formulaire d'une charge
+
+type OptionKey = 'montant' | 'tolerance' | 'jour' | 'categorie' | 'debut' | 'fin' | 'repartition';
+const OPTION_LIST: { key: OptionKey; label: string }[] = [
+  { key: 'montant', label: 'Montant attendu' },
+  { key: 'tolerance', label: 'Tolérance' },
+  { key: 'jour', label: 'Jour du prélèvement' },
+  { key: 'categorie', label: 'Catégorie' },
+  { key: 'repartition', label: 'Répartition entre les personnes' },
+  { key: 'debut', label: 'Première échéance' },
+  { key: 'fin', label: 'Dernière échéance' },
+];
 
 function ChargeForm({
   initial, meta, personnes, charge, defaultParts, onClose, onSaved,
@@ -475,17 +489,31 @@ function ChargeForm({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
   const isNew = f.id == null;
+  const externe = !f.account_id;
+
+  // Critères facultatifs : repliés derrière un lien tant qu'ils sont vides.
+  const [opened, setOpened] = useState<Set<OptionKey>>(() => {
+    const v: Record<OptionKey, boolean> = {
+      montant: !!initial.montant, tolerance: !!initial.tolerance, jour: !!initial.jour, categorie: !!initial.category_id,
+      debut: !!initial.mois_debut, fin: !!initial.mois_fin, repartition: initial.parts.length > 0,
+    };
+    return new Set((Object.keys(v) as OptionKey[]).filter((k) => v[k]));
+  });
+  const reveal = (...keys: OptionKey[]) => setOpened((o) => new Set([...o, ...keys]));
+  const OPTIONS = OPTION_LIST.filter((o) => !(externe && (o.key === 'montant' || o.key === 'tolerance')) && !(o.key === 'tolerance' && !f.montant.trim() && !opened.has('tolerance')));
+  const shown = (k: OptionKey) => opened.has(k);
 
   // Aperçu des opérations reconnues par le motif ; une nouvelle charge reprend leur jour, montant et catégorie.
   useEffect(() => {
-    if (!f.libelle_valeur.trim()) return setPreview(null);
+    if (externe || !f.libelle_valeur.trim()) return setPreview(null);
     const h = setTimeout(async () => {
       try {
         const p = await api<Preview>('/api/recurring/preview', {
           body: { libelle_op: f.libelle_op, libelle_valeur: f.libelle_valeur, account_id: f.account_id ? Number(f.account_id) : null, id: f.id },
         });
         setPreview(p);
-        if (isNew && p.total)
+        if (isNew && p.total) {
+          reveal(...([p.jour ? 'jour' : null, p.montant ? 'montant' : null, p.categoryId ? 'categorie' : null, p.premierMois ? 'debut' : null].filter(Boolean) as OptionKey[]));
           setF((x) => ({
             ...x,
             jour: x.jour || (p.jour ? String(p.jour) : ''),
@@ -493,12 +521,13 @@ function ChargeForm({
             category_id: x.category_id || (p.categoryId ? String(p.categoryId) : ''),
             mois_debut: x.mois_debut || p.premierMois || '',
           }));
+        }
       } catch {
         setPreview(null);
       }
     }, 300);
     return () => clearTimeout(h);
-  }, [f.libelle_op, f.libelle_valeur, f.account_id, f.id, isNew]);
+  }, [f.libelle_op, f.libelle_valeur, f.account_id, f.id, isNew, externe]);
 
   const partsTotal = f.parts.reduce((s, p) => s + (Number(p.part.replace(',', '.')) || 0), 0);
   const partsOk = !f.parts.length || Math.abs(partsTotal - 100) < 0.01;
@@ -515,11 +544,11 @@ function ChargeForm({
     const body = {
       nom: f.nom,
       libelle_op: f.libelle_op,
-      libelle_valeur: f.libelle_valeur,
+      libelle_valeur: externe ? null : f.libelle_valeur,
       account_id: f.account_id ? Number(f.account_id) : null,
       category_id: f.category_id ? Number(f.category_id) : null,
       montant_attendu: montant == null ? null : Math.abs(montant),
-      tolerance: tolerance == null ? null : Math.abs(tolerance),
+      tolerance: externe || tolerance == null ? null : Math.abs(tolerance),
       jour: f.jour ? Number(f.jour) : null,
       periodicite: f.periodicite,
       mois_debut: f.mois_debut || null,
@@ -563,7 +592,7 @@ function ChargeForm({
     <div className="dialog dialog-lg" role="dialog" aria-modal="true" aria-label={isNew ? 'Nouvelle charge fixe' : `Modifier ${initial.nom}`}>
     <Panel
       title={isNew ? 'Nouvelle charge fixe' : `Modifier « ${initial.nom} »`}
-      subtitle={isNew ? 'Le motif de libellé reconnaît ses opérations, comme une règle de catégorisation.' : undefined}
+      subtitle={isNew && !externe ? 'Le motif de libellé reconnaît ses opérations, comme une règle de catégorisation.' : undefined}
       actions={<Button variant="quiet" size="sm" icon="x" aria-label="Fermer" onClick={onClose} />}
     >
       <div className="stack">
@@ -574,61 +603,84 @@ function ChargeForm({
             value={f.account_id}
             onChange={(e) => {
               const v = e.target.value;
-              setF((x) => ({ ...x, account_id: v, parts: x.parts.length ? x.parts : defaultParts(v ? Number(v) : null) }));
+              setF((x) => ({ ...x, account_id: v, parts: x.parts.length || !shown('repartition') ? x.parts : defaultParts(v ? Number(v) : null) }));
             }}
-            options={[{ value: '', label: 'Tous les comptes' }, ...accounts.map((a) => ({ value: String(a.id), label: a.nom }))]}
-          />
-          <CategoryField label="Catégorie" meta={meta} value={f.category_id} onChange={(v) => set('category_id', v)} hint="Pour mémoire ; la catégorie des opérations reste celle des règles." />
-        </div>
-
-        <div className="bd-field">
-          <span className="bd-field-label">Motif de libellé</span>
-          <div className="charge-motif">
-            <select className="bd-input" aria-label="Condition" value={f.libelle_op} onChange={(e) => set('libelle_op', e.target.value as Form['libelle_op'])}>
-              {LABEL_OPS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  Libellé {o.label}
-                </option>
-              ))}
-            </select>
-            <input className="bd-input raw-input" aria-label="Motif" placeholder="PRLV SEPA EDF" value={f.libelle_valeur} onChange={(e) => set('libelle_valeur', e.target.value)} />
-          </div>
-          <span className="bd-field-hint">
-            {preview
-              ? preview.total
-                ? `${preview.total} opération${preview.total > 1 ? 's' : ''} au débit reconnue${preview.total > 1 ? 's' : ''}${preview.autres ? `, dont ${preview.autres} déjà rattachée${preview.autres > 1 ? 's' : ''} à une autre charge` : ''}.`
-                : 'Aucune opération au débit ne correspond pour l’instant.'
-              : 'Sans tenir compte de la casse ni des accents.'}
-          </span>
-          {preview?.exemples.length ? (
-            <ul className="charge-examples">
-              {preview.exemples.slice(0, 3).map((x) => (
-                <li key={x.id}>
-                  <span className="caption">{formatDate(x.date)}</span>
-                  <span className="raw">{x.libelle}</span>
-                  <span className="bd-num">{formatCents(-x.montant)}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-
-        <div className="form-grid">
-          <Field label="Montant attendu" amount placeholder="80" value={f.montant} onChange={(e) => set('montant', e.target.value)} hint="Par échéance. Vide : pas de contrôle du montant." />
-          <Field
-            label="Tolérance"
-            amount
-            placeholder={f.montant && parseCents(f.montant) ? euros(Math.max(100, Math.round(Math.abs(parseCents(f.montant)!) * 0.05))) : '1'}
-            value={f.tolerance}
-            onChange={(e) => set('tolerance', e.target.value)}
-            hint="Écart accepté. Vide : 5 %, au moins 1 €."
+            options={[...accounts.map((a) => ({ value: String(a.id), label: a.nom })), { value: '', label: 'Externe (non suivi)' }]}
+            hint={externe ? 'Payée depuis un compte non suivi : comptée pour son montant attendu, sans rapprochement.' : undefined}
           />
           <SelectField label="Périodicité" value={f.periodicite} onChange={(e) => set('periodicite', e.target.value as Periodicite)} options={PERIODICITES} />
-          <Field label="Jour du prélèvement" inputMode="numeric" placeholder={charge ? String(charge.jourEffectif) : '5'} value={f.jour} onChange={(e) => set('jour', e.target.value.replace(/\D/g, '').slice(0, 2))} />
-          <Field label="Première échéance" type="month" value={f.mois_debut} onChange={(e) => set('mois_debut', e.target.value)} hint={!f.mois_debut && charge ? `Vide : ${formatMonth(charge.moisDebutEffectif)}, première opération.` : 'Vide : première opération reconnue.'} />
-          <Field label="Dernière échéance" type="month" value={f.mois_fin} onChange={(e) => set('mois_fin', e.target.value)} hint="Pour une charge résiliée." />
+          {externe ? <Field label="Montant attendu" amount placeholder="45" value={f.montant} onChange={(e) => set('montant', e.target.value)} hint="Par échéance." /> : null}
         </div>
 
+        {externe ? null : (
+          <div className="bd-field">
+            <span className="bd-field-label">Motif de libellé</span>
+            <div className="charge-motif">
+              <select className="bd-input" aria-label="Condition" value={f.libelle_op} onChange={(e) => set('libelle_op', e.target.value as Form['libelle_op'])}>
+                {LABEL_OPS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    Libellé {o.label}
+                  </option>
+                ))}
+              </select>
+              <input className="bd-input raw-input" aria-label="Motif" placeholder="PRLV SEPA EDF" value={f.libelle_valeur} onChange={(e) => set('libelle_valeur', e.target.value)} />
+            </div>
+            <span className="bd-field-hint">
+              {preview
+                ? preview.total
+                  ? `${preview.total} opération${preview.total > 1 ? 's' : ''} au débit reconnue${preview.total > 1 ? 's' : ''}${preview.autres ? `, dont ${preview.autres} déjà rattachée${preview.autres > 1 ? 's' : ''} à une autre charge` : ''}.`
+                  : 'Aucune opération au débit ne correspond pour l’instant.'
+                : 'Reconnaît les opérations de la charge, sans tenir compte de la casse ni des accents.'}
+            </span>
+            {preview?.exemples.length ? (
+              <ul className="charge-examples">
+                {preview.exemples.slice(0, 3).map((x) => (
+                  <li key={x.id}>
+                    <span className="caption">{formatDate(x.date)}</span>
+                    <span className="raw">{x.libelle}</span>
+                    <span className="bd-num">{formatCents(-x.montant)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        )}
+
+        {OPTIONS.some((o) => shown(o.key)) ? (
+          <div className="form-grid">
+            {shown('montant') && !externe ? (
+              <Field label="Montant attendu" amount placeholder="80" value={f.montant} onChange={(e) => set('montant', e.target.value)} hint="Par échéance, pour signaler un changement de montant." />
+            ) : null}
+            {shown('tolerance') && !externe ? (
+              <Field
+                label="Tolérance"
+                amount
+                placeholder={f.montant && parseCents(f.montant) ? euros(Math.max(100, Math.round(Math.abs(parseCents(f.montant)!) * 0.05))) : '1'}
+                value={f.tolerance}
+                onChange={(e) => set('tolerance', e.target.value)}
+                hint="Écart accepté. Vide : 5 %, au moins 1 €."
+              />
+            ) : null}
+            {shown('jour') ? (
+              <Field label="Jour du prélèvement" inputMode="numeric" placeholder={charge ? String(charge.jourEffectif) : '5'} value={f.jour} onChange={(e) => set('jour', e.target.value.replace(/\D/g, '').slice(0, 2))} hint={externe ? undefined : 'Vide : jour habituel des opérations.'} />
+            ) : null}
+            {shown('categorie') ? (
+              <CategoryField label="Catégorie" meta={meta} value={f.category_id} onChange={(v) => set('category_id', v)} hint="Pour mémoire ; la catégorie des opérations reste celle des règles." />
+            ) : null}
+            {shown('debut') ? (
+              <Field
+                label="Première échéance"
+                type="month"
+                value={f.mois_debut}
+                onChange={(e) => set('mois_debut', e.target.value)}
+                hint={externe ? undefined : !f.mois_debut && charge ? `Vide : ${formatMonth(charge.moisDebutEffectif)}, première opération.` : 'Vide : première opération reconnue.'}
+              />
+            ) : null}
+            {shown('fin') ? <Field label="Dernière échéance" type="month" value={f.mois_fin} onChange={(e) => set('mois_fin', e.target.value)} hint="Pour une charge résiliée." /> : null}
+          </div>
+        ) : null}
+
+        {shown('repartition') ? (
         <fieldset className="charge-parts">
           <legend className="bd-field-label">Répartition entre les personnes</legend>
           {f.parts.map((p, i) => (
@@ -682,6 +734,25 @@ function ChargeForm({
             </span>
           </div>
         </fieldset>
+        ) : null}
+
+        {OPTIONS.some((o) => !shown(o.key)) ? (
+          <div className="charge-optional">
+            {OPTIONS.filter((o) => !shown(o.key)).map((o) => (
+              <button
+                key={o.key}
+                type="button"
+                className="link-btn charge-optional-link"
+                onClick={() => {
+                  if (o.key === 'repartition' && !f.parts.length) set('parts', defaultParts(f.account_id ? Number(f.account_id) : null));
+                  reveal(o.key);
+                }}
+              >
+                + {o.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         <label className="row">
           <input type="checkbox" checked={f.actif} onChange={(e) => set('actif', e.target.checked)} />

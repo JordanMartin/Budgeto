@@ -14,6 +14,8 @@ import { addMonths, monthEnd } from './stats.js';
  *     de sa date prévue, dans une fenêtre d'une demi-période ;
  *   - une échéance passée sans transaction est « absente » (alerte) si les données du compte couvrent
  *     cette date, « non importée » sinon ; un montant hors tolérance est signalé.
+ * Une charge sans compte est « externe » : payée depuis un compte non suivi, elle n'a pas de transactions
+ * à rapprocher et compte pour son montant attendu.
  * La répartition indique la part (en %) de chaque personne, pour voir ce que chacun paie.
  */
 
@@ -105,7 +107,9 @@ export function cleanRepartition(r: Repartition | null | undefined): Repartition
 
 export function validateRecurring(v: RecurringInput): string | null {
   if (!v.nom?.trim()) return 'Nom obligatoire.';
-  if (!v.libelle_valeur?.trim()) return 'Motif de libellé obligatoire : il reconnaît les transactions de la charge.';
+  if (v.account_id == null) {
+    if (v.montant_attendu == null) return 'Montant attendu obligatoire pour une charge externe (compte non suivi).';
+  } else if (!v.libelle_valeur?.trim()) return 'Motif de libellé obligatoire : il reconnaît les transactions de la charge.';
   if (v.libelle_op && !['contient', 'commence', 'egal'].includes(v.libelle_op)) return 'Opérateur de libellé inconnu.';
   if (v.periodicite && !(v.periodicite in PERIODICITES)) return 'Périodicité inconnue.';
   if (v.jour != null && (!Number.isInteger(v.jour) || v.jour < 1 || v.jour > 31)) return 'Le jour est entre 1 et 31.';
@@ -143,7 +147,9 @@ function toRow(v: RecurringInput): Record<string, unknown> {
 }
 
 export function createRecurring(db: DB, v: RecurringInput): number {
-  const row = { libelle_op: 'contient', periodicite: 'mensuel', ...toRow(v), created_at: new Date().toISOString().slice(0, 19).replace('T', ' ') };
+  // Une charge externe n'a pas de première opération : elle commence au mois de sa création.
+  const debut = v.account_id == null && !v.mois_debut ? { mois_debut: new Date().toISOString().slice(0, 7) } : {};
+  const row = { libelle_op: 'contient', periodicite: 'mensuel', ...toRow(v), ...debut, created_at: new Date().toISOString().slice(0, 19).replace('T', ' ') };
   const keys = Object.keys(row);
   const id = Number(db.prepare(`INSERT INTO recurring (${keys.join(', ')}) VALUES (${keys.map((k) => '@' + k).join(', ')})`).run(row).lastInsertRowid);
   matchRecurring(db);
@@ -178,7 +184,8 @@ export interface RecurringTarget {
 
 /** Une charge fixe est un débit non neutre (ni règlement carte, ni transfert interne) qui correspond au motif. */
 export function recurringMatches(r: Pick<Recurring, 'libelle_op' | 'libelle_valeur' | 'account_id'>, t: RecurringTarget): boolean {
-  if (!r.libelle_valeur?.trim()) return false;
+  // Charge externe (compte non suivi) : aucune transaction à rattacher.
+  if (r.account_id == null || !r.libelle_valeur?.trim()) return false;
   if (t.montant >= 0 || t.type === 'transfert_interne' || t.type === 'reglement_carte') return false;
   return ruleMatches({ libelle: { op: r.libelle_op, valeur: r.libelle_valeur }, accountId: r.account_id ?? undefined }, t);
 }
@@ -227,7 +234,7 @@ export function previewRecurring(db: DB, r: Pick<Recurring, 'libelle_op' | 'libe
 // Échéances
 // ---------------------------------------------------------------------------
 
-export type Statut = 'payee' | 'montant_different' | 'a_venir' | 'non_importee' | 'absente';
+export type Statut = 'payee' | 'montant_different' | 'a_venir' | 'non_importee' | 'absente' | 'externe';
 
 export interface Echeance {
   mois: string;
@@ -350,7 +357,8 @@ export function schedule(r: Recurring, linked: LinkedTx[], from: string, to: str
     let statut: Statut;
     let ecart: number | null = null;
     const paye = best ? -best.montant : null;
-    if (best) {
+    if (r.account_id == null) statut = 'externe';
+    else if (best) {
       ecart = r.montant_attendu != null ? paye! - r.montant_attendu : null;
       statut = ecart != null && Math.abs(ecart) > tol ? 'montant_different' : 'payee';
     } else {

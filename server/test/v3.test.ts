@@ -73,10 +73,12 @@ describe('outils des charges fixes', () => {
   });
 
   it('refuse une répartition qui ne fait pas 100 %', () => {
-    const base = { nom: 'EDF', libelle_valeur: 'EDF' };
+    const base = { nom: 'EDF', libelle_valeur: 'EDF', account_id: 1 };
     expect(validateRecurring({ ...base, repartition: { Jordan: 70, Conjointe: 20 } })).toMatch(/90 %/);
     expect(validateRecurring({ ...base, repartition: { Jordan: 70, Conjointe: 30 } })).toBeNull();
-    expect(validateRecurring({ nom: 'EDF' })).toMatch(/Motif/);
+    expect(validateRecurring({ nom: 'EDF', account_id: 1 })).toMatch(/Motif/);
+    expect(validateRecurring({ nom: 'Mutuelle', account_id: null })).toMatch(/externe/);
+    expect(validateRecurring({ nom: 'Mutuelle', account_id: null, montant_attendu: 4500 })).toBeNull();
     expect(validateRecurring({ ...base, jour: 32 })).toMatch(/jour/);
   });
 });
@@ -120,8 +122,8 @@ describe('détection des charges fixes', () => {
 
 describe('rapprochement des charges fixes', () => {
   it('rattache les transactions et contrôle le montant de chaque échéance', () => {
-    const { db } = setup();
-    const id = createRecurring(db, { nom: 'Électricité', libelle_valeur: 'EDF CLIENTS', montant_attendu: 8000, tolerance: 500, jour: 5 });
+    const { db, acc } = setup();
+    const id = createRecurring(db, { account_id: acc, nom: 'Électricité', libelle_valeur: 'EDF CLIENTS', montant_attendu: 8000, tolerance: 500, jour: 5 });
     expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE recurring_id = ?').pluck().get(id)).toBe(9);
 
     const nov = recurringOverview(db, '2026-11', '2026-11-30');
@@ -137,8 +139,8 @@ describe('rapprochement des charges fixes', () => {
   });
 
   it("signale une échéance absente, et distingue l'attente et les données pas encore importées", () => {
-    const { db } = setup();
-    const id = createRecurring(db, { nom: 'Box', libelle_valeur: 'FREEBOX', montant_attendu: 3999, jour: 20 });
+    const { db, acc } = setup();
+    const id = createRecurring(db, { account_id: acc, nom: 'Box', libelle_valeur: 'FREEBOX', montant_attendu: 3999, jour: 20 });
     const at = (mois: string, ref: string) => recurringOverview(db, mois, ref).charges.find((c) => c.id === id)!.echeance?.statut;
     expect(at('2026-10', '2026-11-30')).toBe('absente');
     expect(at('2026-12', '2026-12-03')).toBe('a_venir');
@@ -150,8 +152,8 @@ describe('rapprochement des charges fixes', () => {
   });
 
   it("alerte sur un montant changé, et plus sur une charge arrêtée", () => {
-    const { db } = setup();
-    const id = createRecurring(db, { nom: 'Électricité', libelle_valeur: 'EDF CLIENTS', montant_attendu: 8000 });
+    const { db, acc } = setup();
+    const id = createRecurring(db, { account_id: acc, nom: 'Électricité', libelle_valeur: 'EDF CLIENTS', montant_attendu: 8000 });
     const kinds = () => anomalies(db, '2026-11-30').filter((a) => a.kind.startsWith('charge_')).map((a) => a.kind);
     expect(kinds()).toEqual(['charge_montant']);
     updateRecurring(db, id, { actif: false });
@@ -159,8 +161,8 @@ describe('rapprochement des charges fixes', () => {
   });
 
   it("n'attend que les échéances d'une charge trimestrielle", () => {
-    const { db } = setup();
-    const id = createRecurring(db, { nom: 'Assurance habitation', libelle_valeur: 'MAIF', periodicite: 'trimestriel', montant_attendu: 12000 });
+    const { db, acc } = setup();
+    const id = createRecurring(db, { account_id: acc, nom: 'Assurance habitation', libelle_valeur: 'MAIF', periodicite: 'trimestriel', montant_attendu: 12000 });
     const o = (mois: string) => recurringOverview(db, mois, '2026-11-30').charges.find((c) => c.id === id)!;
     expect(o('2026-10').echeance).toBeNull();
     expect(o('2026-09').echeance?.statut).toBe('payee');
@@ -169,8 +171,8 @@ describe('rapprochement des charges fixes', () => {
   });
 
   it('garde un rattachement manuel et libère les transactions à la suppression', () => {
-    const { db } = setup();
-    const id = createRecurring(db, { nom: 'Netflix', libelle_valeur: 'NETFLIX' });
+    const { db, acc } = setup();
+    const id = createRecurring(db, { account_id: acc, nom: 'Netflix', libelle_valeur: 'NETFLIX' });
     const one = db.prepare('SELECT id FROM "transaction" WHERE recurring_id = ? ORDER BY date_budget LIMIT 1').pluck().get(id) as number;
     db.prepare('UPDATE "transaction" SET recurring_id = NULL, recurring_manuel = 1 WHERE id = ?').run(one);
     matchRecurring(db);
@@ -179,12 +181,22 @@ describe('rapprochement des charges fixes', () => {
     expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE recurring_id IS NOT NULL').pluck().get()).toBe(0);
   });
 
-  it('montre ce que chaque personne paie', () => {
+  it("compte une charge externe pour son montant attendu, sans rapprochement ni alerte", () => {
     const { db } = setup();
-    createRecurring(db, { nom: 'Électricité', libelle_valeur: 'EDF CLIENTS', montant_attendu: 8000, repartition: { Jordan: 50, Conjointe: 50 } });
-    createRecurring(db, { nom: 'Netflix', libelle_valeur: 'NETFLIX', repartition: { Jordan: 100 } });
-    createRecurring(db, { nom: 'Assurance', libelle_valeur: 'MAIF', periodicite: 'trimestriel', montant_attendu: 12000, repartition: { Jordan: 70, Conjointe: 30 } });
-    createRecurring(db, { nom: 'Box', libelle_valeur: 'FREEBOX' });
+    const id = createRecurring(db, { nom: 'Mutuelle (compte de la conjointe)', account_id: null, libelle_valeur: 'EDF', montant_attendu: 4500, mois_debut: '2026-09', repartition: { Conjointe: 100 } });
+    expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE recurring_id = ?').pluck().get(id)).toBe(0);
+    const o = recurringOverview(db, '2026-11', '2026-11-30');
+    expect(o.charges.find((c) => c.id === id)!.echeance).toMatchObject({ statut: 'externe', transaction: null });
+    expect(o.personnes.find((p) => p.personne === 'Conjointe')).toMatchObject({ mois: 4500, mensuel: 4500 });
+    expect(anomalies(db, '2026-11-30').filter((a) => a.kind.startsWith('charge_'))).toEqual([]);
+  });
+
+  it('montre ce que chaque personne paie', () => {
+    const { db, acc } = setup();
+    createRecurring(db, { account_id: acc, nom: 'Électricité', libelle_valeur: 'EDF CLIENTS', montant_attendu: 8000, repartition: { Jordan: 50, Conjointe: 50 } });
+    createRecurring(db, { account_id: acc, nom: 'Netflix', libelle_valeur: 'NETFLIX', repartition: { Jordan: 100 } });
+    createRecurring(db, { account_id: acc, nom: 'Assurance', libelle_valeur: 'MAIF', periodicite: 'trimestriel', montant_attendu: 12000, repartition: { Jordan: 70, Conjointe: 30 } });
+    createRecurring(db, { account_id: acc, nom: 'Box', libelle_valeur: 'FREEBOX' });
     const o = recurringOverview(db, '2026-11', '2026-11-30');
     const p = Object.fromEntries(o.personnes.map((x) => [x.personne ?? 'non réparti', x]));
     // Novembre : EDF payé 95 €, Netflix 13,99 €, box 39,99 € ; pas d'échéance d'assurance.
