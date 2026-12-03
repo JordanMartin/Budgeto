@@ -7,6 +7,7 @@ import {
   updateRecurring, validateRecurring,
 } from '../src/domain/recurring.js';
 import { budgetsForMonth, setBudget } from '../src/domain/budgets.js';
+import { stats } from '../src/domain/stats.js';
 import { createAccount, createCard, csvBrut, memoryDb, type Line } from './helpers.js';
 
 const PERSO = '00040000001';
@@ -137,6 +138,8 @@ describe('rapprochement des charges fixes', () => {
 
     // Filtre des transactions par charge.
     expect(listTransactions(db, { recurring: [id] }).total).toBe(9);
+    // L'analyse isole la part des dépenses portée par les charges fixes.
+    expect(stats(db, { from: '2026-11', to: '2026-11' }).total.fixes).toBe(9500);
   });
 
   it("signale une échéance absente, et distingue l'attente et les données pas encore importées", () => {
