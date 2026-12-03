@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { migrate } from '../src/db.js';
 import { commitImport } from '../src/domain/importer.js';
 import { anomalies, listTransactions } from '../src/domain/queries.js';
 import {
@@ -73,6 +74,16 @@ describe('outils des charges fixes', () => {
     expect(validateRecurring({ ...base, repartition: { Jordan: 70, Conjointe: 30 } })).toBeNull();
     expect(validateRecurring({ nom: 'EDF' })).toMatch(/Motif/);
     expect(validateRecurring({ ...base, jour: 32 })).toMatch(/jour/);
+  });
+});
+
+describe('schéma', () => {
+  it('ajoute les colonnes de recurring absentes d’une ancienne base', () => {
+    const db = memoryDb();
+    db.exec('ALTER TABLE recurring DROP COLUMN repartition; ALTER TABLE recurring DROP COLUMN tolerance');
+    migrate(db);
+    const id = createRecurring(db, { nom: 'EDF', libelle_valeur: 'EDF', tolerance: 300, repartition: { Jordan: 100 } });
+    expect(db.prepare('SELECT tolerance, repartition FROM recurring WHERE id = ?').get(id)).toEqual({ tolerance: 300, repartition: '{"Jordan":100}' });
   });
 });
 
