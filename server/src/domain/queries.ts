@@ -111,6 +111,8 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
   }
   if (f.libelle) (where.push(`${LIBELLE_SQL} = ? COLLATE NOCASE`), params.push(f.libelle));
   if (f.aVerifier) where.push('t.a_verifier = 1');
+  // Visibilité : seules les opérations des comptes vus en détail (voir acces.ts).
+  where.push('acces(t.account_id) = 2');
   // Le filtre de type est toujours présent : la clause WHERE n'est jamais vide.
   return { sql: 'WHERE ' + where.join(' AND '), params };
 }
@@ -276,7 +278,7 @@ export function cardPending(db: DB, cardId: number): number {
 }
 
 export function accounts360(db: DB, ref = today()) {
-  const accounts = db.prepare('SELECT * FROM account WHERE actif = 1 AND non_suivi = 0 ORDER BY groupe_360, nature, nom').all() as Record<string, any>[];
+  const accounts = db.prepare('SELECT * FROM account WHERE actif = 1 AND non_suivi = 0 AND acces(id) >= 1 ORDER BY groupe_360, nature, nom').all() as Record<string, any>[];
   const titulaires = titulaireNames(db);
   const lastSnap = db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date DESC, source = \'manual\' DESC LIMIT 1');
   const cards = db.prepare('SELECT id, nom, last4, date_fin FROM card WHERE account_id = ?');
@@ -358,7 +360,7 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
     if (s.statut === 'unmatched')
       out.push({ id: `reglement-${s.id}`, kind: 'reglement_non_rapproche', tone: 'warning', date: s.date_op, data: { last4: s.last4, cardId: s.card_id, montant: s.montant } });
     else if (s.date_op >= recent)
-      out.push({ id: `reglement-${s.id}`, kind: 'reglement_rapproche', tone: 'success', date: s.date_op, data: { last4: s.last4, montant: s.montant, nb: s.nb, du: s.du, au: s.au } });
+      out.push({ id: `reglement-${s.id}`, kind: 'reglement_rapproche', tone: 'success', date: s.date_op, data: { last4: s.last4, cardId: s.card_id, montant: s.montant, nb: s.nb, du: s.du, au: s.au } });
   }
 
   // Paires de transferts ambiguës.

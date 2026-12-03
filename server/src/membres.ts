@@ -86,6 +86,15 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
     return { ok: true };
   });
 
+  // ---------------------------------------------------------------- Organisation du foyer
+  /** « commun » : tout en commun ; « separe » : chacun ses comptes (un nouveau compte ne partage que ses totaux). */
+  app.put<{ Body: { organisation?: string } }>('/api/foyer/organisation', { preHandler: requireGestion }, async (req, reply) => {
+    const o = req.body?.organisation;
+    if (o !== 'commun' && o !== 'separe') return reply.code(400).send({ error: 'Organisation inconnue.' });
+    db.prepare("INSERT INTO setting (key, value) VALUES ('organisation_foyer', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(o);
+    return { ok: true };
+  });
+
   // ---------------------------------------------------------------- Membres
   app.get('/api/foyer/membres', async (req) => ({ moi: req.utilisateur!.id, gestion: req.utilisateur!.gestion, membres: listMembres(db) }));
 

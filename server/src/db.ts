@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { readdirSync, readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { registerAccesFunction } from './acces.js';
 
 export type DB = Database.Database;
 
@@ -19,6 +20,8 @@ export function openDb(file: string): DB {
 }
 
 export function migrate(db: DB): void {
+  // Visibilité des comptes : utilisée par des vues, la fonction doit exister avant les migrations.
+  registerAccesFunction(db);
   db.exec('CREATE TABLE IF NOT EXISTS schema_migration (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
   const done = new Set(db.prepare('SELECT version FROM schema_migration').pluck().all() as string[]);
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();

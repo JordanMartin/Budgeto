@@ -9,6 +9,7 @@ import {
 } from '@simplewebauthn/server';
 import type { DB } from './db.js';
 import type { Config } from './config.js';
+import { poserAcces } from './acces.js';
 
 /**
  * Authentification par passkey (WebAuthn) : plusieurs passkeys par utilisateur, plus des codes
@@ -313,5 +314,6 @@ export function requireAuth(db: DB) {
     const u = currentUser(db, req);
     if (!u) return reply.code(401).send({ error: 'Authentification requise.' });
     req.utilisateur = u;
+    poserAcces(db, u.personne_id);
   };
 }

@@ -1,4 +1,5 @@
 import type { DB } from '../db.js';
+import { acces } from '../acces.js';
 import { addDays, today } from './queries.js';
 import { ruleMatches, suggestPattern, type LabelOp } from './rules.js';
 import { addMonths, monthEnd } from './stats.js';
@@ -240,7 +241,7 @@ export function previewRecurring(db: DB, r: Pick<Recurring, 'libelle_op' | 'libe
   const txs = db
     .prepare(
       `SELECT t.id, ${TARGET_SQL}, t.date_budget, t.category_id, t.recurring_id, t.recurring_manuel, a.nom AS compte
-       FROM "transaction" t JOIN account a ON a.id = t.account_id ORDER BY t.date_budget DESC, t.id DESC`,
+       FROM "transaction" t JOIN account a ON a.id = t.account_id WHERE acces(t.account_id) = 2 ORDER BY t.date_budget DESC, t.id DESC`,
     )
     .all() as (RecurringTarget & { id: number; date_budget: string; category_id: number | null; recurring_id: number | null; recurring_manuel: number; compte: string })[];
   const hits = txs.filter((t) => recurringMatches(r, t));
@@ -420,7 +421,7 @@ export function schedule(r: Recurring, linked: LinkedTx[], from: string, to: str
 
 function linkedByCharge(db: DB): Map<number, LinkedTx[]> {
   const rows = db
-    .prepare('SELECT id, date_budget, montant, libelle_brut, account_id, recurring_id FROM "transaction" WHERE recurring_id IS NOT NULL ORDER BY date_budget, id')
+    .prepare('SELECT id, date_budget, montant, libelle_brut, account_id, recurring_id FROM "transaction" WHERE recurring_id IS NOT NULL AND acces(account_id) >= 1 ORDER BY date_budget, id')
     .all() as (LinkedTx & { recurring_id: number })[];
   const out = new Map<number, LinkedTx[]>();
   for (const r of rows) {
@@ -457,7 +458,8 @@ export function recurringOverview(db: DB, mois: string, ref = today(), sens: Sen
     }[]).map((c) => [c.id, c]),
   );
   const comptes = new Map((db.prepare('SELECT id, nom FROM account').all() as { id: number; nom: string }[]).map((a) => [a.id, a.nom]));
-  const charges = listRecurring(db).filter((r) => r.sens === sens).map((r) => {
+  // Une charge rattachée à un compte privé d'un autre membre n'apparaît pas.
+  const charges = listRecurring(db).filter((r) => r.sens === sens && acces(r.account_id) >= 1).map((r) => {
     const txs = linked.get(r.id) ?? [];
     const jourDefaut = medianDay(txs.slice(-12).map((t) => Number(t.date_budget.slice(8, 10))));
     const historique = schedule(r, txs, addMonths(mois, -11), mois, ctx, jourDefaut).reverse();
@@ -603,7 +605,7 @@ export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
          sens === 'credit'
            ? `t.montant > 0 AND t.card_id IS NULL AND t.type = 'normal'`
            : `t.montant < 0 AND t.type = 'normal'`
-       } AND t.recurring_id IS NULL AND t.recurring_manuel = 0 AND t.date_budget >= ?
+       } AND t.recurring_id IS NULL AND t.recurring_manuel = 0 AND t.date_budget >= ? AND acces(t.account_id) = 2
        ORDER BY t.date_budget, t.id`,
     )
     .all(since) as {

@@ -169,7 +169,7 @@ export function stats(db: DB, q: StatsQuery) {
        LEFT JOIN "transaction" i ON i.id = tl.tx_in_id
        LEFT JOIN account ai ON ai.id = i.account_id
        LEFT JOIN account ae ON ae.id = tl.external_account_id
-       WHERE o.date_budget BETWEEN ? AND ?${linkAccounts}`,
+       WHERE o.date_budget BETWEEN ? AND ? AND acces(o.account_id) >= 1${linkAccounts}`,
     )
     .all(...linkParams) as { m: string; montant: number; g_out: string; g_in: string | null; ext: number | null; g_ext: string | null }[]) {
     const i = idx.get(r.m);
@@ -280,7 +280,7 @@ export function alimentation(db: DB, from: string, to: string, accounts?: number
   const au = to.length === 7 ? monthEnd(to) : to;
   const partages = db
     .prepare(
-      `SELECT a.id, a.nom FROM account a WHERE a.nature = 'imported'
+      `SELECT a.id, a.nom FROM account a WHERE a.nature = 'imported' AND acces(a.id) >= 1
        AND (SELECT COUNT(*) FROM account_titulaire t WHERE t.account_id = a.id) > 1 ORDER BY a.nom`,
     )
     .all() as { id: number; nom: string }[];

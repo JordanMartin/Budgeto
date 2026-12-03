@@ -8,6 +8,7 @@ import type { Config } from './config.js';
 import { registerAuthRoutes, requireAuth } from './auth.js';
 import { registerApiRoutes } from './routes.js';
 import { registerMembresRoutes } from './membres.js';
+import { avecPortee } from './acces.js';
 
 export async function buildApp(db: DB, config: Config): Promise<FastifyInstance> {
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test', bodyLimit: 50 * 1024 * 1024 });
@@ -18,6 +19,8 @@ export async function buildApp(db: DB, config: Config): Promise<FastifyInstance>
 
   // Toutes les autres routes de l'API exigent une session.
   await app.register(async (api) => {
+    // Chaque requête a sa portée : les niveaux d'accès aux comptes de l'utilisateur connecté (voir acces.ts).
+    api.addHook('onRequest', (_req, _reply, done) => avecPortee(done));
     api.addHook('preHandler', requireAuth(db));
     registerApiRoutes(api, db);
     registerMembresRoutes(api, db, config);
