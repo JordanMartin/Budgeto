@@ -12,7 +12,8 @@ import type { DB } from '../db.js';
 import type { CsvRow } from './csv.js';
 import { commitSources, previewSources, type ImportPreview, type ImportSource } from './importer.js';
 
-export const QONTO_API = 'https://thirdparty.qonto.com';
+/** Production par défaut ; QONTO_API_URL (+ QONTO_STAGING_TOKEN) pour viser le bac à sable de Qonto. */
+export const QONTO_API = process.env.QONTO_API_URL || 'https://thirdparty.qonto.com';
 const BANQUE = 'Qonto';
 const FORMAT = 'qonto-api';
 /** Marge de recouvrement d'une synchronisation à la suivante (opérations réglées en retard). */
@@ -93,7 +94,9 @@ async function call(fetcher: Fetcher, creds: QontoCredentials, path: string, par
   for (const [k, v] of params) url.searchParams.append(k, v);
   let res;
   try {
-    res = await fetcher(url.toString(), { headers: { Authorization: `${creds.login}:${creds.secret}`, Accept: 'application/json' } });
+    const headers: Record<string, string> = { Authorization: `${creds.login}:${creds.secret}`, Accept: 'application/json' };
+    if (process.env.QONTO_STAGING_TOKEN) headers['X-Qonto-Staging-Token'] = process.env.QONTO_STAGING_TOKEN;
+    res = await fetcher(url.toString(), { headers });
   } catch (e) {
     throw new QontoError(`Qonto injoignable : ${(e as Error).message}`);
   }

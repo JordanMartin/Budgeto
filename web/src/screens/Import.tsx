@@ -9,13 +9,13 @@ import { TitulairesField } from './ComptesReglages';
 
 interface Preview {
   fichiers: {
-    name: string; format: string; periodeMin: string | null; periodeMax: string | null; nouvelles: number; ignorees: number;
+    name: string; format: string; banque: string; periodeMin: string | null; periodeMax: string | null; nouvelles: number; ignorees: number;
     comptes: { numero: string; libelleCompte: string; accountId: number | null; nom: string | null }[];
     cartes: { numero: string; last4: string; cardId: number | null; nom: string | null }[];
     erreurs: { line: number; message: string }[];
   }[];
   total: { nouvelles: number; ignorees: number; periodeMin: string | null; periodeMax: string | null };
-  comptesInconnus: { numero: string; libelleCompte: string; fichier: string }[];
+  comptesInconnus: { numero: string; libelleCompte: string; fichier: string; institution: string }[];
   cartesInconnues: { numero: string; last4: string; libelleCompte: string; fichier: string; parentNumero: string | null; parentAccountId: number | null }[];
   pret: boolean;
 }
@@ -23,7 +23,14 @@ interface Batch {
   id: number; nom_fichier: string; importe_le: string; periode_min: string | null; periode_max: string | null; nb_nouvelles: number; nb_ignorees: number; statut: 'imported' | 'cancelled';
 }
 
-const FORMATS: Record<string, string> = { brut: 'Export brut', livret: 'Export brut (livret)', mixte: 'Mixte', vide: 'Vide' };
+const FORMATS: Record<string, string> = { brut: 'Export brut', livret: 'Export brut (livret)', mixte: 'Mixte', vide: 'Vide', 'qonto-api': 'Synchronisation' };
+
+interface QontoStatus {
+  connecte: boolean;
+  source: 'env' | 'config' | null;
+  login: string | null;
+  derniereSynchro: string | null;
+}
 const n = (x: number) => x.toLocaleString('fr-FR');
 
 async function readFiles(files: File[]) {
@@ -39,13 +46,17 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
   const [busy, setBusy] = useState(false);
   const [configuring, setConfiguring] = useState<{ kind: 'account'; item: Preview['comptesInconnus'][number] } | { kind: 'card'; item: Preview['cartesInconnues'][number] } | null>(null);
   const [confirmCancel, setConfirmCancel] = useState<Batch | null>(null);
+  /** Origine de l'aperçu affiché : fichiers déposés, ou synchronisation Qonto. */
+  const [mode, setMode] = useState<'csv' | 'qonto'>('csv');
+  const qonto = useApi<QontoStatus>('/api/qonto');
 
-  const analyse = async (fs: { name: string; content: string }[]) => {
+  const analyse = async (fs: { name: string; content: string }[], m: 'csv' | 'qonto' = mode) => {
     setError(null);
     setDone(null);
     setBusy(true);
+    setMode(m);
     try {
-      setPreview(await api<Preview>('/api/import/preview', { body: { files: fs } }));
+      setPreview(m === 'qonto' ? await api<Preview>('/api/qonto/preview', { method: 'POST' }) : await api<Preview>('/api/import/preview', { body: { files: fs } }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -58,15 +69,21 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
     if (!csv.length) return setError('Aucun fichier CSV dans la sélection.');
     const fs = await readFiles(csv);
     setFiles(fs);
-    analyse(fs);
+    analyse(fs, 'csv');
   };
 
   const commit = async () => {
     setBusy(true);
     setError(null);
     try {
-      await api('/api/import', { body: { files } });
-      setDone(`${n(preview!.total.nouvelles)} transactions importées depuis ${files.length} fichier${files.length > 1 ? 's' : ''}.`);
+      if (mode === 'qonto') {
+        const r = await api<{ nouvelles: number }>('/api/qonto/sync', { method: 'POST' });
+        setDone(`${n(r.nouvelles)} transaction${r.nouvelles > 1 ? 's' : ''} synchronisée${r.nouvelles > 1 ? 's' : ''} depuis Qonto.`);
+        qonto.reload();
+      } else {
+        await api('/api/import', { body: { files } });
+        setDone(`${n(preview!.total.nouvelles)} transactions importées depuis ${files.length} fichier${files.length > 1 ? 's' : ''}.`);
+      }
       setPreview(null);
       setFiles([]);
       history.reload();
@@ -97,6 +114,8 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
         </div>
       </header>
 
+      <QontoPanel status={qonto.data} reload={qonto.reload} busy={busy} onSync={() => analyse([], 'qonto')} />
+
       <Dropzone onFiles={onFiles} hint="ou cliquez pour choisir · plusieurs fichiers acceptés · export brut ou réenregistré par Excel" />
       {done ? <Alert tone="success" title="Import terminé">{done} Les règlements carte et transferts ont été rapprochés.</Alert> : null}
       {error ? <Alert tone="danger" title="Import impossible">{error}</Alert> : null}
@@ -104,7 +123,7 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
       {preview ? (
         <Panel
           title="Aperçu avant import"
-          subtitle={`${files.length} fichier${files.length > 1 ? 's' : ''} analysé${files.length > 1 ? 's' : ''}${preview.total.periodeMin ? ` · du ${formatDate(preview.total.periodeMin)} au ${formatDate(preview.total.periodeMax)}` : ''}`}
+          subtitle={`${mode === 'qonto' ? 'Qonto' : `${files.length} fichier${files.length > 1 ? 's' : ''} analysé${files.length > 1 ? 's' : ''}`}${preview.total.periodeMin ? ` · du ${formatDate(preview.total.periodeMin)} au ${formatDate(preview.total.periodeMax)}` : ''}`}
         >
           <div className="stack-lg">
             <div className="stats stats-plain">
@@ -116,7 +135,7 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
             <div className="bd-table-wrap">
               <table className="bd-table simple-table">
                 <thead>
-                  <tr><th>Fichier</th><th>Compte</th><th>Format</th><th>Période</th><th className="bd-num">Nouvelles</th><th className="bd-num">Ignorées</th></tr>
+                  <tr><th>{mode === 'qonto' ? 'Source' : 'Fichier'}</th><th>Compte</th><th>Banque</th><th>Période</th><th className="bd-num">Nouvelles</th><th className="bd-num">Ignorées</th></tr>
                 </thead>
                 <tbody>
                   {preview.fichiers.map((f) => (
@@ -129,7 +148,10 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
                         {f.comptes.map((c) => c.nom ?? `${c.libelleCompte} (inconnu)`).join(', ') || '—'}
                         {f.cartes.length ? <span className="bd-tx-sub">+ cartes {f.cartes.map((c) => '… ' + c.last4).join(', ')}</span> : null}
                       </td>
-                      <td><Badge>{FORMATS[f.format] ?? f.format}</Badge></td>
+                      <td>
+                        <Badge>{f.banque}</Badge>
+                        <span className="bd-tx-sub">{FORMATS[f.format] ?? f.format}</span>
+                      </td>
                       <td className="bd-tx-date">{f.periodeMin ? `${formatDate(f.periodeMin)} → ${formatDate(f.periodeMax)}` : '—'}</td>
                       <td className="bd-num"><span className="bd-amount">{n(f.nouvelles)}</span></td>
                       <td className="bd-num"><span className="bd-amount bd-amount-neutral">{n(f.ignorees)}</span></td>
@@ -143,7 +165,7 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
             ))}
             {preview.comptesInconnus.map((c) => (
               <Alert key={c.numero} tone="info" title={`Nouveau compte détecté : ${c.libelleCompte}`}>
-                N° <span className="raw">{c.numero}</span> dans {c.fichier}. Configurez-le avant d’importer.
+                N° <span className="raw">{c.numero}</span> ({c.fichier.startsWith(c.institution) ? c.fichier : `${c.institution}, ${c.fichier}`}). Configurez-le avant d’importer.
               </Alert>
             ))}
             {preview.cartesInconnues.map((c) => (
@@ -153,13 +175,16 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
             ))}
             <div className="row row-end">
               <Button variant="quiet" onClick={() => (setPreview(null), setFiles([]))}>Annuler</Button>
+              {mode === 'qonto' && preview.pret && preview.total.nouvelles === 0 ? <span className="muted">Tout est déjà à jour.</span> : null}
               {nextUnknown ? (
                 <Button onClick={() => setConfiguring(nextUnknown)}>
                   {nextUnknown.kind === 'account' ? `Configurer le compte ${nextUnknown.item.libelleCompte}` : `Configurer la carte … ${nextUnknown.item.last4}`}
                 </Button>
               ) : null}
               <Button variant="primary" icon="upload" onClick={commit} disabled={busy || !preview.pret || preview.total.nouvelles === 0}>
-                {preview.total.nouvelles === 0 ? 'Rien de nouveau à importer' : `Importer ${n(preview.total.nouvelles)} transaction${preview.total.nouvelles > 1 ? 's' : ''}`}
+                {preview.total.nouvelles === 0
+                  ? 'Rien de nouveau à importer'
+                  : `${mode === 'qonto' ? 'Synchroniser' : 'Importer'} ${n(preview.total.nouvelles)} transaction${preview.total.nouvelles > 1 ? 's' : ''}`}
               </Button>
             </div>
           </div>
@@ -224,7 +249,7 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
                       setConfirmCancel(null);
                       history.reload();
                       refreshMeta();
-                      if (files.length) analyse(files);
+                      if (files.length || mode === 'qonto') analyse(files);
                     }}
                   >
                     Annuler cet import
@@ -258,8 +283,11 @@ function ConfigureDialog({
   const isAccount = target.kind === 'account';
   const guessLivret = isAccount && /livret|ldd|lep|cel|pel/i.test(target.item.libelleCompte);
   const joint = isAccount && /joint/i.test(target.item.libelleCompte);
+  const isIban = isAccount && /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(target.item.numero);
   const [nom, setNom] = useState(
-    isAccount ? (joint ? 'Compte joint' : guessLivret ? titleCase(target.item.libelleCompte) : 'Compte perso') : `Carte … ${target.item.last4}`,
+    isAccount
+      ? joint ? 'Compte joint' : guessLivret ? titleCase(target.item.libelleCompte) : isIban ? `${target.item.institution} · ${target.item.libelleCompte}` : 'Compte perso'
+      : `Carte … ${target.item.last4}`,
   );
   const [type, setType] = useState(guessLivret ? 'livret' : 'courant');
   const foyer = foyerOf(meta);
@@ -277,7 +305,8 @@ function ConfigureDialog({
       if (target.kind === 'account') {
         await api('/api/accounts', {
           body: {
-            nature: 'imported', nom, type, numero: target.item.numero, libelle_compte: target.item.libelleCompte, institution: 'BoursoBank',
+            nature: 'imported', nom, type, numero: target.item.numero, iban: isIban ? target.item.numero : null, libelle_compte: target.item.libelleCompte,
+            institution: target.item.institution,
             groupe_360: type === 'livret' ? 'epargne' : 'courant', titulaires,
           },
         });
@@ -339,4 +368,73 @@ function ConfigureDialog({
 function titleCase(s: string) {
   const l = s.toLowerCase();
   return l.charAt(0).toUpperCase() + l.slice(1).replace(/\b(a|b)\b/g, (m) => m.toUpperCase());
+}
+
+/** Connexion à l'API Qonto (identifiant + clé secrète du client) et bouton de synchronisation. */
+function QontoPanel({ status, reload, busy, onSync }: { status: QontoStatus | null | undefined; reload: () => void; busy: boolean; onSync: () => void }) {
+  const [login, setLogin] = useState('');
+  const [secret, setSecret] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!status) return null;
+
+  const connect = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api('/api/qonto', { method: 'PUT', body: { login, secret } });
+      setSecret('');
+      setEditing(false);
+      reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const disconnect = async () => {
+    await api('/api/qonto', { method: 'DELETE' });
+    reload();
+  };
+
+  if (status.connecte && !editing)
+    return (
+      <Panel
+        icon="refresh"
+        title="Qonto"
+        subtitle={`Connecté (${status.login})${status.derniereSynchro ? ` · dernière synchronisation le ${formatDate(status.derniereSynchro.slice(0, 10))}` : ' · jamais synchronisé'}`}
+      >
+        <div className="row row-end">
+          {status.source === 'config' ? (
+            <>
+              <Button variant="quiet" onClick={disconnect}>Déconnecter</Button>
+              <Button variant="quiet" onClick={() => (setLogin(status.login ?? ''), setEditing(true))}>Changer de clé</Button>
+            </>
+          ) : (
+            <span className="muted">Clé fournie par la configuration du serveur</span>
+          )}
+          <Button variant="primary" icon="refresh" onClick={onSync} disabled={busy}>Synchroniser</Button>
+        </div>
+      </Panel>
+    );
+
+  return (
+    <Panel icon="refresh" title="Connecter Qonto" subtitle="Récupère directement les opérations de vos comptes Qonto, sans fichier à exporter.">
+      <form className="stack" onSubmit={(e) => (e.preventDefault(), connect())}>
+        <p className="muted" style={{ margin: 0 }}>
+          Dans Qonto : Paramètres › Intégrations et partenariats › Clé API. La clé reste sur ce serveur et sert seulement à lire vos comptes et opérations.
+        </p>
+        <div className="form-grid">
+          <Field label="Identifiant" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="off" placeholder="organisation-1234" />
+          <Field label="Clé secrète" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
+        </div>
+        {error ? <Alert tone="danger" title="Connexion refusée">{error}</Alert> : null}
+        <div className="row row-end">
+          {editing ? <Button variant="quiet" onClick={() => setEditing(false)}>Annuler</Button> : null}
+          <Button variant="primary" type="submit" disabled={saving || !login.trim() || !secret.trim()}>{saving ? 'Vérification…' : 'Connecter'}</Button>
+        </div>
+      </form>
+    </Panel>
+  );
 }
