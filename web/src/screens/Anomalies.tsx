@@ -109,7 +109,16 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
           </Alert>
         );
       case 'charge_absente':
-        return (
+        return d.sens === 'credit' ? (
+          <Alert
+            key={a.id}
+            tone="warning"
+            title={`Revenu fixe « ${d.nom} » absent en ${formatMonth(d.mois)}`}
+            action={<Button size="sm" onClick={() => navigate('transactions', { ...(d.accountId ? { accounts: String(d.accountId) } : {}), from: addDays(d.prevue, -20), to: addDays(d.prevue, 20), sens: 'credit' })}>Chercher l’opération</Button>}
+          >
+            Attendu le {formatDate(d.prevue)}{d.attendu != null ? ` pour ${formatCents(d.attendu, { signed: true })}` : ''} : aucune opération ne correspond à son motif. Versement décalé, changement de libellé ou revenu arrêté ?
+          </Alert>
+        ) : (
           <Alert
             key={a.id}
             tone="warning"
@@ -125,9 +134,14 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             key={a.id}
             tone="warning"
             title={`Montant changé pour « ${d.nom} »`}
-            action={<Button size="sm" onClick={() => navigate('budget', { mois: d.mois, voir: 'charges-fixes' })}>Voir la charge</Button>}
+            action={
+              <Button size="sm" onClick={() => navigate('budget', { mois: d.mois, voir: d.sens === 'credit' ? 'revenus-fixes' : 'charges-fixes' })}>
+                {d.sens === 'credit' ? 'Voir le revenu' : 'Voir la charge'}
+              </Button>
+            }
           >
-            {formatCents(-d.paye)} le {formatDate(d.transaction.date)} au lieu de {formatCents(-d.attendu)} attendus ({d.ecart > 0 ? '+' : '−'}{formatCents(Math.abs(d.ecart))}).
+            {d.sens === 'credit' ? formatCents(d.paye, { signed: true }) : formatCents(-d.paye)} le {formatDate(d.transaction.date)} au lieu de{' '}
+            {d.sens === 'credit' ? formatCents(d.attendu, { signed: true }) : formatCents(-d.attendu)} attendus ({d.ecart > 0 ? '+' : '−'}{formatCents(Math.abs(d.ecart))}).
           </Alert>
         );
       case 'reglement_rapproche':

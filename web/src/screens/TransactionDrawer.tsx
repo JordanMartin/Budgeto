@@ -251,19 +251,25 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
               hint={meta?.personnes.length ? undefined : 'Ajoutez les personnes du foyer dans Configuration'}
             />
           ) : null}
-          {tx.montant < 0 && (meta?.charges.length || tx.recurring_id) ? (
-            <SelectField
-              label="Charge fixe"
-              value={charge}
-              onChange={(e) => setCharge(e.target.value)}
-              options={[
-                { value: 'auto', label: `Automatique${!tx.recurring_manuel ? ` (${tx.charge_nom ?? 'aucune'})` : ''}` },
-                { value: 'none', label: 'Aucune charge fixe' },
-                ...(meta?.charges ?? []).map((c) => ({ value: String(c.id), label: c.actif ? c.nom : `${c.nom} (arrêtée)` })),
-              ]}
-              hint={charge === 'auto' ? 'Rattachée par le motif de libellé de la charge.' : 'Rattachement fixé à la main.'}
-            />
-          ) : null}
+          {(() => {
+            // Un débit se rattache à une charge fixe, un crédit à un revenu fixe.
+            const revenu = tx.montant > 0;
+            const liste = (meta?.charges ?? []).filter((c) => (c.sens ?? 'debit') === (revenu ? 'credit' : 'debit') || c.id === tx.recurring_id);
+            if (!liste.length && !tx.recurring_id) return null;
+            return (
+              <SelectField
+                label={revenu ? 'Revenu fixe' : 'Charge fixe'}
+                value={charge}
+                onChange={(e) => setCharge(e.target.value)}
+                options={[
+                  { value: 'auto', label: `Automatique${!tx.recurring_manuel ? ` (${tx.charge_nom ?? 'aucun'})` : ''}` },
+                  { value: 'none', label: revenu ? 'Aucun revenu fixe' : 'Aucune charge fixe' },
+                  ...liste.map((c) => ({ value: String(c.id), label: c.actif ? c.nom : `${c.nom} (${revenu ? 'arrêté' : 'arrêtée'})` })),
+                ]}
+                hint={charge === 'auto' ? `Rattachée par le motif de libellé ${revenu ? 'du revenu' : 'de la charge'}.` : 'Rattachement fixé à la main.'}
+              />
+            );
+          })()}
           <div className="bd-field">
             <label className="bd-field-label" htmlFor="tx-note">Note</label>
             <textarea id="tx-note" className="bd-input" value={note} onChange={(e) => setNote(e.target.value)} />

@@ -5,6 +5,7 @@ import { navigate } from '../App';
 import { Alert, Badge, Button, Icon, Panel, Stat } from '../ds';
 import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi } from '../hooks';
+import { BalanceView, type MonthBalance } from './Balance';
 
 type Tone = 'neutral' | 'brand' | 'credit' | 'warning' | 'danger';
 
@@ -28,6 +29,7 @@ interface Dashboard {
     echeances: { id: number; nom: string; prevue: string; statut: string; montant: number }[];
     personnes: { personne: string | null; mois: number }[];
   };
+  balance: MonthBalance;
   aTraiter: { kind: string; nombre: number; titre: string; detail: string; tone: Tone; ecran: Screen }[];
   patrimoine: { date: string; total: number; groupes: { groupe: 'courant' | 'epargne' | 'placement'; total: number }[]; enCours: number; variation: number | null; depuis: string };
   operations: Tx[];
@@ -143,8 +145,20 @@ export function Accueil({ params }: ScreenProps) {
                 flush
                 actions={<PanelLink label="Tout le budget" onClick={() => navigate('budget', { mois: data.mois })} />}
               >
-                {prevu ? (
+                {prevu || data.balance.revenus.nombre ? (
                   <>
+                    <div className="dash-block">
+                      <div className="dash-block-head">
+                        <h3 className="dash-block-title">Revenus et dépenses prévues</h3>
+                        {data.balance.revenus.nombre ? (
+                          <span className="caption">
+                            {formatCents(data.balance.revenus.recu)} reçus sur {formatCents(data.balance.revenus.attendu)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <BalanceView compact data={data.balance} onAddRevenu={() => navigate('budget', { mois: data.mois, voir: 'revenus-fixes' })} />
+                    </div>
+
                     <div className="dash-block">
                       <div className="dash-block-head">
                         <h3 className="dash-block-title">Charges fixes</h3>
@@ -264,7 +278,7 @@ export function Accueil({ params }: ScreenProps) {
                   </>
                 ) : (
                   <div className="dash-empty row">
-                    <span className="muted">Ni charge fixe ni enveloppe sur ce mois.</span>
+                    <span className="muted">Ni revenu fixe, ni charge fixe, ni enveloppe sur ce mois.</span>
                     <Button size="sm" onClick={() => navigate('budget', { mois: data.mois })}>
                       Préparer le budget
                     </Button>
@@ -329,7 +343,7 @@ export function Accueil({ params }: ScreenProps) {
                   <ul className="dash-list">
                     {data.aTraiter.map((a) => (
                       <li key={a.kind}>
-                        <button type="button" className="dash-todo" onClick={() => navigate(a.ecran, a.kind === 'detectees' ? { voir: 'charges-detectees' } : a.ecran === 'configuration' ? { voir: 'categorisation' } : undefined)}>
+                        <button type="button" className="dash-todo" onClick={() => navigate(a.ecran, a.kind === 'detectees' ? { voir: 'charges-detectees' } : a.kind === 'revenus_detectes' ? { voir: 'revenus-detectes' } : a.ecran === 'configuration' ? { voir: 'categorisation' } : undefined)}>
                           <span className={`dash-count dash-count-${a.tone}`}>{a.nombre}</span>
                           <span className="dash-op-text">
                             <b>{a.titre}</b>

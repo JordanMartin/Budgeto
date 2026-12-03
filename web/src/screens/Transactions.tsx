@@ -271,7 +271,7 @@ export function Transactions({ meta, params }: ScreenProps) {
           </div>
         </ChipPopover>
         {meta?.charges.length || f.charges.length ? (
-          <ChipPopover label="Charge fixe" value={nameOf(meta?.charges ?? [], f.charges, (c) => c.nom)} onRemove={f.charges.length ? () => set('charges', []) : undefined}>
+          <ChipPopover label="Charge ou revenu fixe" value={nameOf(meta?.charges ?? [], f.charges, (c) => c.nom)} onRemove={f.charges.length ? () => set('charges', []) : undefined}>
             <CheckList items={(meta?.charges ?? []).map((c) => ({ id: c.id, label: c.actif ? c.nom : `${c.nom} (arrêtée)` }))} value={f.charges} onChange={(v) => set('charges', v)} />
           </ChipPopover>
         ) : null}
