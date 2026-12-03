@@ -13,6 +13,7 @@ import {
   createRecurring, deleteRecurring, detectRecurring, getRecurring, ignoreDetected, matchRecurring, previewRecurring, recurringOverview, updateRecurring, validateRecurring,
   type RecurringInput,
 } from './domain/recurring.js';
+import { dashboard } from './domain/dashboard.js';
 import { categorisationOverview, llmAvailable, suggestWithLlm, LlmError } from './domain/llm.js';
 
 const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif'] as const;
@@ -86,6 +87,13 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     llm: llmAvailable(),
     charges: db.prepare('SELECT id, nom, actif FROM recurring ORDER BY nom COLLATE NOCASE').all(),
   }));
+
+  // ---------------------------------------------------------------- Accueil
+  app.get<{ Querystring: { mois?: string } }>('/api/dashboard', async (req, reply) => {
+    const mois = req.query.mois || undefined;
+    if (mois && !/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
+    return dashboard(db, mois);
+  });
 
   // ---------------------------------------------------------------- Comptes
   app.get('/api/accounts', async () => db.prepare('SELECT * FROM account ORDER BY nature, nom').all());
