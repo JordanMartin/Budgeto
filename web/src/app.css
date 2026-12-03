@@ -80,6 +80,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
 .bd-tx-selected td { background: var(--brand-soft) !important; }
 .bd-acc-empty { color: var(--ink-muted); font-size: 13px; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-4); border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-muted); }
+/* Bandeau nombre de transactions et pages : en haut du tableau, toujours visible au défilement. */
+.pager-sticky { position: sticky; top: 0; z-index: 5; background: var(--surface); border-top: 0; border-bottom: 1px solid var(--line); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .simple-table td { height: auto; vertical-align: middle; }
 
 /* Panneau latéral d'édition */

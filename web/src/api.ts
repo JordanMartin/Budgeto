@@ -71,6 +71,7 @@ export interface Tx {
   nb_parts: number;
   note: string | null;
   compte_nom: string;
+  carte_nom: string | null;
   carte_last4: string | null;
   settlement_id: number | null;
   recurring_id: number | null;

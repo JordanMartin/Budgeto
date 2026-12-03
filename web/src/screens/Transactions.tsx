@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, qs, type Meta, type Tx } from '../api';
 import type { ScreenProps } from '../App';
-import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Panel, Segmented, Stat, TransactionTable, TX_COLUMNS, type TransactionRow, type TxColumn, type TxSortKey } from '../ds';
+import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Icon, Panel, Segmented, Stat, TransactionTable, TX_COLUMNS, type TransactionRow, type TxColumn, type TxSortKey } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../format';
 import { useApi, useDismiss } from '../hooks';
 import { TransactionDrawer } from './TransactionDrawer';
@@ -160,7 +160,8 @@ export function Transactions({ meta, params }: ScreenProps) {
       ? { name: t.categorie_nom, parent: t.categorie_parent_nom, color: t.categorie_couleur || t.categorie_parent_couleur }
       : null,
     account: t.compte_nom,
-    card: t.carte_last4 ? `Carte … ${t.carte_last4}` : null,
+    // Le libellé de la carte (saisi dans Configuration) parle plus que ses derniers chiffres.
+    card: t.carte_nom || (t.carte_last4 ? `Carte … ${t.carte_last4}` : null),
     cents: t.montant,
     parts: t.nb_parts || undefined,
     suggested: t.category_source === 'llm',
@@ -172,12 +173,6 @@ export function Transactions({ meta, params }: ScreenProps) {
     const all = overview.data?.groupes.flatMap((g) => g.comptes) ?? [];
     return all.filter((a) => f.accounts.length === 0 || f.accounts.includes(a.id)).reduce((s, a) => s + a.enCours, 0);
   }, [overview.data, f.accounts]);
-
-  const subtitle = [
-    f.from || f.to ? periodLabel(f.from, f.to) : 'Toutes les périodes',
-    f.accounts.length ? accounts.filter((a) => f.accounts.includes(a.id)).map((a) => a.nom.toLowerCase()).join(', ') : 'tous les comptes',
-    f.types.includes('reglement_carte') || f.types.includes('transfert_interne') ? 'mouvements internes affichés' : 'hors règlements carte et transferts internes',
-  ].join(' · ');
 
   const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.contributeur || f.sources.length || f.charges.length || f.types.join() !== DEFAULT_TYPES.join();
   const clear = () => {
@@ -193,12 +188,6 @@ export function Transactions({ meta, params }: ScreenProps) {
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Transactions</h1>
-          <p className="page-sub">{subtitle}</p>
-        </div>
-        <div className="page-actions">
-          <a className="bd-btn bd-btn-secondary" href={`/api/transactions/export?${query}`} download style={{ textDecoration: 'none' }}>
-            Exporter en CSV
-          </a>
         </div>
       </header>
 
@@ -240,7 +229,7 @@ export function Transactions({ meta, params }: ScreenProps) {
             onChange={(v) => set('types', v.length ? v : DEFAULT_TYPES)}
           />
         </ChipPopover>
-        <ChipPopover label="Carte" value={nameOf(meta?.cards ?? [], f.cards, (c) => `… ${c.last4}`)} onRemove={f.cards.length ? () => set('cards', []) : undefined}>
+        <ChipPopover label="Carte" value={nameOf(meta?.cards ?? [], f.cards, (c) => c.nom)} onRemove={f.cards.length ? () => set('cards', []) : undefined}>
           <CheckList items={(meta?.cards ?? []).map((c) => ({ id: c.id, label: `${c.nom} · … ${c.last4}${c.date_fin ? ' (expirée)' : ''}` }))} value={f.cards} onChange={(v) => set('cards', v)} />
         </ChipPopover>
         <ChipPopover label="Montant" value={f.min || f.max ? amountLabel(f.min, f.max) : undefined} onRemove={f.min || f.max ? () => setF((x) => ({ ...x, min: '', max: '' })) : undefined}>
@@ -304,21 +293,12 @@ export function Transactions({ meta, params }: ScreenProps) {
           </div>
         ) : (
           <>
-            <TransactionTable
-              rows={rows}
-              selectedId={selected?.id}
-              onRowClick={(r) => setSelected(data?.rows.find((x) => x.id === r.id) ?? null)}
-              totals={t ? { count: t.nombre, average: t.moyenne, sum: t.somme } : null}
-              columns={shownColumns}
-              sort={{ key: sort, dir }}
-              onSort={onSort}
-            />
-            <div className="pager">
+            <div className="pager pager-sticky">
               <span>
                 {data ? `${data.total.toLocaleString('fr-FR')} transactions · page ${data.page} sur ${pages}` : 'Chargement…'}
               </span>
               <div className="row">
-                <ChipPopover label="Colonnes" up>
+                <ChipPopover label="Colonnes">
                   <div className="check-list">
                     {TX_COLUMNS.map((c) => (
                       <label key={c.key}>
@@ -336,10 +316,23 @@ export function Transactions({ meta, params }: ScreenProps) {
                   <span className="caption">Cliquez un en-tête de colonne pour trier.</span>
                   <Button size="sm" variant="quiet" onClick={() => setColumns(DEFAULT_TX_COLUMNS)}>Colonnes par défaut</Button>
                 </ChipPopover>
+                <a className="bd-btn bd-btn-quiet bd-btn-sm" href={`/api/transactions/export?${query}`} download title="Exporter la sélection en CSV" style={{ textDecoration: 'none' }}>
+                  <Icon name="download" />
+                  CSV
+                </a>
                 <Button size="sm" icon="prev" aria-label="Page précédente" disabled={page <= 1} onClick={() => setPage(page - 1)} />
                 <Button size="sm" icon="next" aria-label="Page suivante" disabled={page >= pages} onClick={() => setPage(page + 1)} />
               </div>
             </div>
+            <TransactionTable
+              rows={rows}
+              selectedId={selected?.id}
+              onRowClick={(r) => setSelected(data?.rows.find((x) => x.id === r.id) ?? null)}
+              totals={t ? { count: t.nombre, average: t.moyenne, sum: t.somme } : null}
+              columns={shownColumns}
+              sort={{ key: sort, dir }}
+              onSort={onSort}
+            />
           </>
         )}
       </Panel>

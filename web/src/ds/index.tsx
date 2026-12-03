@@ -316,7 +316,7 @@ export function TransactionTable({ rows, onRowClick, totals, selectedId, columns
                   {r.card && !show('carte') ? <span className="bd-tx-sub">{r.card}</span> : null}
                 </td>
               ),
-              carte: <td key="carte">{r.card ? r.card.replace(/^Carte /, '') : <span className="bd-tx-sub">—</span>}</td>,
+              carte: <td key="carte">{r.card ? r.card.replace(/^Carte (?=…)/, '') : <span className="bd-tx-sub">—</span>}</td>,
               montant: (
                 <td key="montant" className="bd-num">
                   <Amount cents={r.cents} variant={neutral ? 'neutral' : 'transaction'} />
