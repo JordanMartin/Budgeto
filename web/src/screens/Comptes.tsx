@@ -13,7 +13,7 @@ interface Overview {
     total: number;
     comptes: {
       id: number; nom: string; nature: string; institution: string | null; solde: number; date: string | null; manuel: boolean;
-      ancien: boolean; enCours: number; cartes: { id: number; nom: string; last4: string; enCours: number }[];
+      ancien: boolean; enCours: number; positions: number | null; cartes: { id: number; nom: string; last4: string; enCours: number }[];
     }[];
   }[];
 }
@@ -30,7 +30,8 @@ export function Comptes({ refreshMeta }: ScreenProps) {
   const total = groups.reduce((s, g) => s + groupTotal(g), 0);
   const positive = groups.map((g) => Math.max(groupTotal(g), 0));
   const posSum = positive.reduce((a, b) => a + b, 0) || 1;
-  const externals = groups.flatMap((g) => g.comptes).filter((c) => c.nature === 'external');
+  // Les comptes suivis par positions se valorisent dans Placements, pas par relevé.
+  const externals = groups.flatMap((g) => g.comptes).filter((c) => c.nature === 'external' && c.positions == null);
   const stale = externals.filter((c) => c.ancien);
 
   const items = (g: (typeof groups)[number]): AccountItem[] =>
@@ -38,7 +39,9 @@ export function Comptes({ refreshMeta }: ScreenProps) {
       id: c.id,
       name: c.nom,
       institution:
-        c.nature === 'external'
+        c.positions != null
+          ? [c.institution, `${c.positions} ligne${c.positions > 1 ? 's' : ''}`].filter(Boolean).join(' · ')
+          : c.nature === 'external'
           ? c.institution || 'Saisie manuelle'
           : [c.institution || 'BoursoBank', c.cartes.length ? 'carte' + (c.cartes.length > 1 ? 's ' : ' ') + c.cartes.map((k) => '… ' + k.last4).join(' et ') : null]
               .filter(Boolean)
@@ -47,9 +50,12 @@ export function Comptes({ refreshMeta }: ScreenProps) {
       asOf: c.date,
       manual: c.manuel,
       stale: c.ancien,
+      staleLabel: c.positions != null ? (c.date ? 'Cours du ' + formatDate(c.date) : 'Cours à saisir') : undefined,
       pendingCents: c.enCours,
       action:
-        c.nature === 'external' ? (
+        c.positions != null ? (
+          <a href="#/placements">Voir les positions</a>
+        ) : c.nature === 'external' ? (
           <a href="#/comptes" onClick={(e) => (e.preventDefault(), setReleve(c.id))}>
             Saisir un relevé
           </a>
@@ -108,7 +114,7 @@ export function Comptes({ refreshMeta }: ScreenProps) {
             </div>
             <div className="stack-lg" style={{ minWidth: 0 }}>
               <AccountGroup group="placement" title={TITLES.placement} accounts={items(placement)} />
-              {stale.map((c) => (
+              {stale.filter((c) => c.positions == null).map((c) => (
                 <Alert
                   key={c.id}
                   tone="warning"

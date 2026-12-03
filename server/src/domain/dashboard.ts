@@ -1,5 +1,6 @@
 import type { DB } from '../db.js';
 import { budgetsForMonth } from './budgets.js';
+import { positionsValueAt, trackedAccountIds } from './placements.js';
 import { accounts360, anomalies, listTransactions, today } from './queries.js';
 import { detectRecurring, recurringOverview } from './recurring.js';
 import { addMonths, monthEnd, REVENU_SQL, stats } from './stats.js';
@@ -104,12 +105,16 @@ function todo(db: DB, ref: string): TodoItem[] {
   return items;
 }
 
-/** Patrimoine total à une date : dernier relevé connu de chaque compte actif à cette date. */
+/**
+ * Patrimoine total à une date : dernier relevé connu de chaque compte actif à cette date. Un compte suivi
+ * par positions (placements) se valorise aux cours connus à cette date, ses relevés ne comptant plus.
+ */
 function patrimoineAt(db: DB, date: string, accountIds: number[]): Map<number, number> {
+  const tracked = trackedAccountIds(db);
   const stmt = db.prepare("SELECT montant FROM balance_snapshot WHERE account_id = ? AND date <= ? ORDER BY date DESC, source = 'manual' DESC LIMIT 1").pluck();
   const out = new Map<number, number>();
   for (const id of accountIds) {
-    const v = stmt.get(id, date) as number | undefined;
+    const v = tracked.has(id) ? positionsValueAt(db, id, date) ?? undefined : (stmt.get(id, date) as number | undefined);
     if (v !== undefined) out.set(id, v);
   }
   return out;

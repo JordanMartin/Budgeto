@@ -5,10 +5,11 @@ import { Alert, Button, Panel, Segmented } from '../ds';
 import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi } from '../hooks';
 import { ReleveDialog } from './Comptes';
+import { formatPrice } from './Placements';
 
 interface Anomaly {
   id: string;
-  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche' | 'charge_absente' | 'charge_montant';
+  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche' | 'charge_absente' | 'charge_montant' | 'cours_ancien';
   tone: 'danger' | 'warning' | 'success';
   date: string | null;
   data: any;
@@ -83,6 +84,17 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
           <Alert key={a.id} tone="warning" title="Paire de transferts ambiguë" action={<Button size="sm" onClick={() => setPair(a)}>Choisir la paire</Button>}>
             {formatCents(d.sortie.montant)} du {d.sortie.compte.toLowerCase()} le {formatDate(d.sortie.date)} peut correspondre à {d.candidats.length} crédits de {formatCents(-d.sortie.montant)} :{' '}
             {d.candidats.map((c: Leg) => `${c.compte} le ${formatDate(c.date, true)}`).join(' et ')}.
+          </Alert>
+        );
+      case 'cours_ancien':
+        return (
+          <Alert
+            key={a.id}
+            tone="warning"
+            title={d.cours == null ? `Aucun cours pour ${d.nom}` : `Cours de ${d.nom} daté de plus de ${d.jours} jours`}
+            action={<Button size="sm" onClick={() => navigate('placements', { cours: '1' })}>Mettre à jour les cours</Button>}
+          >
+            {d.cours == null ? 'Ce titre est détenu mais compte pour 0 € tant qu’aucun cours n’est saisi.' : `Dernier cours le ${formatDate(a.date)} : ${formatPrice(d.cours)}.`}
           </Alert>
         );
       case 'releve_ancien':

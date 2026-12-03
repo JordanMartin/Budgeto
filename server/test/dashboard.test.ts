@@ -4,6 +4,7 @@ import { setBudget } from '../src/domain/budgets.js';
 import { dashboard, defaultMonth, monthProgress } from '../src/domain/dashboard.js';
 import { accounts360 } from '../src/domain/queries.js';
 import { stats } from '../src/domain/stats.js';
+import { createInstrument, setCash, setPosition, setPrice } from '../src/domain/placements.js';
 import { createAccount, createCard, csvBrut, memoryDb, type Line } from './helpers.js';
 
 const PERSO = '00040000001';
@@ -93,6 +94,24 @@ describe('tableau de bord', () => {
     expect(d.patrimoine.total).toBe(accounts360(db, '2026-12-03').total);
     expect(d.patrimoine.depuis).toBe('2026-10-31');
     expect(d.patrimoine.variation).toBe(300000 - 96000 - 51240 - 13800 - 3999);
+  });
+
+  it('valorise un compte de placement suivi par positions, aux cours de chaque date', () => {
+    const { db } = setup();
+    const before = dashboard(db, '2026-11', '2026-12-03').patrimoine;
+    const pea = createAccount(db, { nom: 'PEA', nature: 'external', type: 'pea', groupe: 'placement' });
+    // Un vieux relevé manuel ne compte plus dès qu'il y a une ligne.
+    db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-10-01', 999999, 'manual')").run(pea);
+    const cw8 = createInstrument(db, { nom: 'Amundi MSCI World', code: 'CW8', type: 'etf' });
+    setPosition(db, { account_id: pea, instrument_id: cw8, quantite: 10, date: '2026-11-01' });
+    setPrice(db, cw8, '2026-10-30', 500);
+    setPrice(db, cw8, '2026-12-01', 520);
+    setCash(db, pea, 10000, '2026-12-01');
+    const d = dashboard(db, '2026-11', '2026-12-03').patrimoine;
+    expect(d.total).toBe(before.total + 520000 + 10000);
+    expect(d.groupes.find((g) => g.groupe === 'placement')!.total).toBe(530000);
+    // Variation du PEA : 10 × (520 − 500), les liquidités n'étant pas historisées.
+    expect(d.variation).toBe(before.variation! + 20000);
   });
 
   it('propose les charges détectées et liste les dernières opérations', () => {

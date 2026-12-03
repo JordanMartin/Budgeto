@@ -163,6 +163,8 @@ export function buildDiagnostic(db: DB, opts: DiagnosticOptions = {}) {
           rattachees: (txSql('recurring_id = ? AND date_budget BETWEEN ? AND ?').all(d.recurringId, addDays(d.prevue, -183), addDays(d.prevue, 45)) as TxRow[]).map(tx),
         };
       }
+      case 'cours_ancien':
+        return { cours: db.prepare('SELECT date, cours, source FROM price_quote WHERE instrument_id = ? ORDER BY date DESC LIMIT 12').all(d.instrumentId) };
       case 'releve_ancien':
         return { releves: db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date').all(d.accountId) };
       default:

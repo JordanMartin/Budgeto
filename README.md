@@ -6,6 +6,8 @@ V2 : catégorisation automatique (règles, puis catégorie Bourso, puis LLM sur 
 
 V3 : charges fixes. Chaque charge (loyer, électricité, abonnements…) est reconnue par un motif de libellé, comme une règle, puis rapprochée de ses opérations réelles échéance par échéance : payée, montant changé, à venir, pas encore importée ou absente. Les absences et changements de montant des 3 derniers mois remontent dans Anomalies. La détection propose les débits réguliers non suivis. Une répartition en % par personne montre ce que chacun paie, ce mois-ci et en moyenne mensuelle.
 
+Placements : sur un compte de placement (PEA, compte-titres, crypto, assurance-vie), on saisit la quantité détenue de chaque titre et ses cours à la main. La vue 360 valorise ces comptes par quantité × dernier cours + liquidités, et Anomalies signale les cours absents ou de plus de 31 jours. Pas d'achats, de ventes ni de PRU : on met la quantité à jour quand elle change. Les cours sont isolés par titre (`instrument.source_cours`) pour brancher une API plus tard.
+
 ## Démarrer en local
 
 ```bash
@@ -39,6 +41,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
   - `src/domain/rules.ts` : règles de catégorisation et recalcul idempotent des catégories (`categorize`).
   - `src/domain/llm.ts` : suggestions de catégorie par l'API Claude pour les libellés inconnus (libellés masqués, une seule demande par libellé).
   - `src/domain/recurring.ts` : charges fixes (V3) : rattachement des transactions par motif (recalculé par `reconcile`, sauf rattachement manuel), échéances et statuts, alertes, détection, répartition entre les personnes.
+  - `src/domain/placements.ts` : titres, quantités détenues, cours saisis, liquidités et valorisation des comptes de placement.
   - `src/domain/stats.ts`, `src/domain/budgets.ts`, `src/domain/splits.ts` : statistiques, budgets mensuels historisés, découpage. Tous lisent la vue SQL `ligne_budget` (une ligne par transaction, ou par part).
   - `src/auth.ts` : passkeys WebAuthn, codes de récupération, sessions. Toutes les routes métier exigent une session.
 - `web/` : React + Vite. `src/ds/` reprend le design system V1 (tokens et composants), icônes Lucide.
