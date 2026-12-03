@@ -51,7 +51,10 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
   }, [open]);
 
   useEffect(() => {
-    if (!open || query.length < 2) return setTxs([]);
+    if (!open || query.length < 2) {
+      setTxs([]);
+      return;
+    }
     let live = true;
     const t = setTimeout(() => {
       api<{ rows: Tx[] }>(`/api/transactions?q=${encodeURIComponent(query)}&pageSize=5&sort=date&dir=desc`)
@@ -120,8 +123,13 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
     return query ? out : [...out.filter((i) => i.group === 'Actions').slice(0, 2), ...out.filter((i) => i.group !== 'Actions')];
   }, [query, meta, txs, onClose, onToggleTheme]);
 
-  useEffect(() => setSel((s) => Math.min(s, Math.max(0, items.length - 1))), [items.length]);
-  useEffect(() => list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }), [sel]);
+  // Accolades : un effet ne doit rien renvoyer d'autre qu'une fonction de nettoyage (scrollIntoView peut renvoyer une promesse).
+  useEffect(() => {
+    setSel((s) => Math.min(s, Math.max(0, items.length - 1)));
+  }, [items.length]);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [sel]);
 
   if (!open) return null;
   let lastGroup = '';
