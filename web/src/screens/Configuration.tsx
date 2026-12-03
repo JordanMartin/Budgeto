@@ -1,356 +1,216 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
-import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField } from '../ds';
+import { Alert, Badge, Button, Field, Panel, SelectField } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { Modal, OptionalLinks } from '../Modal';
+import { COMMUN, personnesOf } from '../personnes';
+import { CategorisationSection } from './Categorisation';
+import type { Account } from './ComptesReglages';
 import { RecoveryCodes } from './RecoveryCodes';
+import { useSave } from './Tables';
 
 /**
- * Configuration : comptes, cartes (mode historisé), comptes externes, catégories, règles de
- * contribution et sécurité. Pas encore de maquette : composants du design system seuls.
+ * Configuration : personnes du foyer, contributions (règle automatique et règles par libellé),
+ * catégorisation et sécurité. Les comptes et cartes se règlent sur l'écran Comptes.
  */
 
-interface Account {
-  id: number; nature: 'imported' | 'external'; type: string; nom: string; institution: string | null; numero: string | null; iban: string | null;
-  motif_libelle: string | null; proprietaire: string | null; groupe_360: string; actif: number;
-}
-interface Card { id: number; nom: string; last4: string; numero_masque: string; account_id: number; compte_nom: string; motif_reglement: string | null; date_fin: string | null; derniere_operation: string | null; modes: { id: number; mode: string; date_effet: string }[] }
 interface Rule { id: number; account_id: number | null; compte_nom: string | null; motif: string; montant: number | null; contributeur: string }
-interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null }
+interface Personne { id: number; nom: string; ordre: number; usage: { comptes: number; regles: number; charges: number; transactions: number } }
+interface ContributionConfig { auto: boolean; liens: { depuis: { id: number; nom: string }; vers: { id: number; nom: string }; personne: string }[] }
 
-const TYPES = [
-  { value: 'courant', label: 'Compte courant' }, { value: 'livret', label: 'Livret' }, { value: 'pea', label: 'PEA' },
-  { value: 'assurance_vie', label: 'Assurance-vie' }, { value: 'cto', label: 'Compte-titres' }, { value: 'per', label: 'PER' },
-  { value: 'crypto', label: 'Crypto' }, { value: 'autre', label: 'Autre' },
-];
-const OWNERS = [{ value: 'Jordan', label: 'Jordan' }, { value: 'Conjointe', label: 'Conjointe' }, { value: 'Commun', label: 'Commun (partagé)' }];
-const GROUPS = [{ value: 'courant', label: 'Disponible' }, { value: 'epargne', label: 'Épargne réglementée' }, { value: 'placement', label: 'Placements' }];
-const COLORS = Array.from({ length: 8 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
-const typeLabel = (t: string) => TYPES.find((x) => x.value === t)?.label ?? t;
-const groupLabel = (g: string) => GROUPS.find((x) => x.value === g)?.label ?? g;
-const modeLabel = (m: string) => (m === 'deferred' ? 'Différé' : 'Immédiat');
-
-export function Configuration({ refreshMeta }: ScreenProps) {
+export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
+  const personnes = useApi<Personne[]>('/api/personnes');
   const accounts = useApi<Account[]>('/api/accounts');
-  const cards = useApi<Card[]>('/api/cards');
   const rules = useApi<Rule[]>('/api/contribution-rules');
-  const categories = useApi<Category[]>('/api/categories');
-  const [editAccount, setEditAccount] = useState<Partial<Account> | null>(null);
-  const [editCard, setEditCard] = useState<Card | null>(null);
-  const [editCategory, setEditCategory] = useState<Partial<Category> | null>(null);
+  const contrib = useApi<ContributionConfig>('/api/contributions/config');
+  const voir = params.get('voir');
+
+  useEffect(() => {
+    if (voir) document.getElementById(voir)?.scrollIntoView({ block: 'start' });
+  }, [voir]);
 
   const refresh = () => {
+    personnes.reload();
     accounts.reload();
-    cards.reload();
     rules.reload();
-    categories.reload();
+    contrib.reload();
     refreshMeta();
   };
   const imported = accounts.data?.filter((a) => a.nature === 'imported') ?? [];
-  const externals = accounts.data?.filter((a) => a.nature === 'external') ?? [];
-  const cats = categories.data ?? [];
+  const noms = personnes.data?.map((p) => p.nom) ?? personnesOf(meta);
 
   return (
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Configuration</h1>
-          <p className="page-sub">Comptes, cartes, catégories et règles. Chaque changement relance les rapprochements.</p>
+          <p className="page-sub">Foyer, contributions, catégorisation et sécurité. Les comptes et cartes se règlent sur l’écran Comptes.</p>
+        </div>
+        <div className="page-actions">
+          <a className="bd-btn bd-btn-secondary" href="#/comptes" style={{ textDecoration: 'none' }}>Comptes et cartes</a>
         </div>
       </header>
 
-      <Panel title="Comptes importés" subtitle="Créés à l’import d’un export Bourso" flush>
-        <SimpleTable
-          head={['Compte', 'Type', 'Propriétaire', 'Vue 360', '']}
-          empty="Aucun compte : importez un export CSV pour les créer."
-          rows={imported.map((a) => [
-            <><b>{a.nom}</b><span className="bd-tx-sub raw">{a.numero}</span></>,
-            typeLabel(a.type),
-            a.proprietaire ?? '—',
-            groupLabel(a.groupe_360),
-            <Button size="sm" variant="quiet" onClick={() => setEditAccount(a)}>Modifier</Button>,
-          ])}
-        />
-      </Panel>
+      <section id="foyer" className="stack-lg" aria-labelledby="titre-foyer">
+        <header className="config-section-head">
+          <div>
+            <h2 id="titre-foyer" className="section-title">Foyer et contributions</h2>
+            <p className="muted" style={{ margin: 0 }}>Les personnes du foyer servent de propriétaires de comptes, de contributeurs et de parts dans les charges fixes.</p>
+          </div>
+        </header>
+        <Personnes personnes={personnes.data ?? []} onChange={refresh} />
+        <Contributions config={contrib.data} rules={rules.data ?? []} accounts={imported} personnes={noms} onChange={refresh} />
+      </section>
 
-      <Panel title="Cartes" subtitle="Le mode de débit est historisé : un passage en immédiat s’applique à partir de sa date d’effet" flush>
-        <SimpleTable
-          head={['Carte', 'Compte', 'Mode de débit', '']}
-          empty="Aucune carte : elles sont proposées à la configuration lors de l’import."
-          rows={(cards.data ?? []).map((c) => [
-            <>
-              <b>{c.nom}</b>
-              <span className="bd-tx-sub raw">{c.numero_masque}</span>
-              <span className="caption" style={{ display: 'block' }}>
-                {c.date_fin ? `Expirée ou remplacée le ${formatDate(c.date_fin)}` : c.derniere_operation ? `Dernière opération le ${formatDate(c.derniere_operation)}` : 'Aucune opération'}
-              </span>
-            </>,
-            c.compte_nom,
-            <div className="stack" style={{ gap: 2 }}>
-              {c.modes.map((m) => (
-                <span key={m.id}>{modeLabel(m.mode)} <span className="caption">{m.date_effet <= '1900-12-31' ? 'depuis toujours' : `depuis le ${formatDate(m.date_effet)}`}</span></span>
-              ))}
-            </div>,
-            <Button size="sm" variant="quiet" onClick={() => setEditCard(c)}>Modifier</Button>,
-          ])}
-        />
-      </Panel>
-
-      <Panel
-        title="Comptes externes"
-        subtitle="PEA, assurance-vie, CTO… sans transactions : leur solde vient des relevés saisis"
-        actions={<Button size="sm" icon="plus" onClick={() => setEditAccount({ nature: 'external', type: 'pea', groupe_360: 'placement', proprietaire: 'Jordan' })}>Ajouter un compte externe</Button>}
-        flush
-      >
-        <SimpleTable
-          head={['Compte', 'Type', 'Reconnaissance des virements', 'Vue 360', '']}
-          empty="Aucun compte externe."
-          rows={externals.map((a) => [
-            <><b>{a.nom}</b><span className="bd-tx-sub">{a.institution ?? 'Établissement inconnu'}{a.proprietaire ? ` · ${a.proprietaire}` : ''}</span></>,
-            typeLabel(a.type),
-            a.iban || a.motif_libelle ? <span className="raw">{[a.iban, a.motif_libelle].filter(Boolean).join(' · ')}</span> : <span className="muted">Inconnue</span>,
-            groupLabel(a.groupe_360),
-            <Button size="sm" variant="quiet" onClick={() => setEditAccount(a)}>Modifier</Button>,
-          ])}
-        />
-      </Panel>
-
-      <ContributionRules rules={rules.data ?? []} accounts={imported} onChange={refresh} />
-
-      <Panel
-        title="Catégories"
-        subtitle="Deux niveaux, créées depuis les catégories Bourso rencontrées à l’import."
-        actions={<Button size="sm" icon="plus" onClick={() => setEditCategory({ parent_id: null })}>Ajouter une catégorie</Button>}
-        flush
-      >
-        <SimpleTable
-          head={['Catégorie', '']}
-          empty="Aucune catégorie : elles apparaîtront au premier import."
-          rows={cats
-            .filter((c) => c.parent_id === null)
-            .flatMap((p) => [p, ...cats.filter((c) => c.parent_id === p.id)])
-            .map((c) => {
-              const parent = cats.find((p) => p.id === c.parent_id);
-              return [
-                <span style={{ paddingLeft: parent ? 24 : 0, display: 'inline-flex' }}>
-                  <CategoryTag name={c.nom} color={c.couleur ?? parent?.couleur} />
-                </span>,
-                <Button size="sm" variant="quiet" onClick={() => setEditCategory(c)}>Modifier</Button>,
-              ];
-            })}
-        />
-      </Panel>
+      <CategorisationSection meta={meta} refreshMeta={refreshMeta} />
 
       <Security />
-
-      {editAccount ? <AccountDialog account={editAccount} onClose={() => setEditAccount(null)} onSaved={() => (setEditAccount(null), refresh())} /> : null}
-      {editCard ? <CardDialog card={editCard} accounts={imported} onClose={() => setEditCard(null)} onSaved={() => (setEditCard(null), refresh())} /> : null}
-      {editCategory ? <CategoryDialog category={editCategory} parents={cats.filter((c) => c.parent_id === null && c.id !== editCategory.id)} onClose={() => setEditCategory(null)} onSaved={() => (setEditCategory(null), refresh())} /> : null}
     </main>
   );
 }
 
-function SimpleTable({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
-  if (!rows.length) return <div className="empty"><p>{empty}</p></div>;
-  return (
-    <div className="bd-table-wrap">
-      <table className="bd-table simple-table">
-        <thead>
-          <tr>{head.map((h, i) => <th key={i} className={i === head.length - 1 && !h ? 'bd-num' : undefined}>{h}</th>)}</tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>{r.map((c, j) => <td key={j} className={j === r.length - 1 && !head[j] ? 'bd-num' : undefined}>{c}</td>)}</tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function Dialog({ title, subtitle, children, onClose }: { title: string; subtitle?: ReactNode; children: ReactNode; onClose: () => void }) {
-  return <Modal title={title} subtitle={subtitle} onClose={onClose}>{children}</Modal>;
-}
-
-function useSave(onSaved: () => void) {
-  const [error, setError] = useState<string | null>(null);
-  const run = async (fn: () => Promise<unknown>) => {
-    setError(null);
-    try {
-      await fn();
-      onSaved();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-  return { error, run };
-}
-
-function AccountDialog({ account, onClose, onSaved }: { account: Partial<Account>; onClose: () => void; onSaved: () => void }) {
-  const [a, setA] = useState(account);
-  const { error, run } = useSave(onSaved);
-  const set = (k: keyof Account, v: unknown) => setA((x) => ({ ...x, [k]: v }));
-  const isNew = !a.id;
-  const external = a.nature === 'external';
-  const save = () =>
-    run(() => {
-      const body = {
-        nom: a.nom, type: a.type, institution: a.institution, iban: a.iban, motif_libelle: a.motif_libelle, proprietaire: a.proprietaire,
-        groupe_360: a.groupe_360, actif: a.actif ?? 1,
-      };
-      return isNew ? api('/api/accounts', { body: { ...body, nature: 'external' } }) : api(`/api/accounts/${a.id}`, { method: 'PATCH', body });
-    });
-  return (
-    <Dialog title={isNew ? 'Ajouter un compte externe' : `Modifier ${a.nom}`} subtitle={a.numero ? <span className="raw">{a.numero}</span> : undefined} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
-        <div className="form-grid">
-          <Field label="Nom" value={a.nom ?? ''} onChange={(e) => set('nom', e.target.value)} className="span-2" />
-          <SelectField label="Type" value={a.type ?? 'courant'} onChange={(e) => set('type', e.target.value)} options={external ? TYPES.filter((t) => t.value !== 'courant') : TYPES.slice(0, 2)} />
-          <SelectField label="Groupe de la vue 360" value={a.groupe_360 ?? 'courant'} onChange={(e) => set('groupe_360', e.target.value)} options={GROUPS} />
-          {external ? <Field label="Établissement" value={a.institution ?? ''} onChange={(e) => set('institution', e.target.value)} /> : null}
-          <SelectField label="Propriétaire" value={a.proprietaire ?? 'Jordan'} onChange={(e) => set('proprietaire', e.target.value)} options={OWNERS} />
-          {external ? (
-            <>
-              <Field label="IBAN" value={a.iban ?? ''} onChange={(e) => set('iban', e.target.value)} hint="Facultatif" />
-              <Field label="Motif de libellé" value={a.motif_libelle ?? ''} onChange={(e) => set('motif_libelle', e.target.value)} hint="Texte présent dans le libellé des virements" />
-            </>
-          ) : null}
-        </div>
-        {!isNew ? (
-          <label className="row">
-            <input type="checkbox" checked={(a.actif ?? 1) === 1} onChange={(e) => set('actif', e.target.checked ? 1 : 0)} />
-            Afficher dans la vue 360
-          </label>
-        ) : null}
-        {error ? <Alert tone="danger" title="Compte non enregistré">{error}</Alert> : null}
-        <div className="row row-end">
-          <Button variant="quiet" onClick={onClose}>Annuler</Button>
-          <Button variant="primary" type="submit" disabled={!a.nom?.trim()}>{isNew ? 'Ajouter le compte' : 'Enregistrer le compte'}</Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
-function CardDialog({ card, accounts, onClose, onSaved }: { card: Card; accounts: Account[]; onClose: () => void; onSaved: () => void }) {
-  const [nom, setNom] = useState(card.nom);
-  const [accountId, setAccountId] = useState(String(card.account_id));
-  const [motif, setMotif] = useState(card.motif_reglement ?? '');
-  const [dateFin, setDateFin] = useState(card.date_fin ?? '');
-  const [mode, setMode] = useState(card.modes[card.modes.length - 1]?.mode === 'deferred' ? 'immediate' : 'deferred');
-  const [dateEffet, setDateEffet] = useState(todayIso());
-  const { error, run } = useSave(onSaved);
-  return (
-    <Dialog title={`Modifier ${card.nom}`} subtitle={<span className="raw">{card.numero_masque}</span>} onClose={onClose}>
-      <div className="stack-lg">
-        <form className="stack" onSubmit={(e) => (e.preventDefault(), run(() => api(`/api/cards/${card.id}`, { method: 'PATCH', body: { nom, account_id: Number(accountId), motif_reglement: motif || null, date_fin: dateFin || null } })))}>
-          <div className="form-grid">
-            <Field label="Nom" value={nom} onChange={(e) => setNom(e.target.value)} />
-            <SelectField label="Compte de rattachement" value={accountId} onChange={(e) => setAccountId(e.target.value)} options={accounts.map((a) => ({ value: a.id, label: a.nom }))} />
-            <Field
-              label="Expirée ou remplacée le"
-              type="date"
-              value={dateFin}
-              onChange={(e) => setDateFin(e.target.value)}
-              hint={card.derniere_operation ? `Dernière opération le ${formatDate(card.derniere_operation)}. Vide : carte en service.` : 'Vide : carte en service.'}
-            />
-            <Field label="Motif du libellé de règlement" value={motif} onChange={(e) => setMotif(e.target.value)} className="span-2" hint="Vide : « Relevé différé Carte …» et « Crédit Carte … » suivis des 4 derniers chiffres" />
-          </div>
-          <div className="row row-end"><Button type="submit">Enregistrer la carte</Button></div>
-        </form>
-        <div className="stack">
-          <h3 className="section-title">Mode de débit</h3>
-          {card.modes.map((m) => (
-            <div key={m.id} className="row" style={{ justifyContent: 'space-between' }}>
-              <span>{modeLabel(m.mode)} <span className="caption">{m.date_effet <= '1900-12-31' ? 'depuis toujours' : `à partir du ${formatDate(m.date_effet)}`}</span></span>
-              {card.modes.length > 1 ? <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/cards/${card.id}/modes/${m.id}`, { method: 'DELETE' }))}>Retirer</Button> : null}
-            </div>
-          ))}
-          <form className="form-grid" onSubmit={(e) => (e.preventDefault(), run(() => api(`/api/cards/${card.id}/modes`, { body: { mode, date_effet: dateEffet } })))}>
-            <SelectField label="Nouveau mode" value={mode} onChange={(e) => setMode(e.target.value)} options={[{ value: 'deferred', label: 'Différé' }, { value: 'immediate', label: 'Immédiat' }]} />
-            <Field label="À partir du" type="date" value={dateEffet} onChange={(e) => setDateEffet(e.target.value)} />
-            <div className="row row-end span-2"><Button type="submit" icon="plus">Ajouter ce changement de mode</Button></div>
-          </form>
-        </div>
-        {error ? <Alert tone="danger" title="Carte non enregistrée">{error}</Alert> : null}
-        <div className="row row-end"><Button variant="quiet" onClick={onClose}>Fermer</Button></div>
-      </div>
-    </Dialog>
-  );
-}
-
-function CategoryDialog({ category, parents, onClose, onSaved }: { category: Partial<Category>; parents: Category[]; onClose: () => void; onSaved: () => void }) {
-  const [c, setC] = useState(category);
-  const { error, run } = useSave(onSaved);
-  const isNew = !c.id;
-  const save = () =>
-    run(() => {
-      const body = { nom: c.nom, parent_id: c.parent_id || null, couleur: c.couleur || null };
-      return isNew ? api('/api/categories', { body }) : api(`/api/categories/${c.id}`, { method: 'PATCH', body });
-    });
-  return (
-    <Dialog title={isNew ? 'Ajouter une catégorie' : `Modifier ${c.nom}`} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
-        <div className="form-grid">
-          <Field label="Nom" value={c.nom ?? ''} onChange={(e) => setC({ ...c, nom: e.target.value })} />
-          <SelectField label="Catégorie parente" value={c.parent_id ?? ''} onChange={(e) => setC({ ...c, parent_id: e.target.value ? Number(e.target.value) : null })} options={[{ value: '', label: 'Aucune (niveau 1)' }, ...parents.map((p) => ({ value: p.id, label: p.nom }))]} />
-          <SelectField label="Couleur" value={c.couleur ?? ''} onChange={(e) => setC({ ...c, couleur: e.target.value })} options={[{ value: '', label: c.parent_id ? 'Celle de la parente' : 'Gris' }, ...COLORS]} />
-        </div>
-        {error ? <Alert tone="danger" title="Catégorie non enregistrée">{error}</Alert> : null}
-        <div className="row row-end">
-          <Button variant="quiet" onClick={onClose}>Annuler</Button>
-          <Button variant="primary" type="submit" disabled={!c.nom?.trim()}>{isNew ? 'Ajouter la catégorie' : 'Enregistrer la catégorie'}</Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
-function ContributionRules({ rules, accounts, onChange }: { rules: Rule[]; accounts: Account[]; onChange: () => void }) {
-  const [editing, setEditing] = useState<Partial<Rule> | null>(null);
-  const joint = accounts.find((a) => a.proprietaire && /commun/i.test(a.proprietaire)) ?? accounts[0];
+function Personnes({ personnes, onChange }: { personnes: Personne[]; onChange: () => void }) {
+  const [editing, setEditing] = useState<Partial<Personne> | null>(null);
+  const usage = (u: Personne['usage']) =>
+    [
+      u.comptes ? `${u.comptes} compte${u.comptes > 1 ? 's' : ''}` : null,
+      u.regles ? `${u.regles} règle${u.regles > 1 ? 's' : ''}` : null,
+      u.charges ? `${u.charges} charge${u.charges > 1 ? 's' : ''} fixe${u.charges > 1 ? 's' : ''}` : null,
+      u.transactions ? `${u.transactions} contribution${u.transactions > 1 ? 's' : ''}` : null,
+    ].filter(Boolean).join(' · ') || 'Pas encore utilisée';
   return (
     <Panel
-      title="Règles de contribution"
-      subtitle="Virements reçus d’un compte non suivi (ex. la conjointe vers le joint), reconnus par début de libellé"
-      actions={<Button size="sm" icon="plus" onClick={() => setEditing({ contributeur: 'Conjointe', account_id: joint?.id ?? null })}>Ajouter une règle</Button>}
+      title="Personnes du foyer"
+      subtitle={`Prénoms ou libellés libres. « ${COMMUN} » est réservé aux comptes partagés.`}
+      actions={<Button size="sm" icon="plus" onClick={() => setEditing({})}>Ajouter une personne</Button>}
     >
-      {rules.length ? (
+      {personnes.length ? (
         <div className="stack">
-          {rules.map((r) => (
-            <div key={r.id} className="row" style={{ justifyContent: 'space-between', borderBottom: '1px solid var(--line)', paddingBottom: 8 }}>
+          {personnes.map((p) => (
+            <div key={p.id} className="row config-line">
               <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                <span className="raw" style={{ color: 'var(--ink)' }}>{r.motif}…</span>
-                <span className="caption">
-                  {r.compte_nom ?? 'Tous les comptes'}{r.montant != null ? ` · montant ${formatCents(r.montant)}` : ''}
-                </span>
+                <b>{p.nom}</b>
+                <span className="caption">{usage(p.usage)}</span>
               </div>
-              <div className="row">
-                <Badge tone="brand">Contribution · {r.contributeur}</Badge>
-                <Button size="sm" variant="quiet" onClick={() => setEditing(r)}>Modifier</Button>
-              </div>
+              <Button size="sm" variant="quiet" onClick={() => setEditing(p)}>Modifier</Button>
             </div>
           ))}
         </div>
       ) : (
-        <p className="muted" style={{ margin: 0 }}>Aucune règle. Les virements entre comptes suivis (perso → joint) sont reconnus sans règle.</p>
+        <Alert tone="info" title="Aucune personne configurée">
+          Ajoutez les membres du foyer (par exemple vous et la personne avec qui vous partagez un compte commun) pour attribuer les comptes, les contributions et
+          la répartition des charges.
+        </Alert>
       )}
+      {editing ? <PersonneDialog personne={editing} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), onChange())} /> : null}
+    </Panel>
+  );
+}
+
+function PersonneDialog({ personne, onClose, onSaved }: { personne: Partial<Personne>; onClose: () => void; onSaved: () => void }) {
+  const [nom, setNom] = useState(personne.nom ?? '');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const { error, run } = useSave(onSaved);
+  const used = personne.usage ? Object.values(personne.usage).some((n) => n > 0) : false;
+  const save = () => run(() => (personne.id ? api(`/api/personnes/${personne.id}`, { method: 'PATCH', body: { nom } }) : api('/api/personnes', { body: { nom } })));
+  return (
+    <Modal
+      title={personne.id ? `Modifier ${personne.nom}` : 'Ajouter une personne'}
+      subtitle={personne.id ? 'Le nouveau nom remplace l’ancien partout : comptes, règles, contributions et charges.' : undefined}
+      onClose={onClose}
+    >
+      <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
+        <Field label="Prénom ou libellé" value={nom} onChange={(e) => setNom(e.target.value)} autoFocus maxLength={40} />
+        {error ? <Alert tone="danger" title="Personne non enregistrée">{error}</Alert> : null}
+        <div className="row row-end" style={{ flexWrap: 'wrap' }}>
+          {personne.id ? (
+            used ? (
+              <span className="caption">Utilisée : réattribuez ses comptes, règles et charges avant de la supprimer.</span>
+            ) : confirmDelete ? (
+              <Button variant="danger" onClick={() => run(() => api(`/api/personnes/${personne.id}`, { method: 'DELETE' }))}>Supprimer définitivement</Button>
+            ) : (
+              <Button variant="quiet" onClick={() => setConfirmDelete(true)}>Supprimer</Button>
+            )
+          ) : null}
+          <span style={{ flex: 1 }} />
+          <Button variant="quiet" onClick={onClose}>Annuler</Button>
+          <Button type="submit" variant="primary" disabled={!nom.trim()}>{personne.id ? 'Enregistrer' : 'Ajouter'}</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function Contributions({ config, rules, accounts, personnes, onChange }: { config: ContributionConfig | null; rules: Rule[]; accounts: Account[]; personnes: string[]; onChange: () => void }) {
+  const [editing, setEditing] = useState<Partial<Rule> | null>(null);
+  const commun = accounts.find((a) => a.proprietaire === COMMUN) ?? accounts[0];
+  const toggleAuto = async (auto: boolean) => {
+    await api('/api/contributions/config', { method: 'PATCH', body: { auto } });
+    onChange();
+  };
+  return (
+    <Panel
+      title="Règles de contribution"
+      subtitle="Comment un virement reçu sur un compte commun devient la contribution d’une personne"
+      actions={<Button size="sm" icon="plus" disabled={!personnes.length} onClick={() => setEditing({ contributeur: personnes[0] ?? '', account_id: commun?.id ?? null })}>Ajouter une règle</Button>}
+    >
+      <div className="stack">
+        <div className="config-line config-rule">
+          <div className="stack" style={{ gap: 4, minWidth: 0 }}>
+            <b>Entre comptes suivis (automatique)</b>
+            <span className="muted">
+              Un virement d’un compte appartenant à une personne vers un compte « {COMMUN} » compte comme sa contribution. Le virement inverse reste un simple transfert.
+            </span>
+            {config?.liens.length ? (
+              <ul className="config-links">
+                {config.liens.map((l) => (
+                  <li key={`${l.depuis.id}-${l.vers.id}`}>
+                    {l.depuis.nom} → {l.vers.nom} <span className="caption">contribution de {l.personne}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <span className="caption">Aucun lien pour l’instant : indiquez le propriétaire de chaque compte sur l’écran Comptes (une personne, ou « {COMMUN} »).</span>
+            )}
+          </div>
+          <label className="row" style={{ whiteSpace: 'nowrap' }}>
+            <input type="checkbox" checked={config?.auto ?? true} onChange={(e) => toggleAuto(e.target.checked)} /> Active
+          </label>
+        </div>
+        {rules.map((r) => (
+          <div key={r.id} className="row config-line">
+            <div className="stack" style={{ gap: 2, minWidth: 0 }}>
+              <span>
+                <span className="muted">Libellé commençant par </span>
+                <span className="raw raw-ink">{r.motif}</span>
+              </span>
+              <span className="caption">
+                {r.compte_nom ?? 'Tous les comptes'}{r.montant != null ? ` · montant ${formatCents(r.montant)}` : ''}
+              </span>
+            </div>
+            <div className="row">
+              <Badge tone="brand">Contribution · {r.contributeur}</Badge>
+              <Button size="sm" variant="quiet" onClick={() => setEditing(r)}>Modifier</Button>
+            </div>
+          </div>
+        ))}
+        <p className="caption" style={{ margin: 0 }}>
+          {personnes.length
+            ? 'Ajoutez une règle par libellé pour un virement venant d’un compte non suivi (par exemple celui d’une autre personne du foyer).'
+            : 'Ajoutez d’abord les personnes du foyer pour créer une règle par libellé.'}
+        </p>
+      </div>
       {editing ? (
-        <ContributionRuleDialog
-          rule={editing}
-          accounts={accounts}
-          onClose={() => setEditing(null)}
-          onSaved={() => (setEditing(null), onChange())}
-        />
+        <ContributionRuleDialog rule={editing} accounts={accounts} personnes={personnes} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), onChange())} />
       ) : null}
     </Panel>
   );
 }
 
-function ContributionRuleDialog({ rule, accounts, onClose, onSaved }: { rule: Partial<Rule>; accounts: Account[]; onClose: () => void; onSaved: () => void }) {
+function ContributionRuleDialog({ rule, accounts, personnes, onClose, onSaved }: { rule: Partial<Rule>; accounts: Account[]; personnes: string[]; onClose: () => void; onSaved: () => void }) {
   const [motif, setMotif] = useState(rule.motif ?? '');
   const [contributeur, setContributeur] = useState(rule.contributeur ?? '');
   const [accountId, setAccountId] = useState(rule.account_id != null ? String(rule.account_id) : '');
@@ -363,11 +223,16 @@ function ContributionRuleDialog({ rule, accounts, onClose, onSaved }: { rule: Pa
   const save = () =>
     run(() => (rule.id ? api(`/api/contribution-rules/${rule.id}`, { method: 'PATCH', body }) : api('/api/contribution-rules', { body })));
   return (
-    <Dialog title={rule.id ? 'Modifier la règle de contribution' : 'Nouvelle règle de contribution'} subtitle={rule.id ? undefined : 'Reconnaît un virement reçu d’un compte non suivi par le début de son libellé.'} onClose={onClose}>
+    <Modal title={rule.id ? 'Modifier la règle de contribution' : 'Nouvelle règle de contribution'} subtitle={rule.id ? undefined : 'Reconnaît un virement reçu d’un compte non suivi par le début de son libellé.'} onClose={onClose}>
       <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
-        <Field label="Le libellé brut commence par" value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="VIR Virement depuis CCP BOURSORAMA P" />
+        <Field label="Le libellé brut commence par" value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="VIR Virement depuis …" hint="Copiez le début du libellé brut tel qu’il apparaît dans les transactions." />
         <div className="form-grid">
-          <Field label="Contributeur" value={contributeur} onChange={(e) => setContributeur(e.target.value)} />
+          <SelectField
+            label="Contributeur"
+            value={contributeur}
+            onChange={(e) => setContributeur(e.target.value)}
+            options={[{ value: '', label: 'Choisir…' }, ...personnes.map((p) => ({ value: p, label: p })), ...(contributeur && !personnes.includes(contributeur) ? [{ value: contributeur, label: `${contributeur} (inconnu)` }] : [])]}
+          />
           <SelectField label="Sur le compte" value={accountId} onChange={(e) => setAccountId(e.target.value)} options={[{ value: '', label: 'Tous les comptes' }, ...accounts.map((a) => ({ value: a.id, label: a.nom }))]} />
           {showMontant ? <Field label="Montant exact" amount value={montant} onChange={(e) => setMontant(e.target.value)} hint="Vide : tous les montants." error={bad ? 'Montant illisible.' : undefined} /> : null}
         </div>
@@ -388,7 +253,7 @@ function ContributionRuleDialog({ rule, accounts, onClose, onSaved }: { rule: Pa
           </Button>
         </div>
       </form>
-    </Dialog>
+    </Modal>
   );
 }
 

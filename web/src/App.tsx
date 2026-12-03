@@ -11,19 +11,23 @@ import { Anomalies } from './screens/Anomalies';
 import { Configuration } from './screens/Configuration';
 import { Analyse } from './screens/Analyse';
 import { BudgetScreen } from './screens/Budget';
-import { Categorisation } from './screens/Categorisation';
 
-const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budget', 'comptes', 'categorisation', 'anomalies', 'configuration'] as const;
+const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budget', 'comptes', 'anomalies', 'configuration'] as const;
 export type Screen = (typeof SCREENS)[number];
 
-/** Anciens écrans fusionnés ailleurs (budgets et charges dans Budget, placements dans Comptes) : leurs liens restent valides. */
-const ALIASES: Record<string, Screen> = { budgets: 'budget', charges: 'budget', placements: 'comptes' };
+/**
+ * Anciens écrans fusionnés ailleurs (budgets et charges dans Budget, placements dans Comptes,
+ * catégorisation dans Configuration) : leurs liens restent valides.
+ */
+const ALIASES: Record<string, Screen> = { budgets: 'budget', charges: 'budget', placements: 'comptes', categorisation: 'configuration' };
 
 function readRoute(): { screen: Screen; params: URLSearchParams } {
   const [raw, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?');
   const path = ALIASES[raw] ?? raw;
   const screen = (SCREENS as readonly string[]).includes(path) ? (path as Screen) : 'accueil';
-  return { screen, params: new URLSearchParams(query) };
+  const params = new URLSearchParams(query);
+  if (raw === 'categorisation' && !params.has('voir')) params.set('voir', 'categorisation');
+  return { screen, params };
 }
 
 export function navigate(screen: Screen, params?: Record<string, string>) {
@@ -73,9 +77,8 @@ export function App() {
     { id: 'analyse', label: 'Analyse', icon: 'chart' },
     { id: 'budget', label: 'Budget', icon: 'budget' },
     { id: 'comptes', label: 'Comptes', icon: 'wallet' },
-    { id: 'categorisation', label: 'Catégorisation', icon: 'tags', count: meta?.aVerifier || undefined },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined },
-    { id: 'configuration', label: 'Configuration', icon: 'settings' },
+    { id: 'configuration', label: 'Configuration', icon: 'settings', count: meta?.aVerifier || undefined },
   ];
 
   const logout = async () => {
@@ -105,11 +108,10 @@ export function App() {
       {route.screen === 'transactions' && <Transactions key={route.params.toString()} {...props} />}
       {route.screen === 'analyse' && <Analyse {...props} />}
       {route.screen === 'budget' && <BudgetScreen key={route.params.toString()} {...props} />}
-      {route.screen === 'categorisation' && <Categorisation {...props} />}
       {route.screen === 'comptes' && <Comptes key={route.params.toString()} {...props} />}
       {route.screen === 'import' && <ImportScreen {...props} />}
       {route.screen === 'anomalies' && <Anomalies {...props} />}
-      {route.screen === 'configuration' && <Configuration {...props} />}
+      {route.screen === 'configuration' && <Configuration key={route.params.toString()} {...props} />}
     </div>
   );
 }

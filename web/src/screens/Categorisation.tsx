@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
@@ -8,6 +8,8 @@ import { Alert, Amount, Badge, Button, CategoryTag, Field, Panel, SelectField, S
 import { formatCents, formatDate, parseCents } from '../format';
 import { useApi } from '../hooks';
 import { Modal, OptionalLinks } from '../Modal';
+import { FoldContext, FoldPanel, type FoldState } from './BudgetFold';
+import { SimpleTable, useSave } from './Tables';
 
 type Op = 'contient' | 'commence' | 'egal';
 interface Rule {
@@ -42,18 +44,44 @@ interface Overview {
 
 const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction', llm: 'Suggestion validée' };
 
-export function Categorisation({ meta, refreshMeta }: ScreenProps) {
+interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null }
+const COLORS = Array.from({ length: 8 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
+
+/**
+ * Catégorisation, intégrée à l'écran Configuration : suggestions à vérifier, libellés sans catégorie,
+ * puis les listes longues (règles de catégorisation, catégories de base) repliées par défaut.
+ */
+export function CategorisationSection({ meta, refreshMeta }: Pick<ScreenProps, 'meta' | 'refreshMeta'>) {
   const overview = useApi<Overview>('/api/categorisation');
   const rules = useApi<Rule[]>('/api/rules');
+  const categories = useApi<Category[]>('/api/categories');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; title: string; text?: string } | null>(null);
   const [editing, setEditing] = useState<Partial<Rule> | null>(null);
+  const [editCategory, setEditCategory] = useState<Partial<Category> | null>(null);
+  const [opened, setOpened] = useState<Set<string>>(() => new Set());
+  const fold = useMemo<FoldState>(
+    () => ({
+      isOpen: (id) => opened.has(id),
+      toggle: (id, open) =>
+        setOpened((cur) => {
+          const next = new Set(cur);
+          if (open ?? !next.has(id)) next.add(id);
+          else next.delete(id);
+          return next;
+        }),
+    }),
+    [opened],
+  );
 
   const refresh = () => {
     overview.reload();
     rules.reload();
+    categories.reload();
     refreshMeta();
   };
+  const cats = categories.data ?? [];
+  const parents = cats.filter((x) => x.parent_id === null);
 
   const runLlm = async () => {
     setBusy(true);
@@ -77,13 +105,13 @@ export function Categorisation({ meta, refreshMeta }: ScreenProps) {
   const total = Object.values(c).reduce((s, n) => s + n, 0);
 
   return (
-    <main className="main">
-      <header className="page-head">
-        <div className="page-head-text">
-          <h1 className="page-title">Catégorisation</h1>
-          <p className="page-sub">Règles d'abord, puis catégorie Bourso, puis suggestion du LLM pour les libellés inconnus. Une correction devient une règle.</p>
+    <section id="categorisation" className="stack-lg" aria-labelledby="titre-categorisation">
+      <header className="config-section-head">
+        <div>
+          <h2 id="titre-categorisation" className="section-title">Catégorisation</h2>
+          <p className="muted" style={{ margin: 0 }}>Règles d'abord, puis catégorie de la banque, puis suggestion du LLM pour les libellés inconnus. Une correction devient une règle.</p>
         </div>
-        <div className="page-actions">
+        <div className="row">
           <Button icon="plus" onClick={() => setEditing({ priorite: 0, actif: true, conditions: { libelle: { op: 'contient', valeur: '' } }, actions: { categoryId: 0 } })}>
             Nouvelle règle
           </Button>
@@ -95,6 +123,7 @@ export function Categorisation({ meta, refreshMeta }: ScreenProps) {
         </div>
       </header>
 
+      <FoldContext.Provider value={fold}>
       {overview.data && !overview.data.llm ? (
         <Alert tone="info" title="Suggestions par LLM désactivées">
           Définissez <code>ANTHROPIC_API_KEY</code> sur le service API pour proposer une catégorie aux libellés inconnus. Seuls les libellés bruts, numéros masqués, et le
@@ -109,7 +138,7 @@ export function Categorisation({ meta, refreshMeta }: ScreenProps) {
 
       <div className="stats stats-5">
         <Stat label="Par règle" value={<span className="amount-lg">{c.rule ?? 0}</span>} hint={pct(c.rule, total)} />
-        <Stat label="Catégorie Bourso" value={<span className="amount-lg">{c.bourso ?? 0}</span>} hint={pct(c.bourso, total)} />
+        <Stat label="Catégorie de la banque" value={<span className="amount-lg">{c.bourso ?? 0}</span>} hint={pct(c.bourso, total)} />
         <Stat label="Choisies à la main" value={<span className="amount-lg">{c.manual ?? 0}</span>} hint={pct(c.manual, total)} />
         <Stat label="Suggérées, à vérifier" value={<span className="amount-lg">{c.llm ?? 0}</span>} hint={pct(c.llm, total)} />
         <Stat label="Sans catégorie" value={<span className="amount-lg">{c.aucune ?? 0}</span>} hint={pct(c.aucune, total)} />
@@ -143,7 +172,14 @@ export function Categorisation({ meta, refreshMeta }: ScreenProps) {
         )}
       </Panel>
 
-      <Panel title="Règles" subtitle="Appliquées dans l'ordre de priorité, la plus haute d'abord ; à priorité égale, la plus ancienne." flush>
+      <FoldPanel
+        id="regles"
+        title="Règles de catégorisation"
+        subtitle="Appliquées dans l'ordre de priorité, la plus haute d'abord ; à priorité égale, la plus ancienne."
+        detailLabel="Voir les règles"
+        foldable={!!rules.data?.length}
+        summary={<RulesSummary rules={rules.data ?? []} />}
+      >
         {rules.data?.length ? (
           <div className="bd-table-wrap">
             <table className="bd-table simple-table">
@@ -209,8 +245,84 @@ export function Categorisation({ meta, refreshMeta }: ScreenProps) {
             <p>Aucune règle. Corrigez la catégorie d'une transaction ou classez un libellé ci-dessus pour en créer une.</p>
           </div>
         )}
-      </Panel>
-    </main>
+      </FoldPanel>
+
+      <FoldPanel
+        id="categories"
+        title="Catégories de base"
+        subtitle="Deux niveaux, créées depuis les catégories de la banque rencontrées à l’import."
+        actions={<Button size="sm" icon="plus" onClick={() => setEditCategory({ parent_id: null })}>Ajouter une catégorie</Button>}
+        detailLabel="Voir les catégories"
+        foldable={cats.length > 0}
+        summary={
+          <p className="fold-line">
+            {parents.length} catégorie{parents.length > 1 ? 's' : ''} principale{parents.length > 1 ? 's' : ''} et {cats.length - parents.length} sous-catégorie{cats.length - parents.length > 1 ? 's' : ''}
+            {parents.length ? ' : ' + parents.slice(0, 6).map((p) => p.nom).join(', ') + (parents.length > 6 ? '…' : '') : ''}
+          </p>
+        }
+      >
+        <SimpleTable
+          head={['Catégorie', '']}
+          empty="Aucune catégorie : elles apparaîtront au premier import."
+          rows={parents
+            .flatMap((p) => [p, ...cats.filter((x) => x.parent_id === p.id)])
+            .map((x) => {
+              const parent = cats.find((p) => p.id === x.parent_id);
+              return [
+                <span style={{ paddingLeft: parent ? 24 : 0, display: 'inline-flex' }}>
+                  <CategoryTag name={x.nom} color={x.couleur ?? parent?.couleur} />
+                </span>,
+                <Button size="sm" variant="quiet" onClick={() => setEditCategory(x)}>Modifier</Button>,
+              ];
+            })}
+        />
+      </FoldPanel>
+      {editCategory ? (
+        <CategoryDialog category={editCategory} parents={parents.filter((p) => p.id !== editCategory.id)} onClose={() => setEditCategory(null)} onSaved={() => (setEditCategory(null), refresh())} />
+      ) : null}
+      </FoldContext.Provider>
+    </section>
+  );
+}
+
+/** Vue repliée des règles : combien, et d'où elles viennent. */
+function RulesSummary({ rules }: { rules: Rule[] }) {
+  const actives = rules.filter((r) => r.actif).length;
+  const by = (o: Rule['origine']) => rules.filter((r) => r.origine === o).length;
+  const parts = (['manual', 'correction', 'llm'] as const).filter((o) => by(o)).map((o) => `${by(o)} ${ORIGINES[o].toLowerCase()}`);
+  return (
+    <p className="fold-line">
+      {rules.length} règle{rules.length > 1 ? 's' : ''}
+      {actives < rules.length ? `, dont ${rules.length - actives} désactivée${rules.length - actives > 1 ? 's' : ''}` : ''}
+      {parts.length ? ` · ${parts.join(' · ')}` : ''}
+    </p>
+  );
+}
+
+function CategoryDialog({ category, parents, onClose, onSaved }: { category: Partial<Category>; parents: Category[]; onClose: () => void; onSaved: () => void }) {
+  const [c, setC] = useState(category);
+  const { error, run } = useSave(onSaved);
+  const isNew = !c.id;
+  const save = () =>
+    run(() => {
+      const body = { nom: c.nom, parent_id: c.parent_id || null, couleur: c.couleur || null };
+      return isNew ? api('/api/categories', { body }) : api(`/api/categories/${c.id}`, { method: 'PATCH', body });
+    });
+  return (
+    <Modal title={isNew ? 'Ajouter une catégorie' : `Modifier ${c.nom}`} onClose={onClose}>
+      <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
+        <div className="form-grid">
+          <Field label="Nom" value={c.nom ?? ''} onChange={(e) => setC({ ...c, nom: e.target.value })} />
+          <SelectField label="Catégorie parente" value={c.parent_id ?? ''} onChange={(e) => setC({ ...c, parent_id: e.target.value ? Number(e.target.value) : null })} options={[{ value: '', label: 'Aucune (niveau 1)' }, ...parents.map((p) => ({ value: p.id, label: p.nom }))]} />
+          <SelectField label="Couleur" value={c.couleur ?? ''} onChange={(e) => setC({ ...c, couleur: e.target.value })} options={[{ value: '', label: c.parent_id ? 'Celle de la parente' : 'Gris' }, ...COLORS]} />
+        </div>
+        {error ? <Alert tone="danger" title="Catégorie non enregistrée">{error}</Alert> : null}
+        <div className="row row-end">
+          <Button variant="quiet" onClick={onClose}>Annuler</Button>
+          <Button variant="primary" type="submit" disabled={!c.nom?.trim()}>{isNew ? 'Ajouter la catégorie' : 'Enregistrer la catégorie'}</Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

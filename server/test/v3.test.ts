@@ -42,7 +42,7 @@ function lignes(): Line[] {
 
 function setup() {
   const db = memoryDb();
-  const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Jordan' });
+  const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Alex' });
   createCard(db, acc, '4810********9211', 'immediate');
   commitImport(db, [{ name: 'perso.csv', content: csvBrut(lignes()) }]);
   return { db, acc };
@@ -65,18 +65,18 @@ describe('outils des charges fixes', () => {
   });
 
   it('répartit un montant au centime près', () => {
-    expect(splitAmount(1001, { Jordan: 50, Conjointe: 50 }).reduce((s, p) => s + p.montant, 0)).toBe(1001);
-    expect(splitAmount(10000, { Jordan: 70, Conjointe: 30 })).toEqual([
-      { personne: 'Jordan', montant: 7000 },
-      { personne: 'Conjointe', montant: 3000 },
+    expect(splitAmount(1001, { Alex: 50, Sam: 50 }).reduce((s, p) => s + p.montant, 0)).toBe(1001);
+    expect(splitAmount(10000, { Alex: 70, Sam: 30 })).toEqual([
+      { personne: 'Alex', montant: 7000 },
+      { personne: 'Sam', montant: 3000 },
     ]);
     expect(splitAmount(500, null)).toEqual([{ personne: null, montant: 500 }]);
   });
 
   it('refuse une répartition qui ne fait pas 100 %', () => {
     const base = { nom: 'EDF', libelle_valeur: 'EDF', account_id: 1 };
-    expect(validateRecurring({ ...base, repartition: { Jordan: 70, Conjointe: 20 } })).toMatch(/90 %/);
-    expect(validateRecurring({ ...base, repartition: { Jordan: 70, Conjointe: 30 } })).toBeNull();
+    expect(validateRecurring({ ...base, repartition: { Alex: 70, Sam: 20 } })).toMatch(/90 %/);
+    expect(validateRecurring({ ...base, repartition: { Alex: 70, Sam: 30 } })).toBeNull();
     expect(validateRecurring({ nom: 'EDF', account_id: 1 })).toMatch(/Motif/);
     expect(validateRecurring({ nom: 'Mutuelle', account_id: null })).toMatch(/externe/);
     expect(validateRecurring({ nom: 'Mutuelle', account_id: null, montant_attendu: 4500 })).toBeNull();
@@ -89,8 +89,8 @@ describe('schéma', () => {
     const db = memoryDb();
     db.exec('ALTER TABLE recurring DROP COLUMN repartition; ALTER TABLE recurring DROP COLUMN tolerance');
     migrate(db);
-    const id = createRecurring(db, { nom: 'EDF', libelle_valeur: 'EDF', tolerance: 300, repartition: { Jordan: 100 } });
-    expect(db.prepare('SELECT tolerance, repartition FROM recurring WHERE id = ?').get(id)).toEqual({ tolerance: 300, repartition: '{"Jordan":100}' });
+    const id = createRecurring(db, { nom: 'EDF', libelle_valeur: 'EDF', tolerance: 300, repartition: { Alex: 100 } });
+    expect(db.prepare('SELECT tolerance, repartition FROM recurring WHERE id = ?').get(id)).toEqual({ tolerance: 300, repartition: '{"Alex":100}' });
   });
 });
 
@@ -184,29 +184,29 @@ describe('rapprochement des charges fixes', () => {
 
   it("compte une charge externe pour son montant attendu, sans rapprochement ni alerte", () => {
     const { db } = setup();
-    const id = createRecurring(db, { nom: 'Mutuelle (compte de la conjointe)', account_id: null, libelle_valeur: 'EDF', montant_attendu: 4500, mois_debut: '2026-09', repartition: { Conjointe: 100 } });
+    const id = createRecurring(db, { nom: 'Mutuelle (compte de Sam)', account_id: null, libelle_valeur: 'EDF', montant_attendu: 4500, mois_debut: '2026-09', repartition: { Sam: 100 } });
     expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE recurring_id = ?').pluck().get(id)).toBe(0);
     const o = recurringOverview(db, '2026-11', '2026-11-30');
     expect(o.charges.find((c) => c.id === id)!.echeance).toMatchObject({ statut: 'externe', transaction: null });
-    expect(o.personnes.find((p) => p.personne === 'Conjointe')).toMatchObject({ mois: 4500, mensuel: 4500 });
+    expect(o.personnes.find((p) => p.personne === 'Sam')).toMatchObject({ mois: 4500, mensuel: 4500 });
     expect(anomalies(db, '2026-11-30').filter((a) => a.kind.startsWith('charge_'))).toEqual([]);
   });
 
   it('montre ce que chaque personne paie', () => {
     const { db, acc } = setup();
-    createRecurring(db, { account_id: acc, nom: 'Électricité', libelle_valeur: 'EDF CLIENTS', montant_attendu: 8000, repartition: { Jordan: 50, Conjointe: 50 } });
-    createRecurring(db, { account_id: acc, nom: 'Netflix', libelle_valeur: 'NETFLIX', repartition: { Jordan: 100 } });
-    createRecurring(db, { account_id: acc, nom: 'Assurance', libelle_valeur: 'MAIF', periodicite: 'trimestriel', montant_attendu: 12000, repartition: { Jordan: 70, Conjointe: 30 } });
+    createRecurring(db, { account_id: acc, nom: 'Électricité', libelle_valeur: 'EDF CLIENTS', montant_attendu: 8000, repartition: { Alex: 50, Sam: 50 } });
+    createRecurring(db, { account_id: acc, nom: 'Netflix', libelle_valeur: 'NETFLIX', repartition: { Alex: 100 } });
+    createRecurring(db, { account_id: acc, nom: 'Assurance', libelle_valeur: 'MAIF', periodicite: 'trimestriel', montant_attendu: 12000, repartition: { Alex: 70, Sam: 30 } });
     createRecurring(db, { account_id: acc, nom: 'Box', libelle_valeur: 'FREEBOX' });
     const o = recurringOverview(db, '2026-11', '2026-11-30');
     const p = Object.fromEntries(o.personnes.map((x) => [x.personne ?? 'non réparti', x]));
     // Novembre : EDF payé 95 €, Netflix 13,99 €, box 39,99 € ; pas d'échéance d'assurance.
-    expect(p.Jordan.mois).toBe(4750 + 1399);
-    expect(p.Conjointe.mois).toBe(4750);
+    expect(p.Alex.mois).toBe(4750 + 1399);
+    expect(p.Sam.mois).toBe(4750);
     expect(p['non réparti'].mois).toBe(3999);
     // Moyenne mensuelle : EDF 80 € attendu, Netflix 13,99 €, assurance 40 €/mois, box 39,99 €.
-    expect(p.Jordan.mensuel).toBe(4000 + 1399 + 2800);
-    expect(p.Conjointe.mensuel).toBe(4000 + 1200);
+    expect(p.Alex.mensuel).toBe(4000 + 1399 + 2800);
+    expect(p.Sam.mensuel).toBe(4000 + 1200);
     expect(o.total).toMatchObject({ attendu: 9500 + 1399 + 3999, paye: 9500 + 1399 + 3999, aVenir: 0, alertes: 1 });
   });
 });

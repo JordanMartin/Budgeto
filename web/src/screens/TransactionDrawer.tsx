@@ -239,13 +239,18 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
           ) : null}
           <SelectField label="Type" options={TYPE_OPTIONS} value={type} onChange={(e) => setType(e.target.value as Tx['type'] | 'auto')} hint="« Automatique » laisse les rapprochements décider." />
           {type === 'contribution' ? (
-            <Field label="Contributeur" list="contributeurs" value={contributeur} onChange={(e) => setContributeur(e.target.value)} />
+            <SelectField
+              label="Contributeur"
+              value={contributeur}
+              onChange={(e) => setContributeur(e.target.value)}
+              options={[
+                { value: '', label: 'Aucun' },
+                ...(meta?.personnes ?? []).map((c) => ({ value: c, label: c })),
+                ...(contributeur && !(meta?.personnes ?? []).includes(contributeur) ? [{ value: contributeur, label: `${contributeur} (inconnu)` }] : []),
+              ]}
+              hint={meta?.personnes.length ? undefined : 'Ajoutez les personnes du foyer dans Configuration'}
+            />
           ) : null}
-          <datalist id="contributeurs">
-            {(meta?.contributeurs ?? []).map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
           {tx.montant < 0 && (meta?.charges.length || tx.recurring_id) ? (
             <SelectField
               label="Charge fixe"

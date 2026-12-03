@@ -4,6 +4,7 @@ import type { ScreenProps } from '../App';
 import { Alert, Badge, Button, Dropzone, Field, Panel, SelectField, Stat } from '../ds';
 import { formatDate } from '../format';
 import { useApi } from '../hooks';
+import { COMMUN, ownerOptions, personnesOf } from '../personnes';
 
 interface Preview {
   fichiers: {
@@ -237,8 +238,6 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
   );
 }
 
-const OWNERS = [{ value: 'Jordan', label: 'Jordan' }, { value: 'Conjointe', label: 'Conjointe' }, { value: 'Commun', label: 'Commun (partagé)' }];
-
 const ACCOUNT_TYPES = [
   { value: 'courant', label: 'Compte courant' },
   { value: 'livret', label: 'Livret' },
@@ -262,7 +261,9 @@ function ConfigureDialog({
     isAccount ? (joint ? 'Compte joint' : guessLivret ? titleCase(target.item.libelleCompte) : 'Compte perso') : `Carte … ${target.item.last4}`,
   );
   const [type, setType] = useState(guessLivret ? 'livret' : 'courant');
-  const [proprietaire, setProprietaire] = useState(joint ? 'Commun' : 'Jordan');
+  const personnes = personnesOf(meta);
+  // Un compte joint est commun ; un autre compte revient à la seule personne du foyer s'il n'y en a qu'une.
+  const [proprietaire, setProprietaire] = useState(joint ? COMMUN : personnes.length === 1 ? personnes[0] : '');
   const [accountId, setAccountId] = useState(target.kind === 'card' ? String(target.item.parentAccountId ?? '') : '');
   const [mode, setMode] = useState('deferred');
   const [dateEffet, setDateEffet] = useState('');
@@ -276,7 +277,7 @@ function ConfigureDialog({
         await api('/api/accounts', {
           body: {
             nature: 'imported', nom, type, numero: target.item.numero, libelle_compte: target.item.libelleCompte, institution: 'BoursoBank',
-            groupe_360: type === 'livret' ? 'epargne' : 'courant', proprietaire,
+            groupe_360: type === 'livret' ? 'epargne' : 'courant', proprietaire: proprietaire || null,
           },
         });
       } else {
@@ -303,7 +304,7 @@ function ConfigureDialog({
             {target.kind === 'account' ? (
               <div className="form-grid">
                 <SelectField label="Type" value={type} onChange={(e) => setType(e.target.value)} options={ACCOUNT_TYPES} />
-                <SelectField label="Propriétaire" value={proprietaire} onChange={(e) => setProprietaire(e.target.value)} options={OWNERS} hint="« Commun » pour un compte partagé, comme le joint" />
+                <SelectField label="Propriétaire" value={proprietaire} onChange={(e) => setProprietaire(e.target.value)} options={ownerOptions(personnes)} hint={personnes.length ? '« Commun » pour un compte partagé, comme le joint' : 'Ajoutez les personnes du foyer dans Configuration'} />
               </div>
             ) : (
               <div className="form-grid">
