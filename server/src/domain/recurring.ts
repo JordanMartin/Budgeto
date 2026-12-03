@@ -17,7 +17,18 @@ import { addMonths, monthEnd } from './stats.js';
  * Une charge sans compte est « externe » : payée depuis un compte non suivi, elle n'a pas de transactions
  * à rapprocher et compte pour son montant attendu.
  * La répartition indique la part (en %) de chaque personne, pour voir ce que chacun paie.
+ *
+ * Revenus fixes : le même modèle au crédit (`sens = 'credit'`). Un revenu fixe reconnaît les crédits
+ * qui comptent comme revenus dans les statistiques (REVENU_SQL) : ni transfert interne, ni règlement ou
+ * avoir carte, ni contribution qui est l'arrivée d'un virement depuis un compte suivi (l'argent est déjà
+ * compté à son départ, sur le compte de la personne). Une contribution venant d'un compte non suivi est
+ * en revanche un revenu du foyer suivi, et peut donc être un revenu fixe.
  */
+
+export const SENS = ['debit', 'credit'] as const;
+export type Sens = (typeof SENS)[number];
+/** Signe d'un montant d'opération pour un élément de ce sens : un débit compte en positif pour une charge. */
+const signOf = (sens: Sens) => (sens === 'credit' ? 1 : -1);
 
 export const PERIODICITES = { mensuel: 1, trimestriel: 3, semestriel: 6, annuel: 12 } as const;
 export type Periodicite = keyof typeof PERIODICITES;
@@ -47,6 +58,7 @@ export interface Recurring {
   actif: boolean;
   repartition: Repartition | null;
   note: string | null;
+  sens: Sens;
 }
 
 interface RecurringRow extends Omit<Recurring, 'actif' | 'repartition'> {
@@ -58,6 +70,7 @@ const toRecurring = (r: RecurringRow): Recurring => ({
   ...r,
   periodicite: (r.periodicite in PERIODICITES ? r.periodicite : 'mensuel') as Periodicite,
   actif: !!r.actif,
+  sens: r.sens === 'credit' ? 'credit' : 'debit',
   repartition: r.repartition ? (JSON.parse(r.repartition) as Repartition) : null,
 });
 
@@ -89,6 +102,7 @@ export interface RecurringInput {
   actif?: boolean;
   repartition?: Repartition | null;
   note?: string | null;
+  sens?: Sens;
 }
 
 const YM = /^\d{4}-\d{2}$/;
@@ -107,9 +121,11 @@ export function cleanRepartition(r: Repartition | null | undefined): Repartition
 
 export function validateRecurring(v: RecurringInput): string | null {
   if (!v.nom?.trim()) return 'Nom obligatoire.';
+  if (v.sens != null && !SENS.includes(v.sens)) return 'Sens inconnu (debit ou credit).';
+  const quoi = v.sens === 'credit' ? 'un revenu externe' : 'une charge externe';
   if (v.account_id == null) {
-    if (v.montant_attendu == null) return 'Montant attendu obligatoire pour une charge externe (compte non suivi).';
-  } else if (!v.libelle_valeur?.trim()) return 'Motif de libellé obligatoire : il reconnaît les transactions de la charge.';
+    if (v.montant_attendu == null) return `Montant attendu obligatoire pour ${quoi} (compte non suivi).`;
+  } else if (!v.libelle_valeur?.trim()) return `Motif de libellé obligatoire : il reconnaît les transactions ${v.sens === 'credit' ? 'du revenu' : 'de la charge'}.`;
   if (v.libelle_op && !['contient', 'commence', 'egal'].includes(v.libelle_op)) return 'Opérateur de libellé inconnu.';
   if (v.periodicite && !(v.periodicite in PERIODICITES)) return 'Périodicité inconnue.';
   if (v.jour != null && (!Number.isInteger(v.jour) || v.jour < 1 || v.jour > 31)) return 'Le jour est entre 1 et 31.';
@@ -130,7 +146,7 @@ export function validateRecurring(v: RecurringInput): string | null {
   return null;
 }
 
-const COLUMNS = ['nom', 'libelle_op', 'libelle_valeur', 'account_id', 'category_id', 'montant_attendu', 'tolerance', 'jour', 'periodicite', 'mois_debut', 'mois_fin', 'actif', 'repartition', 'note'] as const;
+const COLUMNS = ['nom', 'libelle_op', 'libelle_valeur', 'account_id', 'category_id', 'montant_attendu', 'tolerance', 'jour', 'periodicite', 'mois_debut', 'mois_fin', 'actif', 'repartition', 'note', 'sens'] as const;
 
 function toRow(v: RecurringInput): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -138,6 +154,7 @@ function toRow(v: RecurringInput): Record<string, unknown> {
     if (!(k in v)) continue;
     const x = (v as Record<string, unknown>)[k];
     if (k === 'actif') out[k] = x === false ? 0 : 1;
+    else if (k === 'sens') out[k] = x === 'credit' ? 'credit' : 'debit';
     else if (k === 'repartition') out[k] = cleanRepartition(x as Repartition) ? JSON.stringify(cleanRepartition(x as Repartition)) : null;
     else if (k === 'montant_attendu' || k === 'tolerance') out[k] = x == null || x === '' ? null : Math.abs(Math.round(Number(x)));
     else if (typeof x === 'string') out[k] = x.trim() || null;
@@ -180,13 +197,27 @@ export interface RecurringTarget {
   montant: number;
   account_id: number;
   type: string;
+  card_id?: number | null;
+  /** 1 si l'opération est l'arrivée d'un transfert entre comptes suivis (transfer_link.tx_in_id). */
+  lie?: number;
 }
 
-/** Une charge fixe est un débit non neutre (ni règlement carte, ni transfert interne) qui correspond au motif. */
-export function recurringMatches(r: Pick<Recurring, 'libelle_op' | 'libelle_valeur' | 'account_id'>, t: RecurringTarget): boolean {
-  // Charge externe (compte non suivi) : aucune transaction à rattacher.
+/** Requête des cibles de rapprochement : colonnes de RecurringTarget (alias t). */
+const TARGET_SQL = `t.libelle_brut, t.montant, t.account_id, t.type, t.card_id,
+  EXISTS (SELECT 1 FROM transfer_link tl WHERE tl.tx_in_id = t.id) AS lie`;
+
+/**
+ * Une charge fixe est un débit non neutre (ni règlement carte, ni transfert interne) qui correspond au motif.
+ * Un revenu fixe est un crédit qui compte comme revenu : ni neutre, ni opération carte, ni contribution
+ * arrivée d'un compte suivi.
+ */
+export function recurringMatches(r: Pick<Recurring, 'libelle_op' | 'libelle_valeur' | 'account_id'> & { sens?: Sens }, t: RecurringTarget): boolean {
+  // Élément externe (compte non suivi) : aucune transaction à rattacher.
   if (r.account_id == null || !r.libelle_valeur?.trim()) return false;
-  if (t.montant >= 0 || t.type === 'transfert_interne' || t.type === 'reglement_carte') return false;
+  if (t.type === 'transfert_interne' || t.type === 'reglement_carte') return false;
+  if (r.sens === 'credit') {
+    if (t.montant <= 0 || t.card_id != null || (t.type === 'contribution' && t.lie)) return false;
+  } else if (t.montant >= 0) return false;
   return ruleMatches({ libelle: { op: r.libelle_op, valeur: r.libelle_valeur }, accountId: r.account_id ?? undefined }, t);
 }
 
@@ -194,7 +225,7 @@ export function recurringMatches(r: Pick<Recurring, 'libelle_op' | 'libelle_vale
 export function matchRecurring(db: DB): void {
   const charges = listRecurring(db).filter((r) => r.libelle_valeur);
   const txs = db
-    .prepare('SELECT id, libelle_brut, montant, account_id, type, recurring_id FROM "transaction" WHERE recurring_manuel = 0')
+    .prepare(`SELECT t.id, t.recurring_id, ${TARGET_SQL} FROM "transaction" t WHERE t.recurring_manuel = 0`)
     .all() as (RecurringTarget & { id: number; recurring_id: number | null })[];
   const set = db.prepare('UPDATE "transaction" SET recurring_id = ? WHERE id = ?');
   db.transaction(() => {
@@ -208,16 +239,17 @@ export function matchRecurring(db: DB): void {
 }
 
 /** Transactions que reconnaîtrait un motif (aperçu dans le formulaire). */
-export function previewRecurring(db: DB, r: Pick<Recurring, 'libelle_op' | 'libelle_valeur' | 'account_id'>, excludeId?: number) {
+export function previewRecurring(db: DB, r: Pick<Recurring, 'libelle_op' | 'libelle_valeur' | 'account_id'> & { sens?: Sens }, excludeId?: number) {
+  const sign = signOf(r.sens ?? 'debit');
   const txs = db
     .prepare(
-      `SELECT t.id, t.libelle_brut, t.montant, t.account_id, t.type, t.date_budget, t.category_id, t.recurring_id, t.recurring_manuel, a.nom AS compte, a.proprietaire
+      `SELECT t.id, ${TARGET_SQL}, t.date_budget, t.category_id, t.recurring_id, t.recurring_manuel, a.nom AS compte, a.proprietaire
        FROM "transaction" t JOIN account a ON a.id = t.account_id ORDER BY t.date_budget DESC, t.id DESC`,
     )
     .all() as (RecurringTarget & { id: number; date_budget: string; category_id: number | null; recurring_id: number | null; recurring_manuel: number; compte: string; proprietaire: string | null })[];
   const hits = txs.filter((t) => recurringMatches(r, t));
   const autres = hits.filter((t) => t.recurring_id != null && t.recurring_id !== excludeId).length;
-  const montants = hits.slice(0, 6).map((t) => -t.montant).sort((a, b) => a - b);
+  const montants = hits.slice(0, 6).map((t) => sign * t.montant).sort((a, b) => a - b);
   return {
     total: hits.length,
     /** Transactions déjà rattachées à une autre charge. */
@@ -242,7 +274,7 @@ export interface Echeance {
   prevue: string;
   statut: Statut;
   transaction: { id: number; date: string; montant: number; libelle: string } | null;
-  /** Montant réellement payé (centimes positifs) si la transaction est trouvée. */
+  /** Montant réellement payé (charge) ou reçu (revenu), en centimes positifs, si la transaction est trouvée. */
   paye: number | null;
   /** Écart avec le montant attendu (payé − attendu), si les deux sont connus. */
   ecart: number | null;
@@ -356,7 +388,7 @@ export function schedule(r: Recurring, linked: LinkedTx[], from: string, to: str
     if (m < from) continue;
     let statut: Statut;
     let ecart: number | null = null;
-    const paye = best ? -best.montant : null;
+    const paye = best ? signOf(r.sens) * best.montant : null;
     if (r.account_id == null) statut = 'externe';
     else if (best) {
       ecart = r.montant_attendu != null ? paye! - r.montant_attendu : null;
@@ -408,7 +440,8 @@ export function splitAmount(cents: number, repartition: Repartition | null): { p
 // Vue du mois
 // ---------------------------------------------------------------------------
 
-export function recurringOverview(db: DB, mois: string, ref = today()) {
+/** Vue du mois des charges fixes (sens « debit », par défaut) ou des revenus fixes (« credit »). */
+export function recurringOverview(db: DB, mois: string, ref = today(), sens: Sens = 'debit') {
   const ctx = context(db, ref);
   const linked = linkedByCharge(db);
   const cats = new Map(
@@ -417,13 +450,13 @@ export function recurringOverview(db: DB, mois: string, ref = today()) {
     }[]).map((c) => [c.id, c]),
   );
   const comptes = new Map((db.prepare('SELECT id, nom FROM account').all() as { id: number; nom: string }[]).map((a) => [a.id, a.nom]));
-  const charges = listRecurring(db).map((r) => {
+  const charges = listRecurring(db).filter((r) => r.sens === sens).map((r) => {
     const txs = linked.get(r.id) ?? [];
     const jourDefaut = medianDay(txs.slice(-12).map((t) => Number(t.date_budget.slice(8, 10))));
     const historique = schedule(r, txs, addMonths(mois, -11), mois, ctx, jourDefaut).reverse();
     const echeance = historique.find((e) => e.mois === mois) ?? null;
     const step = PERIODICITES[r.periodicite];
-    const dernier = txs.length ? -txs[txs.length - 1].montant : null;
+    const dernier = txs.length ? signOf(r.sens) * txs[txs.length - 1].montant : null;
     // Montant de référence : attendu, sinon le dernier payé.
     const reference = r.montant_attendu ?? dernier ?? 0;
     const c = r.category_id != null ? cats.get(r.category_id) : undefined;
@@ -472,6 +505,7 @@ export function recurringOverview(db: DB, mois: string, ref = today()) {
   };
   return {
     mois,
+    sens,
     charges,
     total,
     personnes: [...personnes.values()].sort((a, b) => (a.personne == null ? 1 : b.personne == null ? -1 : a.personne.localeCompare(b.personne, 'fr'))),
@@ -485,6 +519,7 @@ export function recurringOverview(db: DB, mois: string, ref = today()) {
 export interface RecurringAlert {
   recurringId: number;
   nom: string;
+  sens: Sens;
   statut: 'absente' | 'montant_different';
   echeance: Echeance;
   attendu: number | null;
@@ -504,7 +539,7 @@ export function recurringAlerts(db: DB, ref = today()): RecurringAlert[] {
     const jourDefaut = medianDay(txs.slice(-12).map((t) => Number(t.date_budget.slice(8, 10))));
     for (const e of schedule(r, txs, from, to, ctx, jourDefaut))
       if (e.statut === 'absente' || e.statut === 'montant_different')
-        out.push({ recurringId: r.id, nom: r.nom, statut: e.statut, echeance: e, attendu: r.montant_attendu, accountId: r.account_id });
+        out.push({ recurringId: r.id, nom: r.nom, sens: r.sens, statut: e.statut, echeance: e, attendu: r.montant_attendu, accountId: r.account_id });
   }
   return out;
 }
@@ -530,15 +565,22 @@ export interface Detected {
   categoryId: number | null;
   tolerance: number;
   exemple: string;
+  sens: Sens;
 }
 
 const titleCase = (s: string) => s.toLowerCase().replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase());
 
+/** Clé d'un élément détecté : compte et motif, préfixée par « + » pour un revenu. */
+const detectKey = (sens: Sens, accountId: number, motif: string) => `${sens === 'credit' ? '+' : ''}${accountId}|${motif}`;
+
 /**
  * Propose des charges fixes à partir des débits non rattachés des 14 derniers mois : même compte et même
  * motif de libellé, au plus une fois par période, à jour presque fixe ou à montant constant, encore présents récemment.
+ * Avec `sens = 'credit'`, propose de la même façon des revenus fixes à partir des crédits qui comptent comme
+ * revenus (hors opérations carte et contributions venant d'un compte suivi).
  */
-export function detectRecurring(db: DB): Detected[] {
+export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
+  const sign = signOf(sens);
   const last = db.prepare('SELECT MAX(date_budget) FROM "transaction"').pluck().get() as string | null;
   if (!last) return [];
   const since = `${addMonths(last.slice(0, 7), -13)}-01`;
@@ -547,7 +589,12 @@ export function detectRecurring(db: DB): Detected[] {
     .prepare(
       `SELECT t.id, t.account_id, t.date_budget, t.montant, t.libelle_brut, t.libelle_suggere, t.category_id, a.nom AS compte, a.proprietaire
        FROM "transaction" t JOIN account a ON a.id = t.account_id
-       WHERE t.montant < 0 AND t.type = 'normal' AND t.recurring_id IS NULL AND t.recurring_manuel = 0 AND t.date_budget >= ?
+       WHERE ${
+         sens === 'credit'
+           ? `t.montant > 0 AND t.card_id IS NULL AND (t.type = 'normal' OR (t.type = 'contribution'
+                AND NOT EXISTS (SELECT 1 FROM transfer_link tl WHERE tl.tx_in_id = t.id)))`
+           : `t.montant < 0 AND t.type = 'normal'`
+       } AND t.recurring_id IS NULL AND t.recurring_manuel = 0 AND t.date_budget >= ?
        ORDER BY t.date_budget, t.id`,
     )
     .all(since) as {
@@ -559,7 +606,7 @@ export function detectRecurring(db: DB): Detected[] {
   for (const r of rows) {
     const motif = suggestPattern(r.libelle_brut);
     if (motif.length < 3) continue;
-    const cle = `${r.account_id}|${motif}`;
+    const cle = detectKey(sens, r.account_id, motif);
     const g = groups.get(cle) ?? [];
     g.push(r);
     groups.set(cle, g);
@@ -583,7 +630,7 @@ export function detectRecurring(db: DB): Detected[] {
     const regular = (sample: typeof g) => {
       const days = sample.map((t) => Number(t.date_budget.slice(8, 10)));
       const jour = medianDay(days)!;
-      const montants = sample.map((t) => -t.montant).sort((a, b) => a - b);
+      const montants = sample.map((t) => sign * t.montant).sort((a, b) => a - b);
       const median = montants[Math.floor(montants.length / 2)];
       const near = days.filter((d) => Math.min(Math.abs(d - jour), 31 - Math.abs(d - jour)) <= 4).length;
       const constant = montants.every((m) => Math.abs(m - median) <= Math.max(100, median * 0.02));
@@ -592,14 +639,14 @@ export function detectRecurring(db: DB): Detected[] {
     const fit = regular(g) ?? (g.length > 4 ? regular(g.slice(-4)) : null);
     if (!fit) continue;
     const { jour, median } = fit;
-    const recent = g.slice(-6).map((t) => -t.montant);
-    const spread = Math.min(...[recent, g.slice(-4).map((t) => -t.montant)].map((r) => Math.max(...r.map((m) => Math.abs(m - median)))));
+    const recent = g.slice(-6).map((t) => sign * t.montant);
+    const spread = Math.min(...[recent, g.slice(-4).map((t) => sign * t.montant)].map((r) => Math.max(...r.map((m) => Math.abs(m - median)))));
     const motif = cle.slice(cle.indexOf('|') + 1);
     const sugg = mostFrequent(g.map((t) => t.libelle_suggere?.trim() || null));
     const lastTx = g[g.length - 1];
     out.push({
       cle,
-      nom: sugg ?? titleCase(motif.replace(/^(PRLV SEPA|PRLV|VIR SEPA|VIR)\s+/, '')),
+      nom: sugg ?? titleCase(motif.replace(/^(PRLV SEPA|PRLV|VIR SEPA RECU|VIR SEPA|VIREMENT DE|VIREMENT|VIR INST|VIR)\s+/, '')),
       motif,
       accountId: lastTx.account_id,
       compte: lastTx.compte,
@@ -607,13 +654,14 @@ export function detectRecurring(db: DB): Detected[] {
       periodicite,
       jour,
       montant: median,
-      dernierMontant: -lastTx.montant,
+      dernierMontant: sign * lastTx.montant,
       derniereDate: lastTx.date_budget,
       nb: g.length,
       moisDebut: months[0],
       categoryId: mostFrequent(g.map((t) => t.category_id)),
       tolerance: Math.max(100, Math.ceil(Math.max(spread, (median * 5) / 100) / 100) * 100),
       exemple: lastTx.libelle_brut,
+      sens,
     });
   }
   return out.sort((a, b) => b.montant / PERIODICITES[b.periodicite] - a.montant / PERIODICITES[a.periodicite]);
