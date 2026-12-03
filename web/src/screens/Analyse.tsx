@@ -3,6 +3,7 @@
  * Une barre d'outils (période, sens, filtres, recherche qui filtre les opérations comptées), un récap avec la frise
  * des mois, une tuile par poste ; le détail (mois, poste, poste × mois) s'ouvre dans un panneau à droite.
  */
+import { CategoryIcon } from '../icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, ZoomIn } from 'lucide-react';
 import { qs, type Tx } from '../api';
@@ -204,6 +205,7 @@ export function Analyse({ meta, params }: ScreenProps) {
                       <Tile
                         key={String(c.id)}
                         title={c.nom}
+                        icon={<CategoryIcon size="md" id={c.id} name={c.id === null ? null : c.nom} color={c.couleur} />}
                         none={c.id === null}
                         share={totalList ? Math.round((c.total / totalList) * 100) : 0}
                         total={c.total}
@@ -441,6 +443,7 @@ function Recap({ filtered, data, previous, reference, sens, selected, onSelect }
 
 function Tile(props: {
   title: string;
+  icon?: ReactNode;
   none?: boolean;
   share?: number;
   total: number;
@@ -471,7 +474,7 @@ function Tile(props: {
       }}
     >
       <header className="an-tile-head">
-        <span className={props.none ? 'bd-cat-none an-tile-name' : 'an-tile-name'}>{props.title}</span>
+        <span className="an-tile-title">{props.icon}<span className={props.none ? 'bd-cat-none an-tile-name' : 'an-tile-name'}>{props.title}</span></span>
         <span className="an-tile-head-right">
           {props.onZoom ? (
             <button

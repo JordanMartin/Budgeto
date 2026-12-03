@@ -4,10 +4,10 @@ import type { ScreenProps } from '../App';
 import { navigate } from '../App';
 import { CategoryField } from '../CategoryPicker';
 import { LABEL_OPS } from '../categories';
-import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField } from '../ds';
+import { Alert, Badge, Button, CategoryTag, Field, Icon, Panel, SelectField, type IconName } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
-import { FoldPanel, RankBars, StatusBar, type StatusSegment } from './BudgetFold';
+import { FoldPanel, RankBars, StatusBar, useFold, type StatusSegment } from './BudgetFold';
 import { Modal, OptionalLinks } from '../Modal';
 import { COMMUN } from '../personnes';
 
@@ -124,6 +124,8 @@ type GroupLabels = Partial<Record<StatusSegment['group'], (n: number) => string>
 const TXT = {
   debit: {
     titre: 'Charges fixes',
+    declarer: 'Déclarer une charge fixe',
+    icone: 'recurring' as IconName,
     colonne: 'Charge',
     fait: 'Payé',
     faits: 'payés',
@@ -149,6 +151,8 @@ const TXT = {
   },
   credit: {
     titre: 'Revenus fixes',
+    declarer: 'Déclarer un revenu fixe',
+    icone: 'income' as IconName,
     colonne: 'Revenu',
     fait: 'Reçu',
     faits: 'reçus',
@@ -285,13 +289,17 @@ export const ChargesSection = forwardRef<
     return people.map((p, i) => ({ personne: p, part: String(i === 0 ? Math.round((100 - share * (people.length - 1)) * 100) / 100 : share).replace('.', ',') }));
   };
 
-  useImperativeHandle(ref, () => ({
-    add: () => {
-      // Par défaut, le premier compte suivi ; « Externe (non suivi) » reste au choix.
-      const first = meta?.accounts.find((a) => a.nature === 'imported' && a.actif);
-      setForm({ ...EMPTY, account_id: first ? String(first.id) : '', parts: [] });
-    },
-  }));
+  const add = () => {
+    // Par défaut, le premier compte suivi ; « Externe (non suivi) » reste au choix.
+    const first = meta?.accounts.find((a) => a.nature === 'imported' && a.actif);
+    setForm({ ...EMPTY, account_id: first ? String(first.id) : '', parts: [] });
+  };
+  useImperativeHandle(ref, () => ({ add }));
+  const { toggle } = useFold();
+  const voirDetectes = () => {
+    toggle(T.idDetectes, true);
+    requestAnimationFrame(() => document.getElementById(T.idDetectes)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
 
   const refresh = () => {
     reload();
@@ -353,6 +361,7 @@ export const ChargesSection = forwardRef<
         <FoldPanel
           id={T.id}
           title={T.titre}
+          icon={T.icone}
           foldable={dues.length > 0}
           detailLabel={`Voir les ${dues.length} échéance${dues.length > 1 ? 's' : ''}`}
           summary={
@@ -455,9 +464,16 @@ export const ChargesSection = forwardRef<
               </table>
             </div>
           ) : (
-            <div className="empty">
+            <div className="empty empty-ico">
+              {charges.length ? null : <span className="empty-badge" aria-hidden="true"><Icon name={T.icone} /></span>}
               <p>{charges.length ? `Aucune échéance en ${formatMonth(mois)}.` : T.vide}</p>
               {charges.length ? null : <p className="caption">{T.videAide}</p>}
+              {charges.length ? null : (
+                <div className="row empty-actions">
+                  <Button size="sm" icon="plus" onClick={add}>{T.declarer}</Button>
+                  {detected.data?.length ? <Button size="sm" variant="quiet" icon="sparkles" onClick={voirDetectes}>{`Voir ${T.detectes.toLowerCase()} (${detected.data.length})`}</Button> : null}
+                </div>
+              )}
             </div>
           )}
         </FoldPanel>
@@ -469,6 +485,7 @@ export const ChargesSection = forwardRef<
         <FoldPanel
           id={T.idChacun}
           title={T.chacun}
+          icon="users"
           subtitle={sansRepartition ? `${T.chacunSous} ${T.sansRep(sansRepartition)}` : T.chacunSous}
           summary={
             <div className="fold-body">
@@ -506,6 +523,7 @@ export const ChargesSection = forwardRef<
           <FoldPanel
             id={T.idDetectes}
             title={T.detectes}
+            icon="sparkles"
             subtitle={T.detectesSous}
             detailLabel="Examiner"
             summary={
@@ -571,6 +589,7 @@ export const ChargesSection = forwardRef<
         <FoldPanel
           id={T.idAutres}
           title={T.autres}
+          icon="layers"
           subtitle={`Sans échéance en ${formatMonth(mois)}, ou arrêtées.`}
           detailLabel="Voir la liste"
           summary={

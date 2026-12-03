@@ -6,11 +6,12 @@ import { useApi } from '../hooks';
 import { Modal } from '../Modal';
 import { ownerOptions } from '../personnes';
 import { SimpleTable, useSave } from './Tables';
+import { ACCOUNT_ICON_CHOICES, ICON_SET, IconGrid, accountIconKey, type IconKey } from '../icons';
 
 
 export interface Account {
   id: number; nature: 'imported' | 'external'; type: string; nom: string; institution: string | null; numero: string | null; iban: string | null;
-  motif_libelle: string | null; proprietaire: string | null; groupe_360: string; actif: number;
+  motif_libelle: string | null; proprietaire: string | null; groupe_360: string; actif: number; icone?: string | null;
 }
 interface Card { id: number; nom: string; last4: string; numero_masque: string; account_id: number; compte_nom: string; motif_reglement: string | null; date_fin: string | null; derniere_operation: string | null; modes: { id: number; mode: string; date_effet: string }[] }
 
@@ -38,7 +39,7 @@ export function ComptesReglages({ accounts, onEditAccount, onChange, version }: 
 
   return (
     <>
-      <Panel title="Cartes" subtitle="Le mode de débit est historisé : un passage en immédiat s’applique à partir de sa date d’effet" flush>
+      <Panel icon="card" title="Cartes" subtitle="Le mode de débit est historisé : un passage en immédiat s’applique à partir de sa date d’effet" flush>
         <SimpleTable
           head={['Carte', 'Compte', 'Mode de débit', '']}
           empty="Aucune carte : elles sont proposées à la configuration lors de l’import."
@@ -91,7 +92,7 @@ export function AccountDialog({ account, personnes, onClose, onSaved }: { accoun
     run(() => {
       const body = {
         nom: a.nom, type: a.type, institution: a.institution, iban: a.iban, motif_libelle: a.motif_libelle, proprietaire: a.proprietaire || null,
-        groupe_360: a.groupe_360, actif: a.actif ?? 1,
+        groupe_360: a.groupe_360, actif: a.actif ?? 1, icone: a.icone || null,
       };
       return isNew ? api('/api/accounts', { body: { ...body, nature: 'external' } }) : api(`/api/accounts/${a.id}`, { method: 'PATCH', body });
     });
@@ -117,6 +118,7 @@ export function AccountDialog({ account, personnes, onClose, onSaved }: { accoun
             </>
           ) : null}
         </div>
+        <AccountIconField account={a} onChange={(v) => set('icone', v)} />
         {!isNew ? (
           <label className="row">
             <input type="checkbox" checked={(a.actif ?? 1) === 1} onChange={(e) => set('actif', e.target.checked ? 1 : 0)} />
@@ -130,6 +132,23 @@ export function AccountDialog({ account, personnes, onClose, onSaved }: { accoun
         </div>
       </form>
     </Modal>
+  );
+}
+
+/** Choix de l'icône du compte ; sans choix, elle suit le nom, le type et le groupe. */
+function AccountIconField({ account: a, onChange }: { account: Partial<Account>; onChange: (v: IconKey | null) => void }) {
+  const group = a.groupe_360 ?? 'courant';
+  const auto = accountIconKey({ name: a.nom, group, type: a.type, proprietaire: a.proprietaire, icone: null });
+  const chosen = a.icone && a.icone in ICON_SET ? (a.icone as IconKey) : null;
+  const shown = chosen ?? auto;
+  return (
+    <div className="icp">
+      <div className="icp-label-row">
+        <span className="icp-label">Icône</span>
+        {chosen ? <Button size="sm" variant="quiet" onClick={() => onChange(null)}>Revenir à l’icône proposée</Button> : <span className="caption">Proposée d’après le nom, le type et le groupe</span>}
+      </div>
+      <IconGrid value={shown} color={`var(--group-${group})`} groups={[{ label: 'Icônes de compte', icons: ACCOUNT_ICON_CHOICES }]} onChange={(k) => onChange(k === auto && !chosen ? null : k)} />
+    </div>
   );
 }
 

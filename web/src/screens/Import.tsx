@@ -165,7 +165,7 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
         </Panel>
       ) : null}
 
-      <Panel title="Historique des imports" flush>
+      <Panel icon="history" title="Historique des imports" flush>
         {history.data?.length ? (
           <div className="bd-table-wrap">
             <table className="bd-table simple-table">

@@ -160,25 +160,28 @@ export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
       <div className="stats">
         <Stat
           label="Prévu"
+          icon="recurring"
           value={<span className="bd-amount bd-amount-lg">{formatCents(prevu)}</span>}
           hint={`${formatCents(c?.attendu ?? 0)} de charges fixes + ${formatCents(b?.budget ?? 0)} d’enveloppes`}
         />
         <Stat
           label="Dépensé"
+          icon="spend"
           value={<span className="bd-amount bd-amount-lg">{formatCents(depense)}</span>}
           hint={prevu ? `${Math.round((depense / prevu) * 100)} % du prévu, dont ${formatCents(c?.paye ?? 0)} de charges` : undefined}
         />
         <Stat
           label="Reste"
+          icon="wallet"
           cents={prevu - depense}
           hint={chargesRestantes ? `dont ${formatCents(chargesRestantes)} de charges pas encore passées` : prevu - depense < 0 ? 'Prévu dépassé' : undefined}
         />
-        <Stat label="Hors budget" value={<span className="bd-amount bd-amount-lg">{formatCents(horsBudget)}</span>} hint="Dépenses sans enveloppe ni charge fixe" />
+        <Stat icon="dashed" label="Hors budget" value={<span className="bd-amount bd-amount-lg">{formatCents(horsBudget)}</span>} hint="Dépenses sans enveloppe ni charge fixe" />
       </div>
 
       {balance.data ? (
         <section id="balance" className="budget-section">
-          <Panel title="Balance du mois" subtitle="Revenus fixes face aux dépenses prévues : charges fixes et enveloppes." flush>
+          <Panel icon="scale" title="Balance du mois" subtitle="Revenus fixes face aux dépenses prévues : charges fixes et enveloppes." flush>
             <BalanceView data={balance.data} onAddRevenu={() => revenusRef.current?.add()} />
           </Panel>
         </section>

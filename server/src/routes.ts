@@ -25,9 +25,15 @@ import {
   setContributionAuto,
 } from './domain/personnes.js';
 
-const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif'] as const;
+const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif', 'icone'] as const;
 const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement', 'date_fin'] as const;
-const CATEGORY_FIELDS = ['parent_id', 'nom', 'couleur'] as const;
+const CATEGORY_FIELDS = ['parent_id', 'nom', 'couleur', 'icone'] as const;
+
+/** Nom d'icône : identifiant court en minuscules, ou null pour l'icône proposée automatiquement. */
+function invalidIcone(v: Record<string, unknown>) {
+  return 'icone' in v && v.icone !== null && !(typeof v.icone === 'string' && /^[a-z0-9-]{1,40}$/.test(v.icone));
+}
+const ICONE_ERROR = { error: 'Icône invalide.' };
 
 function pick<T extends readonly string[]>(body: Record<string, unknown>, fields: T): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -88,15 +94,17 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
 export function registerApiRoutes(app: FastifyInstance, db: DB) {
   // ---------------------------------------------------------------- Référentiels
   app.get('/api/meta', async () => ({
-    accounts: db.prepare('SELECT id, nom, nature, type, groupe_360, proprietaire, actif FROM account ORDER BY nature, nom').all(),
+    accounts: db.prepare('SELECT id, nom, nature, type, groupe_360, proprietaire, actif, icone FROM account ORDER BY nature, nom').all(),
     cards: db.prepare('SELECT id, nom, last4, account_id, date_fin FROM card ORDER BY date_fin IS NOT NULL, nom').all(),
-    categories: db.prepare('SELECT id, parent_id, nom, couleur FROM category ORDER BY nom').all(),
+    categories: db.prepare('SELECT id, parent_id, nom, couleur, icone FROM category ORDER BY nom').all(),
     personnes: personneNames(db),
     contributeurs: personneNames(db),
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
     aVerifier: db.prepare("SELECT COUNT(*) FROM \"transaction\" WHERE category_source = 'llm'").pluck().get(),
     llm: llmAvailable(),
     charges: db.prepare('SELECT id, nom, actif, sens FROM recurring ORDER BY nom COLLATE NOCASE').all(),
+    /** Date et heure (UTC) du dernier import non annulé, pour le rappel dans la navigation. */
+    dernierImport: (db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE statut = 'imported'").pluck().get() as string | null) ?? null,
   }));
 
   // ---------------------------------------------------------------- Accueil
@@ -111,6 +119,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.post<{ Body: Record<string, unknown> }>('/api/accounts', async (req, reply) => {
     const v = pick(req.body, ACCOUNT_FIELDS);
     if (!v.nom || !v.nature) return reply.code(400).send({ error: 'Nom et nature obligatoires.' });
+    if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
     if ('proprietaire' in v) {
       const p = normalizeProprietaire(db, v.proprietaire);
       if (p && typeof p === 'object') return reply.code(400).send(p);
@@ -122,6 +131,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/accounts/:id', async (req, reply) => {
     const v = pick(req.body, ACCOUNT_FIELDS);
+    if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
     if ('proprietaire' in v) {
       const p = normalizeProprietaire(db, v.proprietaire);
       if (p && typeof p === 'object') return reply.code(400).send(p);
@@ -241,10 +251,13 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.post<{ Body: Record<string, unknown> }>('/api/categories', async (req, reply) => {
     const v = pick(req.body, CATEGORY_FIELDS);
     if (!v.nom) return reply.code(400).send({ error: 'Nom obligatoire.' });
+    if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
     return { id: insert(db, 'category', v) };
   });
-  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/categories/:id', async (req) => {
-    update(db, 'category', Number(req.params.id), pick(req.body, CATEGORY_FIELDS));
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/categories/:id', async (req, reply) => {
+    const v = pick(req.body, CATEGORY_FIELDS);
+    if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
+    update(db, 'category', Number(req.params.id), v);
     return { ok: true };
   });
 

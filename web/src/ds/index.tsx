@@ -4,10 +4,11 @@
  */
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
-  ArrowDownUp, BanknoteArrowDown, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, Ellipsis, Eye, FilePen, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
+  ArrowDownUp, Search, ArrowDownLeft, ArrowUpRight, Scale, CircleDashed, Inbox, ListTodo, Landmark, History, ChartPie, ListFilter, ArrowLeftRight, Users, BanknoteArrowDown, CreditCard, HandCoins, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, Ellipsis, Eye, FilePen, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
   Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
+import { AccountIcon, CategoryIcon, IconBadge, groupIconKey } from '../icons';
 
 export { formatCents, formatDate };
 
@@ -16,6 +17,8 @@ export type TxType = 'normal' | 'transfert_interne' | 'reglement_carte' | 'contr
 const ICONS = {
   upload: Upload, x: X, alert: TriangleAlert, info: Info, check: Check, list: List, wallet: Wallet,
   settings: SlidersHorizontal, plus: Plus, download: Download, sort: ArrowDownUp, prev: ChevronLeft, next: ChevronRight, expand: ChevronDown,
+  spend: ArrowUpRight, receive: ArrowDownLeft, scale: Scale, card: CreditCard, dashed: CircleDashed, inbox: Inbox, todo: ListTodo, landmark: Landmark,
+  history: History, pie: ChartPie, filter: ListFilter, users: Users, handCoins: HandCoins, search: Search, transfer: ArrowLeftRight,
   logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, income: BanknoteArrowDown, home: House, trending: TrendingUp, more: Ellipsis, coins: Coins, eye: Eye, pencil: Pencil, layers: Layers, releve: FilePen,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
@@ -194,10 +197,10 @@ export interface CategoryTagProps {
   color?: string | null;
 }
 export function CategoryTag({ name, parent, color }: CategoryTagProps) {
-  if (!name) return <span className="bd-cat bd-cat-none">Sans catégorie</span>;
+  if (!name) return <span className="bd-cat bd-cat-none"><CategoryIcon size="xs" />Sans catégorie</span>;
   return (
     <span className="bd-cat">
-      <span className="bd-cat-dot" style={{ background: color || 'var(--chart-8)' }} />
+      <CategoryIcon size="xs" name={name} parent={parent} color={color} />
       {parent ? <span className="bd-cat-parent">{parent + ' › '}</span> : null}
       <span>{name}</span>
     </span>
@@ -220,6 +223,12 @@ export interface TransactionRow {
   cents: number;
   type: TxType;
   contributor?: string | null;
+}
+const TYPE_AVATAR: Partial<Record<TxType, LucideIcon>> = { transfert_interne: ArrowLeftRight, reglement_carte: CreditCard, contribution: HandCoins };
+function TxAvatar({ row }: { row: TransactionRow }) {
+  const T = TYPE_AVATAR[row.type];
+  if (T) return <span className="cat-ico cat-ico-md cat-ico-none" aria-hidden="true"><T size={16} strokeWidth={1.9} /></span>;
+  return <CategoryIcon size="md" name={row.category?.name} parent={row.category?.parent} color={row.category?.color} />;
 }
 const NEUTRAL_TYPES: Partial<Record<TxType, 1>> = { transfert_interne: 1, reglement_carte: 1 };
 
@@ -283,16 +292,21 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
               ),
               libelle: (
                 <td key="libelle">
+                  <div className="tx-lead">
+                    <TxAvatar row={r} />
+                    <div className="tx-lead-text">
                   <span className="bd-tx-label">
                     {r.label}
                     <TypeBadge type={r.type} contributor={r.contributor} />
                   </span>
                   {r.raw && show('brut') ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
                   {cardInLabel && r.card ? <span className="bd-tx-sub">{r.card}</span> : null}
+                    </div>
+                  </div>
                 </td>
               ),
               categorie: (
-                <td key="categorie">
+                <td key="categorie" className="tx-cat-cell">
                   {neutral ? (
                     <span className="bd-tx-sub">—</span>
                   ) : r.parts ? (
@@ -401,7 +415,7 @@ export function AccountGroup({ group, title, accounts, menu }: { group: keyof ty
     <section className="bd-acc">
       <header className="bd-acc-head">
         <h3 className="bd-acc-title">
-          <span className="bd-acc-swatch" style={{ background: GROUPS[group] }} />
+          <IconBadge icon={groupIconKey(group)} color={`var(--group-${group})`} size="sm" />
           {title}
         </h3>
         <span className="bd-acc-head-right">
@@ -412,12 +426,15 @@ export function AccountGroup({ group, title, accounts, menu }: { group: keyof ty
       {accounts.length === 0 ? <div className="bd-acc-row bd-acc-empty">Aucun compte dans ce groupe</div> : null}
       {accounts.map((a) => (
         <div className={a.menu?.length ? 'bd-acc-row has-menu' : 'bd-acc-row'} key={a.id ?? a.name}>
-          <div>
+          <div className="tx-lead">
+            <AccountIcon id={a.id} name={a.name} group={group} />
+            <div>
             <div className="bd-acc-name">{a.name}</div>
             <div className="bd-acc-meta">
               <span>{a.institution}</span>
               {a.pendingCents ? <span>en-cours cartes {formatCents(a.pendingCents)}</span> : null}
               {a.action}
+            </div>
             </div>
           </div>
           <div className="bd-acc-right">
@@ -443,11 +460,12 @@ export interface StatProps {
   cents?: number;
   variant?: AmountProps['variant'];
   hint?: string;
+  icon?: IconName;
 }
-export function Stat({ label, value, cents, variant = 'balance', hint }: StatProps) {
+export function Stat({ label, value, cents, variant = 'balance', hint, icon }: StatProps) {
   return (
     <div className="bd-stat">
-      <span className="bd-stat-label">{label}</span>
+      <span className="bd-stat-label">{icon ? <Icon name={icon} className="bd-stat-ico" /> : null}{label}</span>
       <span className="bd-stat-value">{cents != null ? <Amount cents={cents} variant={variant} size="lg" /> : value}</span>
       {hint ? <span className="bd-stat-hint">{hint}</span> : null}
     </div>
@@ -463,14 +481,25 @@ export interface PanelProps {
   flush?: boolean;
   className?: string;
   children?: ReactNode;
+  /** Icône de section, dans une pastille avant le titre. */
+  icon?: IconName;
 }
-export function Panel({ title, subtitle, actions, flush, className, children }: PanelProps) {
+export function Panel({ title, subtitle, actions, flush, className, children, icon }: PanelProps) {
   return (
     <section className={cx('bd-panel', className)}>
       {title || actions ? (
         <header className="bd-panel-head">
           <div>
-            {title ? <h2 className="bd-panel-title">{title}</h2> : null}
+            {title ? (
+              <h2 className="bd-panel-title">
+                {icon ? (
+                  <span className="bd-panel-ico" aria-hidden="true">
+                    <Icon name={icon} />
+                  </span>
+                ) : null}
+                {title}
+              </h2>
+            ) : null}
             {subtitle ? <p className="bd-panel-sub">{subtitle}</p> : null}
           </div>
           {actions ? <div className="bd-panel-actions">{actions}</div> : null}
@@ -492,13 +521,23 @@ export function Logo({ height = 28 }: { height?: number }) {
   );
 }
 
+/** Écrans gardés dans la barre du bas sur mobile ; les suivants passent dans « Plus ». */
+const MOBILE_ITEMS = 4;
+
 export interface AppNavItem {
   id: string;
   label: string;
   count?: number;
   icon: IconName;
+  /** Titre de groupe affiché avant l'entrée (barre latérale). */
+  section?: string;
+  /** Raccourcis vers les parties de l'écran, affichés sous l'entrée active. */
+  subs?: { label: string; href: string }[];
 }
-export function AppNav({ items, active, onSelect, footer, home = items[0]?.id }: { items: AppNavItem[]; active: string; onSelect: (id: string) => void; footer?: ReactNode; home?: string }) {
+export function AppNav({ items, active, onSelect, footer, home = items[0]?.id, top }: { items: AppNavItem[]; active: string; onSelect: (id: string) => void; footer?: ReactNode; home?: string; top?: ReactNode }) {
+  const [more, setMore] = useState(false);
+  const extras = items.slice(MOBILE_ITEMS);
+  const extraCount = extras.reduce((a, i) => a + (i.count ?? 0), 0);
   return (
     <nav className="bd-nav" aria-label="Navigation principale">
       {home ? (
@@ -518,9 +557,11 @@ export function AppNav({ items, active, onSelect, footer, home = items[0]?.id }:
           <Logo />
         </div>
       )}
+      {top}
       {items.map((it) => (
+        <div key={it.id} className={items.indexOf(it) >= MOBILE_ITEMS ? 'bd-nav-entry bd-nav-extra' : 'bd-nav-entry'}>
+        {it.section ? <div className="bd-nav-section">{it.section}</div> : null}
         <a
-          key={it.id}
           href={'#/' + it.id}
           className="bd-nav-item"
           aria-current={it.id === active ? 'page' : undefined}
@@ -533,7 +574,42 @@ export function AppNav({ items, active, onSelect, footer, home = items[0]?.id }:
           <span className="bd-nav-label">{it.label}</span>
           {it.count ? <span className="bd-nav-count" aria-label={it.count + ' à traiter'}>{it.count}</span> : null}
         </a>
+        {it.subs && it.id === active ? (
+          <div className="bd-nav-subs">
+            {it.subs.map((sub) => (
+              <a key={sub.href} href={sub.href} className="bd-nav-sub">{sub.label}</a>
+            ))}
+          </div>
+        ) : null}
+        </div>
       ))}
+      {/* Mobile : les premiers écrans dans la barre du bas, le reste dans le volet « Plus ». */}
+      <button
+        type="button"
+        className="bd-nav-item bd-nav-more"
+        aria-expanded={more}
+        aria-current={extras.some((i) => i.id === active) ? 'page' : undefined}
+        onClick={() => setMore((m) => !m)}
+      >
+        <Icon name="more" />
+        <span className="bd-nav-label">Plus</span>
+        {extraCount ? <span className="bd-nav-count" aria-label={extraCount + ' à traiter'}>{extraCount}</span> : null}
+      </button>
+      {more ? (
+        <div className="bd-nav-sheet" onClick={() => setMore(false)}>
+          <div className="bd-nav-sheet-card" role="dialog" aria-label="Autres écrans" onClick={(e) => { e.stopPropagation(); if ((e.target as HTMLElement).closest('button, a')) setMore(false); }}>
+            {top}
+            {extras.map((it) => (
+              <a key={it.id} href={'#/' + it.id} className="bd-nav-sheet-item" aria-current={it.id === active ? 'page' : undefined} onClick={() => setMore(false)}>
+                <Icon name={it.icon} />
+                <span>{it.label}</span>
+                {it.count ? <span className="bd-nav-count">{it.count}</span> : null}
+              </a>
+            ))}
+            {footer ? <div className="bd-nav-sheet-foot">{footer}</div> : null}
+          </div>
+        </div>
+      ) : null}
       {footer ? <div className="bd-nav-footer">{footer}</div> : null}
     </nav>
   );

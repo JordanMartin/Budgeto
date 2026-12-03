@@ -170,7 +170,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
       </header>
 
       {diag ? (
-        <Panel title="Diagnostic" subtitle="Un fichier avec chaque anomalie et les données qui l’expliquent">
+        <Panel icon="releve" title="Diagnostic" subtitle="Un fichier avec chaque anomalie et les données qui l’expliquent">
           <div className="stack">
             <p className="muted" style={{ margin: 0 }}>
               Pour chaque anomalie ouverte : les opérations voisines avec le solde de leur ligne dans le fichier, le solde recalculé à chaque date,

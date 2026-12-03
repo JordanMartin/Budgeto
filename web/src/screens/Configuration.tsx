@@ -65,7 +65,7 @@ export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
         <Contributions config={contrib.data} rules={rules.data ?? []} accounts={imported} personnes={noms} onChange={refresh} />
       </section>
 
-      <CategorisationSection meta={meta} refreshMeta={refreshMeta} />
+      <CategorisationSection meta={meta} refreshMeta={refreshMeta} voir={voir} />
 
       <Security />
     </main>
@@ -84,6 +84,7 @@ function Personnes({ personnes, onChange }: { personnes: Personne[]; onChange: (
   return (
     <Panel
       title="Personnes du foyer"
+      icon="users"
       subtitle={`Prénoms ou libellés libres. « ${COMMUN} » est réservé aux comptes partagés.`}
       actions={<Button size="sm" icon="plus" onClick={() => setEditing({})}>Ajouter une personne</Button>}
     >
@@ -154,6 +155,7 @@ function Contributions({ config, rules, accounts, personnes, onChange }: { confi
   return (
     <Panel
       title="Règles de contribution"
+      icon="handCoins"
       subtitle="Comment un virement reçu sur un compte commun devient la contribution d’une personne"
       actions={<Button size="sm" icon="plus" disabled={!personnes.length} onClick={() => setEditing({ contributeur: personnes[0] ?? '', account_id: commun?.id ?? null })}>Ajouter une règle</Button>}
     >

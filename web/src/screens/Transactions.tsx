@@ -1,3 +1,4 @@
+import { AccountIcon } from '../icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, qs, type Meta, type Tx } from '../api';
 import type { ScreenProps } from '../App';
@@ -223,6 +224,7 @@ export function Transactions({ meta, params }: ScreenProps) {
             <button key={a.id} type="button" className="acct-tab" aria-pressed={on} onClick={() => toggleAccount(a.id)} title={on ? 'Retirer de la sélection' : 'Ajouter à la sélection'}>
               <span className="acct-tab-name">
                 <span className="acct-tab-check" aria-hidden="true">{on ? '✓' : ''}</span>
+                <AccountIcon id={a.id} group={a.groupe_360} size="sm" />
                 {a.nom}
               </span>
               {b ? <Amount cents={b.solde} variant="balance" className="acct-tab-amount" /> : <span className="acct-tab-sub">—</span>}
@@ -299,10 +301,10 @@ export function Transactions({ meta, params }: ScreenProps) {
       </section>
 
       <section className="stats" aria-label="Totaux de la sélection">
-        <Stat label="Dépenses" cents={t?.depenses ?? 0} variant="transaction" hint="hors mouvements internes" />
-        <Stat label="Revenus et contributions" cents={t?.revenus ?? 0} variant="transaction" hint="hors mouvements internes" />
-        <Stat label="Solde de la sélection" cents={t?.somme ?? 0} hint="revenus − dépenses" />
-        <Stat label="En-cours cartes" cents={enCours} hint="opérations carte non encore réglées" />
+        <Stat icon="spend" label="Dépenses" cents={t?.depenses ?? 0} variant="transaction" hint="hors mouvements internes" />
+        <Stat icon="receive" label="Revenus et contributions" cents={t?.revenus ?? 0} variant="transaction" hint="hors mouvements internes" />
+        <Stat icon="scale" label="Solde de la sélection" cents={t?.somme ?? 0} hint="revenus − dépenses" />
+        <Stat icon="card" label="En-cours cartes" cents={enCours} hint="opérations carte non encore réglées" />
       </section>
 
       {minimap ? (
