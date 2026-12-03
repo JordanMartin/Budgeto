@@ -42,6 +42,8 @@ interface Filters {
   sources: string[];
   /** Charges fixes (V3) : transactions rattachées. */
   charges: number[];
+  /** Seulement les opérations marquées « à vérifier ». */
+  verifier: boolean;
 }
 
 function monthRange(offset: number): [string, string] {
@@ -100,10 +102,11 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
     personnes: p.get('personnes') ? p.get('personnes')!.split(',') : [],
     sources: p.get('sources') ? p.get('sources')!.split(',') : [],
     charges: ids('recurring'),
+    verifier: p.get('verifier') === '1',
   };
 }
 
-export function Transactions({ meta, params }: ScreenProps) {
+export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
   const [f, setF] = useState<Filters>(() => initialFilters(params));
   const [q, setQ] = useState(f.q);
   const [sort, setSort] = useState<TxSortKey>('date');
@@ -145,8 +148,9 @@ export function Transactions({ meta, params }: ScreenProps) {
     max: f.max,
     sens: f.sens,
     categories: f.categories,
-    types: f.types,
+    types: f.verifier && f.types.join() === DEFAULT_TYPES.join() ? Object.keys(TYPE_LABELS) : f.types,
     personnes: f.personnes,
+    verifier: f.verifier ? '1' : '',
     sources: f.sources,
     recurring: f.charges,
     sort,
@@ -185,6 +189,7 @@ export function Transactions({ meta, params }: ScreenProps) {
     type: t.type,
     person: t.personne_nom,
     personIndex: foyer.findIndex((p) => p.id === t.personne_id),
+    flagged: !!t.a_verifier,
   }));
 
   const enCours = useMemo(() => {
@@ -192,7 +197,7 @@ export function Transactions({ meta, params }: ScreenProps) {
     return all.filter((a) => f.accounts.length === 0 || f.accounts.includes(a.id)).reduce((s, a) => s + a.enCours, 0);
   }, [overview.data, f.accounts]);
 
-  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.personnes.length || f.sources.length || f.charges.length || f.types.join() !== DEFAULT_TYPES.join();
+  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.personnes.length || f.sources.length || f.charges.length || f.verifier || f.types.join() !== DEFAULT_TYPES.join();
   const clear = () => {
     setQ('');
     setF((x) => ({ ...initialFilters(new URLSearchParams(), false), accounts: x.accounts }));
@@ -270,6 +275,14 @@ export function Transactions({ meta, params }: ScreenProps) {
             </div>
             <p className="caption">Opération carte : son porteur. Sinon : le titulaire du compte, ou du compte d’origine d’un virement.</p>
           </ChipPopover>
+        ) : null}
+        {meta?.marquees || f.verifier ? (
+          <FilterChip
+            label={f.verifier ? 'À vérifier' : `À vérifier (${meta?.marquees})`}
+            active={f.verifier}
+            onClick={() => set('verifier', !f.verifier)}
+            onRemove={f.verifier ? () => set('verifier', false) : undefined}
+          />
         ) : null}
         <ChipPopover label="Période" value={f.from || f.to ? periodLabel(f.from, f.to) : undefined} onRemove={f.from || f.to ? () => setF((x) => ({ ...x, from: '', to: '' })) : undefined}>
           <PeriodPicker from={f.from} to={f.to} onChange={(from, to) => setF((x) => ({ ...x, from, to }))} />
@@ -395,6 +408,11 @@ export function Transactions({ meta, params }: ScreenProps) {
           onSaved={() => {
             setSelected(null);
             reload();
+            refreshMeta();
+          }}
+          onChanged={() => {
+            reload();
+            refreshMeta();
           }}
         />
       ) : null}

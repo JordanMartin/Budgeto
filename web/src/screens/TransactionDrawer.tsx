@@ -27,7 +27,33 @@ const TYPE_OPTIONS = [
 ];
 
 /** Panneau d'édition : libellé perso, note, catégorie, type, personne, charge fixe. */
-export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta: Meta | null; onClose: () => void; onSaved: () => void }) {
+export function TransactionDrawer({
+  tx,
+  meta,
+  onClose,
+  onSaved,
+  onChanged,
+}: {
+  tx: Tx;
+  meta: Meta | null;
+  onClose: () => void;
+  onSaved: () => void;
+  /** Modification enregistrée sans fermer le panneau (drapeau « à vérifier »). */
+  onChanged?: () => void;
+}) {
+  // Drapeau « à vérifier » : enregistré aussitôt, sans attendre « Enregistrer ».
+  const [flagged, setFlagged] = useState(!!tx.a_verifier);
+  const toggleFlag = async () => {
+    const next = !flagged;
+    setFlagged(next);
+    try {
+      await api(`/api/transactions/${tx.id}`, { method: 'PATCH', body: { a_verifier: next } });
+      onChanged?.();
+    } catch (e) {
+      setFlagged(!next);
+      setError((e as Error).message);
+    }
+  };
   const [libelle, setLibelle] = useState(tx.libelle_perso ?? '');
   const [note, setNote] = useState(tx.note ?? '');
   const [category, setCategory] = useState(tx.category_id ? String(tx.category_id) : '');
@@ -132,7 +158,19 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
             <h2 className="section-title">{tx.libelle_perso || tx.libelle_suggere || tx.libelle_brut}</h2>
             <span className="raw">{tx.libelle_brut}</span>
           </div>
-          <Button variant="quiet" size="sm" icon="x" aria-label="Fermer" onClick={onClose} />
+          <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="tx-flag-toggle"
+              aria-pressed={flagged}
+              onClick={toggleFlag}
+              title={flagged ? 'Retirer le marquage « à vérifier »' : 'Marquer l’opération à vérifier, pour y revenir plus tard'}
+            >
+              <Icon name="flag" />
+              {flagged ? 'À vérifier' : 'Marquer à vérifier'}
+            </button>
+            <Button variant="quiet" size="sm" icon="x" aria-label="Fermer" onClick={onClose} />
+          </div>
         </header>
         <div className="drawer-body">
           <div className="row" style={{ justifyContent: 'space-between' }}>

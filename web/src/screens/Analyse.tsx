@@ -286,6 +286,7 @@ export function Analyse({ meta, params }: ScreenProps) {
             setVersion((v) => v + 1);
             reload();
           }}
+          onChanged={() => setVersion((v) => v + 1)}
         />
       ) : null}
     </main>

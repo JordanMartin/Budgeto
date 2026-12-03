@@ -91,6 +91,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     page: q.page ? Number(q.page) : 1,
     pageSize: q.pageSize ? Number(q.pageSize) : 50,
     serie: q.serie === '1',
+    aVerifier: q.verifier === '1',
   };
 }
 
@@ -110,6 +111,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     personnes: personneRefs(db),
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
     aVerifier: db.prepare("SELECT COUNT(*) FROM \"transaction\" WHERE category_source = 'llm'").pluck().get(),
+    /** Opérations marquées « à vérifier » à la main. */
+    marquees: db.prepare('SELECT COUNT(*) FROM "transaction" WHERE a_verifier = 1').pluck().get(),
     llm: llmAvailable(),
     charges: db.prepare('SELECT id, nom, actif, sens FROM recurring ORDER BY nom COLLATE NOCASE').all(),
     /** Date et heure (UTC) du dernier import non annulé, pour le rappel dans la navigation. */
@@ -338,6 +341,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     const id = Number(req.params.id);
     const b = req.body;
     const v: Record<string, unknown> = pick(b, ['libelle_perso', 'note'] as const);
+    if ('a_verifier' in b) v.a_verifier = b.a_verifier ? 1 : 0;
     let needsReconcile = false;
     let needsCategorize = false;
     if ('category_id' in b) {

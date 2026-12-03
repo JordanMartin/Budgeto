@@ -801,3 +801,12 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .an-gbar { height: 6px; border-radius: 3px; background: var(--surface-sunken); overflow: hidden; }
 .an-gbar > span { display: block; height: 100%; background: var(--brand); opacity: .7; }
 .an-gcount { text-align: right; white-space: nowrap; }
+
+/* Opérations marquées « à vérifier » : liseré et pastille orange dans les listes, bascule dans la fiche */
+.bd-tx-flagged td { background: color-mix(in oklab, var(--warning-soft) 70%, transparent); }
+.bd-tx-flagged td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
+.tx-flag { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--warning-soft); color: var(--warning); font-size: 11px; line-height: 18px; font-weight: 600; vertical-align: 1px; white-space: nowrap; }
+.tx-flag-ico { display: inline-block; margin-left: 4px; color: var(--warning); vertical-align: -1px; }
+.tx-flag-toggle { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink-muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.tx-flag-toggle:hover { color: var(--ink); background: var(--surface-sunken); }
+.tx-flag-toggle[aria-pressed='true'] { border-color: color-mix(in oklab, var(--warning) 45%, transparent); background: var(--warning-soft); color: var(--warning); font-weight: 600; }

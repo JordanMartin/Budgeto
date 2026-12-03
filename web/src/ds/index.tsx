@@ -4,7 +4,7 @@
  */
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
-  ArrowDownUp, Search, ArrowDownLeft, ArrowUpRight, Scale, CircleDashed, Inbox, ListTodo, Landmark, History, ChartPie, ListFilter, ArrowLeftRight, Users, BanknoteArrowDown, CreditCard, HandCoins, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, Ellipsis, Eye, FilePen, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
+  ArrowDownUp, Search, ArrowDownLeft, ArrowUpRight, Scale, CircleDashed, Inbox, ListTodo, Landmark, History, ChartPie, ListFilter, ArrowLeftRight, Users, BanknoteArrowDown, CreditCard, HandCoins, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, Ellipsis, Eye, FilePen, Flag, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
   Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
@@ -19,7 +19,7 @@ const ICONS = {
   settings: SlidersHorizontal, plus: Plus, download: Download, sort: ArrowDownUp, prev: ChevronLeft, next: ChevronRight, expand: ChevronDown,
   spend: ArrowUpRight, receive: ArrowDownLeft, scale: Scale, card: CreditCard, dashed: CircleDashed, inbox: Inbox, todo: ListTodo, landmark: Landmark,
   history: History, pie: ChartPie, filter: ListFilter, users: Users, handCoins: HandCoins, search: Search, transfer: ArrowLeftRight,
-  logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, income: BanknoteArrowDown, home: House, trending: TrendingUp, more: Ellipsis, coins: Coins, eye: Eye, pencil: Pencil, layers: Layers, releve: FilePen,
+  logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, income: BanknoteArrowDown, home: House, trending: TrendingUp, more: Ellipsis, coins: Coins, eye: Eye, pencil: Pencil, layers: Layers, releve: FilePen, flag: Flag,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
 
@@ -245,6 +245,8 @@ export interface TransactionRow {
   person?: string | null;
   /** Rang de la personne dans le foyer, pour la teinte de sa pastille. */
   personIndex?: number;
+  /** Opération marquée « à vérifier ». */
+  flagged?: boolean;
 }
 const TYPE_AVATAR: Partial<Record<TxType, LucideIcon>> = { transfert_interne: ArrowLeftRight, reglement_carte: CreditCard };
 function TxAvatar({ row }: { row: TransactionRow }) {
@@ -320,6 +322,12 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
                     <div className="tx-lead-text">
                   <span className="bd-tx-label">
                     {r.label}
+                    {r.flagged ? (
+                      <span className="tx-flag" title="À vérifier">
+                        <Flag size={12} strokeWidth={2.2} aria-hidden="true" />
+                        À vérifier
+                      </span>
+                    ) : null}
                     <TypeBadge type={r.type} />
                   </span>
                   {r.raw && show('brut') ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
@@ -362,7 +370,7 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
             return (
               <tr
                 key={r.id}
-                className={cx(neutral && 'bd-tx-muted', onRowClick && 'bd-tx-clickable', selectedId === r.id && 'bd-tx-selected')}
+                className={cx(neutral && 'bd-tx-muted', r.flagged && 'bd-tx-flagged', onRowClick && 'bd-tx-clickable', selectedId === r.id && 'bd-tx-selected')}
                 onClick={onRowClick ? () => onRowClick(r) : undefined}
                 tabIndex={onRowClick ? 0 : undefined}
                 onKeyDown={onRowClick ? (e) => e.key === 'Enter' && onRowClick(r) : undefined}

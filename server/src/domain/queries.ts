@@ -30,6 +30,8 @@ export interface TxFilters {
   q?: string;
   /** Libellé affiché exact (perso, suggéré ou brut), sans tenir compte de la casse : les opérations d'un même commerçant. */
   libelle?: string;
+  /** Seulement les opérations marquées « à vérifier ». */
+  aVerifier?: boolean;
   sort?: TxSort;
   dir?: 'asc' | 'desc';
   page?: number;
@@ -97,6 +99,7 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
     params.push(ftsQuery(f.q));
   }
   if (f.libelle) (where.push(`${LIBELLE_SQL} = ? COLLATE NOCASE`), params.push(f.libelle));
+  if (f.aVerifier) where.push('t.a_verifier = 1');
   // Le filtre de type est toujours présent : la clause WHERE n'est jamais vide.
   return { sql: 'WHERE ' + where.join(' AND '), params };
 }

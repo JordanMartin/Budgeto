@@ -4,7 +4,7 @@
  * jamais par la couleur seule (ton « warning » au-delà de +15 %).
  */
 import { useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Flag, Minus } from 'lucide-react';
 import type { Tx } from '../api';
 import { formatDate } from '../format';
 import { formatCents } from '../format';
@@ -245,7 +245,10 @@ export function TxRows({ rows, showCategory, onOpen }: { rows: Tx[]; showCategor
             <button type="button" onClick={() => onOpen(t)} title="Ouvrir l’opération">
               <span className="an-tx-date">{formatDate(t.date_budget, true)}</span>
               <span className="an-tx-label">
-                <span>{label}</span>
+                <span>
+                  {label}
+                  {t.a_verifier ? <Flag className="tx-flag-ico" size={12} strokeWidth={2.2} aria-label="À vérifier" /> : null}
+                </span>
                 {label !== t.libelle_brut ? <span className="bd-tx-raw">{t.libelle_brut}</span> : null}
               </span>
               {showCategory ? <span className="an-tx-cat">{t.categorie_nom ?? 'Sans catégorie'}</span> : null}

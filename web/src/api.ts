@@ -46,6 +46,8 @@ export interface Meta {
   anomalies: number;
   /** Transactions catégorisées par le LLM, à vérifier. */
   aVerifier: number;
+  /** Opérations marquées « à vérifier » à la main. */
+  marquees: number;
   llm: boolean;
   /** Charges fixes (V3), pour les rattachements. */
   charges: { id: number; nom: string; actif: number; sens?: 'debit' | 'credit' }[];
@@ -83,6 +85,8 @@ export interface Tx {
   rule_id: number | null;
   nb_parts: number;
   note: string | null;
+  /** 1 si l'opération est marquée « à vérifier ». */
+  a_verifier: number;
   compte_nom: string;
   carte_nom: string | null;
   carte_last4: string | null;

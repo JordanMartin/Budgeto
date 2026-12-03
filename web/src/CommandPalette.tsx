@@ -112,7 +112,7 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
           key: 't-' + t.id,
           group: 'Opérations',
           label: t.libelle_suggere || t.libelle_brut,
-          hint: formatDate(t.date_budget),
+          hint: formatDate(t.date_budget) + (t.a_verifier ? ' · à vérifier' : ''),
           right: formatCents(t.montant),
           icon: t.type === 'transfert_interne' ? badge('transfer') : t.type === 'reglement_carte' ? badge('card') : <CategoryIcon id={c?.id} name={c?.nom} parent={p?.nom} color={c?.couleur ?? p?.couleur} />,
           run: go('transactions', { q: query }),
