@@ -1,6 +1,6 @@
--- Placements : titres détenus (actions, ETF, fonds, crypto...) suivis par mouvements, valorisés par des cours saisis à la main.
+-- Placements : quantités détenues de titres (actions, ETF, fonds, crypto...), valorisées par des cours saisis à la main.
 --
--- Un compte qui a au moins un mouvement est « suivi par positions » : la vue 360 le valorise par
+-- Un compte qui a au moins une position est « suivi par positions » : la vue 360 le valorise par
 -- quantité × dernier cours + liquidités, et ses relevés manuels ne servent plus.
 
 CREATE TABLE instrument (
@@ -13,20 +13,16 @@ CREATE TABLE instrument (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- Achats et ventes. Les titres déjà détenus se saisissent comme un achat à leur prix de revient.
-CREATE TABLE position_movement (
+-- Quantité détenue d'un titre sur un compte (pas d'achats ni de ventes : on met la quantité à jour).
+CREATE TABLE position (
   id INTEGER PRIMARY KEY,
   account_id INTEGER NOT NULL REFERENCES account(id) ON DELETE CASCADE,
   instrument_id INTEGER NOT NULL REFERENCES instrument(id),
-  date TEXT NOT NULL,
-  sens TEXT NOT NULL CHECK (sens IN ('achat', 'vente')),
-  quantite REAL NOT NULL CHECK (quantite > 0),
-  montant INTEGER NOT NULL CHECK (montant >= 0),  -- quantité × prix unitaire, en centimes, hors frais
-  frais INTEGER NOT NULL DEFAULT 0 CHECK (frais >= 0),
+  quantite REAL NOT NULL CHECK (quantite >= 0),
+  date TEXT NOT NULL,                            -- date de la dernière mise à jour de la quantité
   note TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  UNIQUE (account_id, instrument_id)
 );
-CREATE INDEX movement_account ON position_movement(account_id, instrument_id, date);
 
 -- Cours saisis, un par titre et par jour. En euros (REAL) : un cours peut avoir plus de deux décimales.
 CREATE TABLE price_quote (

@@ -243,7 +243,7 @@ export function accounts360(db: DB, ref = today()) {
       date: pos ? pos.coursAu : snap?.date ?? null,
       manuel: !pos && snap?.source === 'manual',
       ancien: pos ? pos.ancien : a.nature === 'external' && (!snap || snap.date < staleLimit),
-      positions: pos ? { lignes: pos.lignes.length, plusValue: pos.plusValue, cout: pos.cout } : null,
+      positions: pos ? pos.lignes.filter((l) => l.quantite > 0).length : null,
       cartes: cs,
       enCours: cs.reduce((s, c) => s + c.enCours, 0),
     };

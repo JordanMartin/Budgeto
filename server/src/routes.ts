@@ -14,8 +14,8 @@ import {
   type RecurringInput,
 } from './domain/recurring.js';
 import {
-  accountPositions, createInstrument, createMovement, deleteInstrument, deleteMovement, listInstruments, listMovements, placementsOverview, PlacementError,
-  priceHistory, setCash, setPrice, updateInstrument, updateMovement,
+  accountPositions, createInstrument, deleteInstrument, deletePosition, listInstruments, placementsOverview, PlacementError, priceHistory, setCash, setPosition,
+  setPrice, updateInstrument,
 } from './domain/placements.js';
 import { categorisationOverview, llmAvailable, suggestWithLlm, LlmError } from './domain/llm.js';
 
@@ -152,14 +152,17 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     }),
   );
   app.delete<{ Params: { id: string } }>('/api/cours/:id', async (req) => (db.prepare('DELETE FROM price_quote WHERE id = ?').run(Number(req.params.id)), { ok: true }));
-  app.get<{ Querystring: { compte?: string; titre?: string } }>('/api/mouvements', async (req) =>
-    listMovements(db, { accountId: Number(req.query.compte) || undefined, instrumentId: Number(req.query.titre) || undefined }),
+  /** Quantité détenue d'un titre sur un compte ; un cours peut l'accompagner (même date). */
+  app.put<{ Body: Record<string, unknown> }>('/api/positions', async (req, reply) =>
+    placement(reply, () =>
+      db.transaction(() => {
+        const id = setPosition(db, req.body);
+        if (req.body.cours != null && req.body.cours !== '') setPrice(db, Number(req.body.instrument_id), req.body.date, req.body.cours);
+        return { id };
+      })(),
+    ),
   );
-  app.post<{ Body: Record<string, unknown> }>('/api/mouvements', async (req, reply) => placement(reply, () => ({ id: createMovement(db, req.body) })));
-  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/mouvements/:id', async (req, reply) =>
-    placement(reply, () => (updateMovement(db, Number(req.params.id), req.body), { ok: true })),
-  );
-  app.delete<{ Params: { id: string } }>('/api/mouvements/:id', async (req, reply) => placement(reply, () => (deleteMovement(db, Number(req.params.id)), { ok: true })));
+  app.delete<{ Params: { id: string } }>('/api/positions/:id', async (req) => (deletePosition(db, Number(req.params.id)), { ok: true }));
 
   // ---------------------------------------------------------------- Cartes
   app.get('/api/cards', async () => {
