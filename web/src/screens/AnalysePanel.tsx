@@ -1,5 +1,5 @@
 /**
- * Panneau latéral de l'Analyse : un mois, un poste, ou un poste sur un mois.
+ * Panneau latéral de l'Analyse : un mois, un poste, un poste sur un mois, ou les opérations trouvées par la recherche.
  * On y lit les opérations sans quitter la page ; un clic sur une opération l'ouvre pour la corriger.
  */
 import { useEffect, useState, type ReactNode } from 'react';
@@ -17,7 +17,8 @@ import {
 export type Volet =
   | { kind: 'mois'; key: string }
   | { kind: 'poste'; id: number | null }
-  | { kind: 'case'; id: number | null; key: string };
+  | { kind: 'case'; id: number | null; key: string }
+  | { kind: 'recherche' };
 
 export interface PanelContext {
   meta: Meta | null;
@@ -433,6 +434,44 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
   );
 }
 
+// ---------------------------------------------------------------- Opérations trouvées par la recherche
+/** Les opérations que la recherche fait compter dans les chiffres, pour les contrôler ; les plus gros montants d'abord. */
+function SearchPanel({ ctx, onClose, onOpen }: { ctx: PanelContext; onClose: () => void; onOpen: (t: Tx) => void }) {
+  const params = { ...txParams(ctx, undefined, firstDay(ctx.from), endDay(ctx.to)), ...biggest(ctx.sens) };
+  const { data, error, loading } = useTx(ctx, { ...params, pageSize: 50 });
+  return (
+    <Shell
+      title={`Recherche « ${ctx.q} »`}
+      sub={
+        data ? (
+          <>
+            {data.total} opération{data.total > 1 ? 's' : ''} sur la période
+            {ctx.sens === 'depenses' && data.totaux.depenses ? ` · ${euros(data.totaux.depenses)}` : ''}
+            {ctx.sens === 'revenus' && data.totaux.revenus ? ` · ${euros(data.totaux.revenus)}` : ''}
+          </>
+        ) : loading ? (
+          'Recherche…'
+        ) : null
+      }
+      onClose={onClose}
+    >
+      {error ? <Alert tone="danger" title="Recherche impossible">{error}</Alert> : null}
+      {data && !data.rows.length ? <p className="caption">Aucune opération ne correspond sur cette période.</p> : null}
+      {data && data.rows.length ? (
+        <>
+          <TxRows rows={data.rows} showCategory onOpen={onOpen} />
+          <div className="an-more">
+            <span className="caption">{data.rows.length < data.total ? `${data.rows.length} premières sur ${data.total}` : ''}</span>
+            <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm" onClick={() => openTransactions(params)}>
+              <ExternalLink size={14} aria-hidden="true" /> Transactions
+            </button>
+          </div>
+        </>
+      ) : null}
+    </Shell>
+  );
+}
+
 export function AnalysePanel({ ctx, volet, go, onClose, onOpen }: { ctx: PanelContext; volet: Volet; go: (v: Volet) => void; onClose: () => void; onOpen: (t: Tx) => void }) {
   switch (volet.kind) {
     case 'mois':
@@ -441,5 +480,7 @@ export function AnalysePanel({ ctx, volet, go, onClose, onOpen }: { ctx: PanelCo
       return <PostePanel key={String(volet.id)} ctx={ctx} id={volet.id} go={go} onClose={onClose} onOpen={onOpen} />;
     case 'case':
       return <CasePanel key={`${volet.id}-${volet.key}`} ctx={ctx} id={volet.id} k={volet.key} go={go} onClose={onClose} onOpen={onOpen} />;
+    case 'recherche':
+      return <SearchPanel ctx={ctx} onClose={onClose} onOpen={onOpen} />;
   }
 }
