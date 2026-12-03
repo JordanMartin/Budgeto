@@ -126,10 +126,6 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
           <Amount cents={total} variant="balance" size="xl" />
         </div>
         <div className="page-actions">
-          {detenus.length ? <Button onClick={() => setVue({ kind: 'cours' })}>Mettre à jour les cours</Button> : null}
-          <Button icon="plus" onClick={() => setReleve('choose')} disabled={externals.length === 0}>
-            Saisir un relevé
-          </Button>
           <Button icon="plus" onClick={() => setEditAccount(NEW_EXTERNAL)}>
             Ajouter un compte externe
           </Button>
@@ -169,7 +165,15 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
               <AccountGroup group="epargne" title={TITLES.epargne} accounts={items(epargne)} />
             </div>
             <div className="stack-lg" style={{ minWidth: 0 }}>
-              <AccountGroup group="placement" title={TITLES.placement} accounts={items(placement)} />
+              <AccountGroup
+                group="placement"
+                title={TITLES.placement}
+                accounts={items(placement)}
+                menu={[
+                  ...(detenus.length ? [{ label: 'Mettre à jour les cours', icon: 'trending' as const, onClick: () => setVue({ kind: 'cours' }) }] : []),
+                  ...(externals.length ? [{ label: 'Saisir un relevé', icon: 'releve' as const, onClick: () => setReleve('choose') }] : []),
+                ]}
+              />
               {coursAnciens ? (
                 <Alert
                   tone="warning"

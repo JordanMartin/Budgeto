@@ -395,7 +395,7 @@ export function RowMenu({ items, label }: { items: RowMenuItem[]; label: string 
     </div>
   );
 }
-export function AccountGroup({ group, title, accounts }: { group: keyof typeof GROUPS; title: string; accounts: AccountItem[] }) {
+export function AccountGroup({ group, title, accounts, menu }: { group: keyof typeof GROUPS; title: string; accounts: AccountItem[]; menu?: RowMenuItem[] }) {
   const total = accounts.reduce((a, x) => a + (x.cents || 0), 0);
   return (
     <section className="bd-acc">
@@ -404,7 +404,10 @@ export function AccountGroup({ group, title, accounts }: { group: keyof typeof G
           <span className="bd-acc-swatch" style={{ background: GROUPS[group] }} />
           {title}
         </h3>
-        <Amount cents={total} variant="balance" size="lg" />
+        <span className="bd-acc-head-right">
+          <Amount cents={total} variant="balance" size="lg" />
+          {menu?.length ? <RowMenu items={menu} label={`Actions : ${title}`} /> : null}
+        </span>
       </header>
       {accounts.length === 0 ? <div className="bd-acc-row bd-acc-empty">Aucun compte dans ce groupe</div> : null}
       {accounts.map((a) => (
