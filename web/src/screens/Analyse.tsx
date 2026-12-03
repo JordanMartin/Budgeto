@@ -25,7 +25,7 @@ type Tri = 'montant' | 'ecart' | 'nom';
 
 // ---------------------------------------------------------------- État dans l'URL
 // #/analyse?periode=12m (ou du=AAAA-MM&au=AAAA-MM)&sens=revenus&ref=n1&comptes=1,2&categories=3&tri=nom&q=…&volet=poste:12
-const PRESETS: Preset[] = ['mois', 'mois-1', '3m', '6m', '12m', 'annee', 'annee-1'];
+const PRESETS: Preset[] = ['mois', 'mois-1', '6m', '12m', 'annee', 'annee-1', 'tout'];
 const MONTH = /^\d{4}-\d{2}$/;
 const idOf = (s: string) => (s === 'aucune' ? null : Number(s));
 function readPeriode(p: URLSearchParams): Periode {

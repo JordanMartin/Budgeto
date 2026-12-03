@@ -7,7 +7,7 @@ import { Segmented } from '../ds';
 import { useDismiss } from '../hooks';
 import { addMonths, monthsBetween, monthShort, ym, type Reference, type Sens } from './AnalyseParts';
 
-export type Preset = 'mois' | 'mois-1' | '3m' | '6m' | '12m' | 'annee' | 'annee-1' | 'perso';
+export type Preset = 'mois' | 'mois-1' | '6m' | '12m' | 'annee' | 'annee-1' | 'tout' | 'perso';
 /** Période en mois entiers (AAAA-MM). */
 export interface Periode {
   preset: Preset;
@@ -18,12 +18,15 @@ export interface Periode {
 const PRESETS: { value: Exclude<Preset, 'perso'>; label: (y: number) => string }[] = [
   { value: 'mois', label: () => 'Ce mois-ci' },
   { value: 'mois-1', label: () => 'Mois dernier' },
-  { value: '3m', label: () => '3 derniers mois' },
   { value: '6m', label: () => '6 derniers mois' },
   { value: '12m', label: () => '12 derniers mois' },
   { value: 'annee', label: () => 'Cette année' },
   { value: 'annee-1', label: (y) => `Année ${y - 1}` },
+  { value: 'tout', label: () => 'Tout l’historique' },
 ];
+
+/** « Tout l'historique » : la période la plus longue que l'API accepte ; les premiers mois vides sont ensuite retirés. */
+const HISTORIQUE_MOIS = 240;
 
 export function presetPeriode(p: Exclude<Preset, 'perso'>): Periode {
   const cur = ym(new Date());
@@ -31,11 +34,11 @@ export function presetPeriode(p: Exclude<Preset, 'perso'>): Periode {
   const range: Record<typeof p, [string, string]> = {
     mois: [cur, cur],
     'mois-1': [addMonths(cur, -1), addMonths(cur, -1)],
-    '3m': [addMonths(cur, -2), cur],
     '6m': [addMonths(cur, -5), cur],
     '12m': [addMonths(cur, -11), cur],
     annee: [`${y}-01`, cur],
     'annee-1': [`${y - 1}-01`, `${y - 1}-12`],
+    tout: [addMonths(cur, -(HISTORIQUE_MOIS - 1)), cur],
   };
   return { preset: p, from: range[p][0], to: range[p][1] };
 }
@@ -45,6 +48,7 @@ export function periodeTitle(p: Periode): { title: string; range: string } {
   const range = p.from === p.to ? '' : `${monthShort(p.from)} – ${monthShort(p.to)}`;
   if (p.preset !== 'perso') {
     const label = PRESETS.find((x) => x.value === p.preset)!.label(y);
+    if (p.preset === 'tout') return { title: label, range: '' };
     return { title: label, range: p.from === p.to ? monthShort(p.from) : range };
   }
   if (p.from === p.to) return { title: monthShort(p.from), range: '' };
@@ -80,7 +84,7 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
   };
   return (
     <div className="an-period pop-anchor" ref={ref}>
-      <button type="button" className="bd-btn bd-btn-quiet an-icon-btn" aria-label="Période précédente" title="Période précédente" onClick={() => onChange(shiftPeriode(value, -1))}>
+      <button type="button" className="bd-btn bd-btn-quiet an-icon-btn" aria-label="Période précédente" title="Période précédente" disabled={value.preset === 'tout'} onClick={() => onChange(shiftPeriode(value, -1))}>
         <ChevronLeft size={16} strokeWidth={1.75} />
       </button>
       <button
