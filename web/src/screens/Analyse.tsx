@@ -157,7 +157,7 @@ export function Analyse({ meta, params }: ScreenProps) {
       {data ? (
         <div className={shown && ctx ? 'an-layout has-panel' : 'an-layout'}>
           <div className={loading ? 'an-content refetching' : 'an-content'}>
-            <Recap data={data} previous={previous} reference={reference} sens={sens} selected={selectedKey} onSelect={(k) => setVolet({ kind: 'mois', key: k })} />
+            <Recap filtered={categories.length > 0} data={data} previous={previous} reference={reference} sens={sens} selected={selectedKey} onSelect={(k) => setVolet({ kind: 'mois', key: k })} />
 
             <section className="an-section" aria-labelledby="an-postes">
               <div className="an-section-head">
@@ -285,7 +285,7 @@ export function Analyse({ meta, params }: ScreenProps) {
 }
 
 /** Chiffres clés de la période et frise des mois ; un clic sur un mois ouvre son détail. */
-function Recap({ data, previous, reference, sens, selected, onSelect }: { data: Stats; previous: Stats | null; reference: Reference; sens: Sens; selected?: string; onSelect: (k: string) => void }) {
+function Recap({ filtered, data, previous, reference, sens, selected, onSelect }: { filtered: boolean; data: Stats; previous: Stats | null; reference: Reference; sens: Sens; selected?: string; onSelect: (k: string) => void }) {
   const keys = data.mois;
   const values = data.totaux.map((t) => t[sens]);
   const complete = values.filter((_, i) => !isPartial(keys[i]));
@@ -319,28 +319,33 @@ function Recap({ data, previous, reference, sens, selected, onSelect }: { data: 
           </span>
         </div>
         <dl className="an-recap-row">
-          {sens === 'depenses' ? (
-            <div>
-              <dt className="caption">Revenus</dt>
-              <dd className="bd-amount bd-amount-credit">+{euros(data.total.revenus)}</dd>
-            </div>
-          ) : (
-            <div>
-              <dt className="caption">Dépenses</dt>
-              <dd className="bd-amount">{euros(data.total.depenses)}</dd>
-            </div>
+          {/* Avec un filtre de catégories, revenus, solde et épargne ne portent pas sur la même sélection : masqués. */}
+          {filtered ? null : (
+            <>
+              {sens === 'depenses' ? (
+                <div>
+                  <dt className="caption">Revenus</dt>
+                  <dd className="bd-amount bd-amount-credit">+{euros(data.total.revenus)}</dd>
+                </div>
+              ) : (
+                <div>
+                  <dt className="caption">Dépenses</dt>
+                  <dd className="bd-amount">{euros(data.total.depenses)}</dd>
+                </div>
+              )}
+              <div>
+                <dt className="caption">Solde</dt>
+                <dd className={solde < 0 ? 'bd-amount bd-amount-negative' : 'bd-amount'}>
+                  {solde < 0 ? '−' : '+'}
+                  {euros(solde)}
+                </dd>
+              </div>
+              <div title="Versé vers livrets et placements, net des retraits">
+                <dt className="caption">Épargne</dt>
+                <dd className="bd-amount">{euros(data.total.epargne)}</dd>
+              </div>
+            </>
           )}
-          <div>
-            <dt className="caption">Solde</dt>
-            <dd className={solde < 0 ? 'bd-amount bd-amount-negative' : 'bd-amount'}>
-              {solde < 0 ? '−' : '+'}
-              {euros(solde)}
-            </dd>
-          </div>
-          <div title="Versé vers livrets et placements, net des retraits">
-            <dt className="caption">Épargne</dt>
-            <dd className="bd-amount">{euros(data.total.epargne)}</dd>
-          </div>
           {data.total.depenses > 0 ? (
             <div title="Part des dépenses rattachées à une charge fixe (Budget)">
               <dt className="caption">Charges fixes</dt>
