@@ -6,6 +6,7 @@ import { Meter } from '../charts';
 import { CategoryField } from '../CategoryPicker';
 import { Badge, Button, CategoryTag, Field, Panel } from '../ds';
 import { formatCents, formatMonth, parseCents } from '../format';
+import { FoldPanel, Gauge, paceOf, RankBars } from './BudgetFold';
 
 interface BudgetLine {
   categoryId: number;
@@ -73,6 +74,13 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
     };
 
     const t = data?.total;
+    const pace = paceOf(mois);
+    const hors = data?.horsBudget ?? [];
+    const horsTop = hors.slice(0, 5);
+    const horsReste = hors.slice(5);
+    // Sans catégorie : pas de filtre possible côté opérations, on propose de catégoriser.
+    const voirOps = (categoryId: number | null) =>
+      categoryId == null ? navigate('categorisation') : navigate('transactions', { categories: String(categoryId), from: `${mois}-01`, to: lastDay(mois) });
 
     return (
       <section id="enveloppes" className="budget-section">
@@ -103,14 +111,46 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
           </Panel>
         ) : null}
 
-        <Panel
+        <FoldPanel
+          id="enveloppes"
           title="Enveloppes"
+          foldable={!!data?.lignes.length}
+          detailLabel="Gérer les enveloppes"
+          summary={
+            <div className="fold-body">
+              <ul className="env-grid">
+                {data?.lignes.map((l) => {
+                  const over = l.depense > l.budget;
+                  return (
+                    <li key={l.categoryId} className="env-row">
+                      <button type="button" className="link-btn env-name" onClick={() => voirOps(l.categoryId)}>
+                        <CategoryTag name={l.nom} parent={l.parent} color={l.couleur} />
+                      </button>
+                      <Gauge value={l.depense} max={l.budget} pace={pace} label={l.nom} />
+                      <span className="env-amount">
+                        <b className="bd-amount">{formatCents(l.depense)}</b>
+                        <span className="muted"> / {formatCents(l.budget)}</span>
+                      </span>
+                      <span className="env-state">
+                        {over ? <Badge tone="warning">+{formatCents(-l.reste)}</Badge> : <span className="caption">reste {formatCents(l.reste)}</span>}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {pace != null ? (
+                <p className="caption dash-legend">
+                  <span className="dash-legend-pace" aria-hidden="true" />
+                  Rythme du mois : {pace} % du mois écoulé
+                </p>
+              ) : null}
+            </div>
+          }
           subtitle={
             data?.lignes.length && t
               ? `${formatCents(t.depense)} dépensés sur ${formatCents(t.budget)} · opérations des charges fixes non comptées`
               : 'Ce que vous vous autorisez à dépenser par catégorie, en plus des charges fixes.'
           }
-          flush
         >
           {data?.lignes.length ? (
             <ul className="budget-list">
@@ -123,7 +163,7 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
                       <button
                         type="button"
                         className="link-btn"
-                        onClick={() => navigate('transactions', { categories: String(l.categoryId), from: `${mois}-01`, to: lastDay(mois) })}
+                        onClick={() => voirOps(l.categoryId)}
                       >
                         <CategoryTag name={l.nom} parent={l.parent} color={l.couleur} />
                       </button>
@@ -167,10 +207,27 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
               </Button>
             </div>
           )}
-        </Panel>
+        </FoldPanel>
 
         {data?.horsBudget.length ? (
-          <Panel title="Dépenses hors budget" subtitle="Catégories dépensées ce mois sans enveloppe ni charge fixe." flush>
+          <FoldPanel
+            id="hors-budget"
+            title="Dépenses hors budget"
+            subtitle={`${formatCents(hors.reduce((s, h) => s + h.depense, 0))} dans ${hors.length} catégorie${hors.length > 1 ? 's' : ''} sans enveloppe ni charge fixe.`}
+            detailLabel="Voir la liste"
+            summary={
+              <div className="fold-body">
+                <RankBars
+                  rows={horsTop.map((h) => ({ key: String(h.categoryId), label: <CategoryTag name={h.categoryId == null ? null : h.nom} color={h.couleur} />, value: h.depense, onClick: () => voirOps(h.categoryId) }))}
+                  rest={
+                    horsReste.length
+                      ? `et ${horsReste.length} autre${horsReste.length > 1 ? 's' : ''} catégorie${horsReste.length > 1 ? 's' : ''} · ${formatCents(horsReste.reduce((s, h) => s + h.depense, 0))}`
+                      : undefined
+                  }
+                />
+              </div>
+            }
+          >
             <div className="bd-table-wrap">
               <table className="bd-table simple-table">
                 <tbody>
@@ -196,7 +253,7 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
                 </tbody>
               </table>
             </div>
-          </Panel>
+          </FoldPanel>
         ) : null}
       </section>
     );

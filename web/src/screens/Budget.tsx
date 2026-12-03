@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ScreenProps } from '../App';
 import { Alert, Button, Icon, Stat } from '../ds';
 import { formatCents, formatMonth } from '../format';
 import { useApi } from '../hooks';
 import { ym } from './Analyse';
+import { FoldContext, type FoldState } from './BudgetFold';
 import { ChargesSection, type ChargesHandle, type Overview } from './Charges';
 import { EnveloppesSection, type Budgets, type EnveloppesHandle } from './Enveloppes';
 
@@ -19,6 +20,9 @@ const shift = (m: string, n: number) => {
  *
  * Paramètres : `mois` (AAAA-MM) et `voir` (identifiant d'une section à afficher : charges-fixes,
  * enveloppes, charges-detectees).
+ *
+ * À l'arrivée, chaque section est repliée sur une vue graphique de son état ; « Voir le détail » déplie
+ * la liste complète. La section demandée par `voir` arrive dépliée.
  */
 export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
   const current = ym(new Date());
@@ -28,9 +32,23 @@ export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
   const chargesRef = useRef<ChargesHandle>(null);
   const enveloppesRef = useRef<EnveloppesHandle>(null);
   const [menu, setMenu] = useState(false);
+  const voir = params.get('voir');
+  const [ouvertes, setOuvertes] = useState<Set<string>>(() => new Set(voir ? [voir] : []));
+  const fold = useMemo<FoldState>(
+    () => ({
+      isOpen: (id) => ouvertes.has(id),
+      toggle: (id, open) =>
+        setOuvertes((prev) => {
+          const next = new Set(prev);
+          if (open ?? !next.has(id)) next.add(id);
+          else next.delete(id);
+          return next;
+        }),
+    }),
+    [ouvertes],
+  );
 
   // Section demandée par un lien (accueil, anomalies) : on y descend une fois les données chargées.
-  const voir = params.get('voir');
   const scrolled = useRef(false);
   const loaded = !!charges.data && !!budgets.data;
   useEffect(() => {
@@ -134,9 +152,11 @@ export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
         <Stat label="Hors budget" value={<span className="bd-amount bd-amount-lg">{formatCents(horsBudget)}</span>} hint="Dépenses sans enveloppe ni charge fixe" />
       </div>
 
-      <ChargesSection ref={chargesRef} mois={mois} data={charges.data} reload={charges.reload} meta={meta} refreshMeta={refreshMeta}>
-        <EnveloppesSection ref={enveloppesRef} mois={mois} data={budgets.data} reload={budgets.reload} meta={meta} />
-      </ChargesSection>
+      <FoldContext.Provider value={fold}>
+        <ChargesSection ref={chargesRef} mois={mois} data={charges.data} reload={charges.reload} meta={meta} refreshMeta={refreshMeta}>
+          <EnveloppesSection ref={enveloppesRef} mois={mois} data={budgets.data} reload={budgets.reload} meta={meta} />
+        </ChargesSection>
+      </FoldContext.Provider>
     </main>
   );
 }
