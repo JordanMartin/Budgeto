@@ -363,7 +363,7 @@ function AlimentationSection({ comptes, foyer, onPick }: { comptes: Alimentation
                     </span>
                     <span className="caption" style={{ gridColumn: '1 / -1' }}>
                       {e.nb} entrée{e.nb > 1 ? 's' : ''}
-                      {e.internes && e.externes ? ` · ${euros(e.internes)} depuis un compte suivi, ${euros(e.externes)} d’ailleurs` : e.internes ? ' · depuis un compte suivi' : ''}
+                      {e.internes && e.externes ? ` · ${euros(e.internes)} depuis un compte suivi, ${euros(e.externes)} d’ailleurs` : e.internes ? ' · depuis un compte suivi' : ' · depuis un compte non suivi ou extérieur'}
                     </span>
                   </div>
                 );

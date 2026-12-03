@@ -21,9 +21,8 @@ import { titulaireNames } from './personnes.js';
  *
  * Revenus fixes : le même modèle au crédit (`sens = 'credit'`). Un revenu fixe reconnaît les crédits
  * qui comptent comme revenus dans les statistiques (REVENU_SQL) : ni transfert interne, ni règlement ou
- * avoir carte, ni contribution qui est l'arrivée d'un virement depuis un compte suivi (l'argent est déjà
- * compté à son départ, sur le compte de la personne). Une contribution venant d'un compte non suivi est
- * en revanche un revenu du foyer suivi, et peut donc être un revenu fixe.
+ * avoir carte. Un virement venant d'un compte non suivi (celui d'un proche, par exemple) est en revanche
+ * un revenu du foyer suivi, et peut donc être un revenu fixe.
  */
 
 export const SENS = ['debit', 'credit'] as const;
