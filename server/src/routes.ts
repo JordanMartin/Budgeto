@@ -242,6 +242,18 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     reconcile(db);
     return { id };
   });
+  app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/contribution-rules/:id', async (req, reply) => {
+    const b = req.body;
+    if (!b.motif || !b.contributeur) return reply.code(400).send({ error: 'Motif et contributeur obligatoires.' });
+    update(db, 'contribution_rule', Number(req.params.id), {
+      account_id: b.account_id || null,
+      motif: String(b.motif).trim(),
+      montant: b.montant ? parseAmountFr(String(b.montant)) : null,
+      contributeur: String(b.contributeur).trim(),
+    });
+    reconcile(db);
+    return { ok: true };
+  });
   app.delete<{ Params: { id: string } }>('/api/contribution-rules/:id', async (req) => {
     db.prepare('DELETE FROM contribution_rule WHERE id = ?').run(Number(req.params.id));
     reconcile(db);
