@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useApi } from '../hooks';
 import { api } from '../api';
 import { Modal } from '../Modal';
 import { Alert, Amount, Badge, Button, Field, SelectField } from '../ds';
@@ -43,6 +44,9 @@ export interface Compte {
 export interface InstrumentRow extends Instrument {
   quantite: number;
   nbComptes: number;
+  /** Comptes qui détiennent l'actif (quantité > 0). */
+  comptes: { id: number; nom: string; quantite: number }[];
+  valeur: number;
   cours: Price | null;
   ancien: boolean;
 }
@@ -59,7 +63,7 @@ export const TYPES: { value: InstrumentType; label: string }[] = [
   { value: 'fonds', label: 'Fonds (OPCVM, UC)' },
   { value: 'crypto', label: 'Crypto' },
   { value: 'obligation', label: 'Obligation' },
-  { value: 'autre', label: 'Autre' },
+  { value: 'autre', label: 'Autre actif' },
 ];
 
 /** Quantité : jusqu'à 8 décimales (crypto), sans zéros inutiles. */
@@ -74,18 +78,21 @@ export function parseDecimal(s: string): number | null {
 }
 const toInput = (n: number) => String(n).replace('.', ',');
 const titre = (i: Instrument) => (i.code ? `${i.nom} (${i.code})` : i.nom);
+const details = (i: Instrument) => [i.code, i.isin, TYPES.find((t) => t.value === i.type)?.label].filter(Boolean).join(' · ');
 
 /**
  * Suivi par positions d'un compte de placement, ouvert depuis l'écran Comptes : lignes (quantité × dernier
  * cours), liquidités, cours. Un compte passe en suivi par positions dès sa première ligne.
  */
-export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCours }: {
+export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCours, onStop }: {
   compte: Compte;
   onClose: () => void;
   onAdd: () => void;
   onEdit: (l: Ligne) => void;
   onCash: () => void;
   onCours: () => void;
+  /** Arrête le suivi par positions (le compte revient au suivi par relevé). */
+  onStop: () => void;
 }) {
   const nb = compte.lignes.filter((l) => l.quantite > 0).length;
   return (
@@ -110,7 +117,7 @@ export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCour
           <table className="bd-table simple-table">
             <thead>
               <tr>
-                <th>Titre</th>
+                <th>Actif</th>
                 <th className="bd-num">Quantité</th>
                 <th className="bd-num">Dernier cours</th>
                 <th className="bd-num">Valeur</th>
@@ -122,7 +129,7 @@ export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCour
                 <tr key={l.id}>
                   <td>
                     <div>{l.instrument.nom}</div>
-                    <div className="caption">{[l.instrument.code, l.instrument.isin, TYPES.find((t) => t.value === l.instrument.type)?.label].filter(Boolean).join(' · ')}</div>
+                    <div className="caption">{details(l.instrument)}</div>
                   </td>
                   <td className="bd-num">
                     <div>{formatQty(l.quantite)}</div>
@@ -169,7 +176,12 @@ export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCour
             </tbody>
           </table>
         </div>
-        <p className="caption">Retirer toutes les lignes repasse le compte en suivi par relevé.</p>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <span className="caption">Le compte repasse alors en suivi par relevé ; les actifs et leurs cours sont gardés.</span>
+          <Button size="sm" variant="quiet" icon="undo" onClick={onStop}>
+            Arrêter le suivi par positions
+          </Button>
+        </div>
       </div>
     </Modal>
   );
@@ -228,7 +240,7 @@ export function LigneDialog({
   };
 
   return (
-    <Modal title={edit ? `Modifier ${edit.instrument.nom}` : 'Ajouter une ligne'} subtitle={accountId != null ? `Quantité détenue sur ${comptes.find((c) => c.accountId === accountId)?.nom ?? 'le compte'}` : 'Quantité détenue d’un titre sur un compte'} onClose={onClose}>
+    <Modal title={edit ? `Modifier ${edit.instrument.nom}` : 'Ajouter une ligne'} subtitle={accountId != null ? `Quantité détenue sur ${comptes.find((c) => c.accountId === accountId)?.nom ?? 'le compte'}` : 'Quantité détenue d’un actif sur un compte'} onClose={onClose}>
       <form className="stack" onSubmit={(e) => (e.preventDefault(), canSave && save())}>
         {edit ? null : (
           <div className="form-grid">
@@ -236,25 +248,22 @@ export function LigneDialog({
               <SelectField label="Compte" value={account} onChange={(e) => setAccount(e.target.value)} options={comptes.map((c) => ({ value: c.accountId, label: c.nom }))} />
             ) : null}
             <SelectField
-              label="Titre"
+              label="Actif"
               value={instrument}
               onChange={(e) => setInstrument(e.target.value)}
-              options={[...choices.map((i) => ({ value: String(i.id), label: titre(i) })), { value: NEW, label: 'Nouveau titre…' }]}
+              options={[...choices.map((i) => ({ value: String(i.id), label: titre(i) })), { value: NEW, label: 'Nouvel actif…' }]}
             />
           </div>
         )}
         {isNew || editTitre ? (
           <div className="form-grid">
-            <Field label="Nom du titre" placeholder="Amundi MSCI World" value={nouveau.nom} onChange={(e) => setNouveau({ ...nouveau, nom: e.target.value })} />
-            <SelectField label="Type" value={nouveau.type} onChange={(e) => setNouveau({ ...nouveau, type: e.target.value as InstrumentType })} options={TYPES} />
-            <Field label="Code (facultatif)" placeholder="CW8, BTC…" value={nouveau.code} onChange={(e) => setNouveau({ ...nouveau, code: e.target.value })} />
-            <Field label="ISIN (facultatif)" placeholder="LU1681043599" value={nouveau.isin} onChange={(e) => setNouveau({ ...nouveau, isin: e.target.value })} />
+            <ActifFields value={nouveau} onChange={setNouveau} />
           </div>
         ) : edit ? (
           <p className="caption">
-            {[edit.instrument.code, edit.instrument.isin, TYPES.find((t) => t.value === edit.instrument.type)?.label].filter(Boolean).join(' · ')}{' '}
+            {details(edit.instrument)}{' '}
             <button type="button" className="link-btn" onClick={() => setEditTitre(true)}>
-              Modifier le titre
+              Modifier l’actif
             </button>
           </p>
         ) : null}
@@ -275,7 +284,7 @@ export function LigneDialog({
             value={cours}
             onChange={(e) => setCours(e.target.value)}
             error={cours && c == null ? 'Cours illisible.' : undefined}
-            hint={current?.cours ? `Dernier : ${formatPrice(current.cours.cours)} au ${formatDate(current.cours.date)}` : 'En euros, par titre'}
+            hint={current?.cours ? `Dernier : ${formatPrice(current.cours.cours)} au ${formatDate(current.cours.date)}` : 'En euros, par unité'}
           />
         </div>
         {valeur != null ? <p className="muted">Valeur de la ligne : {formatCents(valeur)}</p> : null}
@@ -318,7 +327,7 @@ export function CoursDialog({ instruments, onClose, onSaved }: { instruments: In
           <table className="bd-table simple-table">
             <thead>
               <tr>
-                <th>Titre</th>
+                <th>Actif</th>
                 <th className="bd-num">Quantité</th>
                 <th className="bd-num">Dernier cours</th>
                 <th className="bd-num">Nouveau cours (€)</th>
@@ -398,6 +407,178 @@ export function LiquiditesDialog({ compte, onClose, onSaved }: { compte: Compte;
         <div className="row row-end">
           <Button variant="quiet" onClick={onClose}>Annuler</Button>
           <Button variant="primary" type="submit" disabled={cents == null || !date}>Enregistrer</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+type ActifValue = { nom: string; code: string; isin: string; type: InstrumentType };
+
+/** Champs d'un actif : nom, nature, code et ISIN facultatifs. */
+function ActifFields({ value, onChange }: { value: ActifValue; onChange: (v: ActifValue) => void }) {
+  return (
+    <>
+      <Field label="Nom de l’actif" placeholder="Amundi MSCI World, Bitcoin…" value={value.nom} onChange={(e) => onChange({ ...value, nom: e.target.value })} />
+      <SelectField label="Type" value={value.type} onChange={(e) => onChange({ ...value, type: e.target.value as InstrumentType })} options={TYPES} />
+      <Field label="Code (facultatif)" placeholder="CW8, BTC…" value={value.code} onChange={(e) => onChange({ ...value, code: e.target.value })} />
+      <Field label="ISIN (facultatif)" placeholder="LU1681043599" value={value.isin} onChange={(e) => onChange({ ...value, isin: e.target.value })} />
+    </>
+  );
+}
+
+/**
+ * Tous les actifs (actions, ETF, fonds, crypto…), ouverts depuis la carte Placements : quantité détenue tous
+ * comptes confondus, comptes détenteurs, dernier cours et valeur ; un clic ouvre l'actif pour le modifier.
+ */
+export function ActifsDialog({ instruments, onClose, onAdd, onEdit, onCours }: {
+  instruments: InstrumentRow[];
+  onClose: () => void;
+  onAdd: () => void;
+  onEdit: (i: InstrumentRow) => void;
+  onCours: () => void;
+}) {
+  const held = instruments.filter((i) => i.quantite > 0);
+  const total = instruments.reduce((s, i) => s + i.valeur, 0);
+  const sorted = [...instruments].sort((a, b) => b.valeur - a.valeur || a.nom.localeCompare(b.nom, 'fr'));
+  return (
+    <Modal title="Actifs" subtitle={`${instruments.length} actif${instruments.length > 1 ? 's' : ''} · ${held.length} détenu${held.length > 1 ? 's' : ''}`} large onClose={onClose}>
+      <div className="stack">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <div className="stack" style={{ gap: 2 }}>
+            <span className="caption">Quantités détenues × derniers cours, tous comptes confondus</span>
+            <Amount cents={total} variant="balance" size="lg" />
+          </div>
+          <div className="row">
+            <Button size="sm" onClick={onCours} disabled={held.length === 0}>Mettre à jour les cours</Button>
+            <Button size="sm" variant="primary" icon="plus" onClick={onAdd}>Ajouter un actif</Button>
+          </div>
+        </div>
+        {sorted.length ? (
+          <div className="bd-table-wrap">
+            <table className="bd-table simple-table">
+              <thead>
+                <tr>
+                  <th>Actif</th>
+                  <th className="bd-num">Détenu</th>
+                  <th className="bd-num">Dernier cours</th>
+                  <th className="bd-num">Valeur</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {sorted.map((i) => (
+                  <tr key={i.id} className="row-clickable" onClick={() => onEdit(i)}>
+                    <td>
+                      <div>{i.nom}</div>
+                      <div className="caption">{details(i)}</div>
+                    </td>
+                    <td className="bd-num">
+                      <div>{i.quantite > 0 ? formatQty(i.quantite) : <span className="muted">—</span>}</div>
+                      <div className="caption">{i.comptes.length ? i.comptes.map((c) => c.nom).join(', ') : 'Aucun compte'}</div>
+                    </td>
+                    <td className="bd-num">
+                      {i.cours ? (
+                        <>
+                          <div>{formatPrice(i.cours.cours)}</div>
+                          <div className="caption">{i.ancien ? <Badge tone="warning">du {formatDate(i.cours.date)}</Badge> : `au ${formatDate(i.cours.date)}`}</div>
+                        </>
+                      ) : i.quantite > 0 ? (
+                        <Badge tone="warning">Aucun cours</Badge>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                    <td className="bd-num">
+                      <Amount cents={i.valeur} variant="balance" />
+                    </td>
+                    <td className="bd-num">
+                      <Button size="sm" variant="quiet" onClick={(e) => (e.stopPropagation(), onEdit(i))}>
+                        Modifier
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="caption">Aucun actif pour l’instant. Ajoutez-en un, ou ajoutez une ligne à un compte de placement.</p>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Créer ou modifier un actif, saisir son cours du jour, voir ses derniers cours ; supprimer un actif sans ligne. */
+export function ActifDialog({ actif, onClose, onSaved }: { actif?: InstrumentRow; onClose: () => void; onSaved: () => void }) {
+  const [value, setValue] = useState<ActifValue>({ nom: actif?.nom ?? '', code: actif?.code ?? '', isin: actif?.isin ?? '', type: actif?.type ?? 'etf' });
+  const [cours, setCours] = useState('');
+  const [date, setDate] = useState(todayIso());
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const history = useApi<{ id: number; date: string; cours: number }[]>(actif ? `/api/instruments/${actif.id}/cours` : null);
+  const c = cours ? parseDecimal(cours) : null;
+  const canSave = value.nom.trim() !== '' && (!cours || c != null) && !busy;
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  const save = () =>
+    run(async () => {
+      let id = actif?.id;
+      if (id == null) id = (await api<{ id: number }>('/api/instruments', { body: value })).id;
+      else await api(`/api/instruments/${id}`, { method: 'PATCH', body: value });
+      if (cours) await api('/api/cours', { body: { date, cours: [{ instrument_id: id, cours }] } });
+    });
+  const remove = () => run(() => api(`/api/instruments/${actif!.id}`, { method: 'DELETE' }));
+  return (
+    <Modal title={actif ? actif.nom : 'Ajouter un actif'} subtitle={actif ? (actif.comptes.length ? `Détenu sur ${actif.comptes.map((x) => `${x.nom} (${formatQty(x.quantite)})`).join(', ')}` : 'Détenu sur aucun compte') : 'Action, ETF, fonds, crypto, obligation…'} onClose={onClose}>
+      <form className="stack" onSubmit={(e) => (e.preventDefault(), canSave && save())}>
+        <div className="form-grid">
+          <ActifFields value={value} onChange={setValue} />
+        </div>
+        <div className="form-grid">
+          <Field
+            label="Nouveau cours (facultatif)"
+            inputMode="decimal"
+            placeholder={actif?.cours ? toInput(actif.cours.cours) : '0,00'}
+            value={cours}
+            onChange={(e) => setCours(e.target.value)}
+            error={cours && c == null ? 'Cours illisible.' : undefined}
+            hint="En euros, par unité"
+          />
+          <Field label="Date du cours" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </div>
+        {history.data?.length ? (
+          <div className="stack" style={{ gap: 4 }}>
+            <span className="caption">Derniers cours</span>
+            <ul className="actif-cours">
+              {history.data.slice(0, 6).map((h) => (
+                <li key={h.id}>
+                  <span className="muted">{formatDate(h.date)}</span>
+                  <span>{formatPrice(h.cours)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {error ? <Alert tone="danger" title="Actif non enregistré">{error}</Alert> : null}
+        <div className="row row-end">
+          {actif && actif.nbComptes === 0 ? (
+            <Button variant="danger" onClick={remove} disabled={busy} style={{ marginRight: 'auto' }}>
+              Supprimer l’actif
+            </Button>
+          ) : null}
+          <Button variant="quiet" onClick={onClose}>Annuler</Button>
+          <Button variant="primary" type="submit" disabled={!canSave}>Enregistrer</Button>
         </div>
       </form>
     </Modal>

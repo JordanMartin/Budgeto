@@ -94,7 +94,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             title={d.cours == null ? `Aucun cours pour ${d.nom}` : `Cours de ${d.nom} daté de plus de ${d.jours} jours`}
             action={<Button size="sm" onClick={() => navigate('comptes', { cours: '1' })}>Mettre à jour les cours</Button>}
           >
-            {d.cours == null ? 'Ce titre est détenu mais compte pour 0 € tant qu’aucun cours n’est saisi.' : `Dernier cours le ${formatDate(a.date)} : ${formatPrice(d.cours)}.`}
+            {d.cours == null ? 'Cet actif est détenu mais compte pour 0 € tant qu’aucun cours n’est saisi.' : `Dernier cours le ${formatDate(a.date)} : ${formatPrice(d.cours)}.`}
           </Alert>
         );
       case 'releve_ancien':

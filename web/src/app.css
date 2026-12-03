@@ -652,3 +652,9 @@ button.an-mb-col:focus-visible { outline: 2px solid var(--focus); outline-offset
 
 /* Une étiquette de valeur vide ne masque pas la ligne de moyenne */
 .an-strip-val:empty { background: none; box-shadow: none; }
+
+/* Placements : liste et fiche des actifs */
+.row-clickable { cursor: pointer; }
+.row-clickable:hover td { background: var(--surface-sunken); }
+.actif-cours { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px var(--space-4); font-size: 13px; font-variant-numeric: tabular-nums; }
+.actif-cours li { display: flex; justify-content: space-between; gap: var(--space-2); }

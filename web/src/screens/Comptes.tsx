@@ -6,14 +6,16 @@ import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { personnesOf } from '../personnes';
 import { AccountDialog, ComptesReglages, NEW_EXTERNAL, type Account } from './ComptesReglages';
-import { CoursDialog, LigneDialog, LiquiditesDialog, PositionsDialog, type Ligne, type PlacementsOverview } from './Positions';
+import { ActifDialog, ActifsDialog, CoursDialog, LigneDialog, LiquiditesDialog, PositionsDialog, type InstrumentRow, type Ligne, type PlacementsOverview } from './Positions';
 
 /** Fenêtre ouverte : une seule à la fois ; une ligne ou des liquidités modifiées ramènent aux positions du compte. */
 type Vue =
   | { kind: 'positions'; id: number }
   | { kind: 'ligne'; id: number; edit?: Ligne }
   | { kind: 'cash'; id: number }
-  | { kind: 'cours'; id?: number };
+  | { kind: 'cours'; id?: number; fromActifs?: boolean }
+  | { kind: 'actifs' }
+  | { kind: 'actif'; edit?: InstrumentRow };
 
 interface Overview {
   date: string;
@@ -75,10 +77,22 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
     const a = accounts.data?.find((x) => x.id === id);
     if (a) setEditAccount(a);
   };
+  // Arrêter le suivi par positions : lignes et liquidités retirées, le compte revient au suivi par relevé.
+  const stopTracking = async (id: number) => {
+    const c = suivi(id);
+    const n = c?.lignes.length ?? 0;
+    if (!window.confirm(`Arrêter le suivi par positions de ${c?.nom ?? 'ce compte'} ? Ses ${n} ligne${n > 1 ? 's' : ''} et ses liquidités seront retirées ; il sera de nouveau valorisé par ses relevés. Les actifs et leurs cours sont gardés.`)) return;
+    await api(`/api/placements/${id}/positions`, { method: 'DELETE' });
+    savedPositions(null);
+  };
   const modifier = (id: number): RowMenuItem => ({ label: 'Modifier le compte', icon: 'pencil', hint: 'Nom, type, propriétaire, groupe de la vue 360', onClick: () => edit(id) });
   const menuOf = (c: (typeof groups)[number]['comptes'][number]): RowMenuItem[] =>
     c.positions != null
-      ? [{ label: 'Voir les positions', icon: 'eye', onClick: () => setVue({ kind: 'positions', id: c.id }) }, modifier(c.id)]
+      ? [
+          { label: 'Voir les positions', icon: 'eye', onClick: () => setVue({ kind: 'positions', id: c.id }) },
+          { label: 'Arrêter le suivi par positions', icon: 'undo', hint: 'Revenir au suivi par relevé', onClick: () => stopTracking(c.id) },
+          modifier(c.id),
+        ]
       : c.nature === 'external'
       ? [
           { label: 'Saisir un relevé', icon: 'releve', onClick: () => setReleve(c.id) },
@@ -170,6 +184,7 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
                 title={TITLES.placement}
                 accounts={items(placement)}
                 menu={[
+                  { label: 'Actifs', icon: 'coins', hint: 'Actions, ETF, fonds, crypto… : quantités, cours, valeur', onClick: () => setVue({ kind: 'actifs' }) },
                   ...(detenus.length ? [{ label: 'Mettre à jour les cours', icon: 'trending' as const, onClick: () => setVue({ kind: 'cours' }) }] : []),
                   ...(externals.length ? [{ label: 'Saisir un relevé', icon: 'releve' as const, onClick: () => setReleve('choose') }] : []),
                 ]}
@@ -177,10 +192,10 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
               {coursAnciens ? (
                 <Alert
                   tone="warning"
-                  title={`${coursAnciens} titre${coursAnciens > 1 ? 's' : ''} sans cours récent`}
+                  title={`${coursAnciens} actif${coursAnciens > 1 ? 's' : ''} sans cours récent`}
                   action={<Button size="sm" onClick={() => setVue({ kind: 'cours' })}>Mettre à jour les cours</Button>}
                 >
-                  Un cours de plus de 31 jours, ou absent, fausse la vue 360. Un titre sans cours compte pour 0 €.
+                  Un cours de plus de 31 jours, ou absent, fausse la vue 360. Un actif sans cours compte pour 0 €.
                 </Alert>
               ) : null}
               {stale.filter((c) => c.positions == null).map((c) => (
@@ -206,6 +221,7 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
           onEdit={(l) => setVue({ kind: 'ligne', id: vue.id, edit: l })}
           onCash={() => setVue({ kind: 'cash', id: vue.id })}
           onCours={() => setVue({ kind: 'cours', id: vue.id })}
+          onStop={() => stopTracking(vue.id)}
         />
       ) : null}
       {pl && vue?.kind === 'ligne' && suivi(vue.id) ? (
@@ -224,9 +240,21 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
       {pl && vue?.kind === 'cours' ? (
         <CoursDialog
           instruments={vue.id != null ? detenus.filter((i) => suivi(vue.id!)?.lignes.some((l) => l.instrument.id === i.id && l.quantite > 0)) : detenus}
-          onClose={() => (vue.id != null ? back(vue.id) : setVue(null))}
-          onSaved={() => savedPositions(vue.id != null ? { kind: 'positions', id: vue.id } : null)}
+          onClose={() => (vue.id != null ? back(vue.id) : setVue(vue.fromActifs ? { kind: 'actifs' } : null))}
+          onSaved={() => savedPositions(vue.id != null ? { kind: 'positions', id: vue.id } : vue.fromActifs ? { kind: 'actifs' } : null)}
         />
+      ) : null}
+      {pl && vue?.kind === 'actifs' ? (
+        <ActifsDialog
+          instruments={pl.instruments}
+          onClose={() => setVue(null)}
+          onAdd={() => setVue({ kind: 'actif' })}
+          onEdit={(i) => setVue({ kind: 'actif', edit: i })}
+          onCours={() => setVue({ kind: 'cours', fromActifs: true })}
+        />
+      ) : null}
+      {pl && vue?.kind === 'actif' ? (
+        <ActifDialog key={vue.edit?.id ?? 'nouveau'} actif={vue.edit} onClose={() => setVue({ kind: 'actifs' })} onSaved={() => savedPositions({ kind: 'actifs' })} />
       ) : null}
 
       <ComptesReglages accounts={accounts.data ?? []} version={version} onEditAccount={setEditAccount} onChange={changed} />

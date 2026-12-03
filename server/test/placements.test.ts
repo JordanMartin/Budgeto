@@ -4,7 +4,7 @@ import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { accounts360, anomalies } from '../src/domain/queries.js';
 import {
-  accountPositions, createInstrument, deleteInstrument, lastPrice, listInstruments, parseDecimal, placementsOverview, PlacementError, setCash, setPosition, setPrice,
+  accountPositions, createInstrument, deleteInstrument, lastPrice, listInstruments, parseDecimal, placementsOverview, PlacementError, setCash, setPosition, setPrice, stopTracking,
 } from '../src/domain/placements.js';
 import { createAccount, memoryDb } from './helpers.js';
 
@@ -62,6 +62,21 @@ describe('saisie des placements', () => {
     setPosition(db, { account_id: pea, instrument_id: btc, quantite: '0,1', date: REF });
     setPosition(db, { account_id: wallet, instrument_id: btc, quantite: '0,2', date: REF });
     expect(listInstruments(db, REF).find((i) => i.id === btc)).toMatchObject({ quantite: 0.3, nbComptes: 2 });
+    expect(listInstruments(db, REF).find((i) => i.id === btc)!.comptes.map((c) => c.nom)).toEqual(['PEA', 'Wallet']);
+  });
+
+  it('arrête le suivi par positions d’un compte sans toucher aux actifs ni à leurs cours', () => {
+    const { db, pea, cw8 } = setup();
+    db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-01-01', 999999, 'manual')").run(pea);
+    setPosition(db, { account_id: pea, instrument_id: cw8, quantite: 10, date: '2026-11-01' });
+    setPrice(db, cw8, '2026-12-01', 520);
+    setCash(db, pea, 12345, '2026-12-01');
+    expect(stopTracking(db, pea)).toBe(1);
+    expect(placementsOverview(db, REF).comptes.find((c) => c.accountId === pea)).toMatchObject({ suivi: false, liquidites: 0, lignes: [] });
+    expect(lastPrice(db, cw8)).toMatchObject({ cours: 520 });
+    // Le compte revient à son relevé manuel.
+    const item = accounts360(db, REF).groupes.flatMap((g) => g.comptes).find((c) => c.id === pea)!;
+    expect(item).toMatchObject({ solde: 999999, manuel: true, positions: null });
   });
 });
 

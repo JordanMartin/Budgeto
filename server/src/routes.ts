@@ -15,7 +15,7 @@ import {
 } from './domain/recurring.js';
 import { monthBalance } from './domain/balance.js';
 import {
-  accountPositions, createInstrument, deleteInstrument, deletePosition, listInstruments, placementsOverview, PlacementError, priceHistory, setCash, setPosition,
+  accountPositions, createInstrument, deleteInstrument, deletePosition, listInstruments, placementsOverview, PlacementError, priceHistory, setCash, setPosition, stopTracking,
   setPrice, updateInstrument,
 } from './domain/placements.js';
 import { dashboard } from './domain/dashboard.js';
@@ -162,6 +162,9 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.put<{ Params: { id: string }; Body: { montant: number; date: string } }>('/api/placements/:id/liquidites', async (req, reply) =>
     placement(reply, () => (setCash(db, Number(req.params.id), req.body.montant, req.body.date), { ok: true })),
   );
+  app.delete<{ Params: { id: string } }>('/api/placements/:id/positions', async (req, reply) =>
+    placement(reply, () => ({ retirees: stopTracking(db, Number(req.params.id)) })),
+  );
   app.get('/api/instruments', async () => listInstruments(db));
   app.post<{ Body: Record<string, unknown> }>('/api/instruments', async (req, reply) => placement(reply, () => ({ id: createInstrument(db, req.body) })));
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/instruments/:id', async (req, reply) =>
@@ -178,7 +181,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     }),
   );
   app.delete<{ Params: { id: string } }>('/api/cours/:id', async (req) => (db.prepare('DELETE FROM price_quote WHERE id = ?').run(Number(req.params.id)), { ok: true }));
-  /** Quantité détenue d'un titre sur un compte ; un cours peut l'accompagner (même date). */
+  /** Quantité détenue d'un actif sur un compte ; un cours peut l'accompagner (même date). */
   app.put<{ Body: Record<string, unknown> }>('/api/positions', async (req, reply) =>
     placement(reply, () =>
       db.transaction(() => {

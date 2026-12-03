@@ -352,7 +352,7 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
     else if (!e.date || e.date < limit)
       out.push({ id: `releve-${e.id}`, kind: 'releve_ancien', tone: 'warning', date: e.date, data: { compte: e.nom, accountId: e.id, montant: e.montant } });
 
-  // Placements : cours d'un titre détenu absent ou trop ancien.
+  // Placements : cours d'un actif détenu absent ou trop ancien.
   for (const i of listInstruments(db, ref))
     if (i.ancien)
       out.push({ id: `cours-${i.id}`, kind: 'cours_ancien', tone: 'warning', date: i.cours?.date ?? null, data: { instrumentId: i.id, nom: i.nom, code: i.code, cours: i.cours?.cours ?? null, jours: STALE_PRICE_DAYS } });

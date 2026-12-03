@@ -2,7 +2,8 @@ import type { DB } from '../db.js';
 import { addDays, today } from './queries.js';
 
 /**
- * Placements : quantité détenue de chaque titre sur un compte, valorisée par le dernier cours saisi.
+ * Placements : quantité détenue de chaque actif (action, ETF, fonds, crypto, obligation…) sur un compte,
+ * valorisée par le dernier cours saisi. La table s'appelle `instrument` ; l'interface parle d'« actifs ».
  * Pas d'achats ni de ventes : on met la quantité à jour quand elle change.
  */
 
@@ -119,7 +120,7 @@ export function accountPositions(db: DB, accountId: number, ref = today()): Acco
 /**
  * Valeur d'un compte suivi par positions à une date passée : quantités actuelles × dernier cours connu à
  * cette date, plus les liquidités actuelles (ni quantités ni liquidités ne sont historisées).
- * null si un titre détenu n'a aucun cours à cette date : pas de comparaison possible.
+ * null si un actif détenu n'a aucun cours à cette date : pas de comparaison possible.
  */
 export function positionsValueAt(db: DB, accountId: number, date: string): number | null {
   const rows = db.prepare('SELECT instrument_id, quantite FROM position WHERE account_id = ? AND quantite > 0').all(accountId) as { instrument_id: number; quantite: number }[];
@@ -154,16 +155,27 @@ export function placementsOverview(db: DB, ref = today()) {
   };
 }
 
-/** Titres avec leur dernier cours et la quantité détenue tous comptes confondus. */
+/** Actifs avec leur dernier cours, la quantité détenue tous comptes confondus et les comptes qui le détiennent. */
 export function listInstruments(db: DB, ref = today()) {
   const staleLimit = addDays(ref, -STALE_PRICE_DAYS);
   const instruments = db.prepare('SELECT id, nom, code, isin, type, source_cours FROM instrument ORDER BY nom COLLATE NOCASE').all() as Instrument[];
   const qty = db.prepare('SELECT COALESCE(SUM(quantite), 0) AS q, COUNT(*) AS n FROM position WHERE instrument_id = ?');
+  const holders = db
+    .prepare('SELECT a.id, a.nom, p.quantite FROM position p JOIN account a ON a.id = p.account_id WHERE p.instrument_id = ? AND p.quantite > 0 ORDER BY a.nom COLLATE NOCASE');
   return instruments.map((i) => {
     const { q, n } = qty.get(i.id) as { q: number; n: number };
     const cours = lastPrice(db, i.id);
     const quantite = roundQty(q);
-    return { ...i, quantite, nbComptes: n, cours, ancien: quantite > 0 && (!cours || cours.date < staleLimit) };
+    const comptes = holders.all(i.id) as { id: number; nom: string; quantite: number }[];
+    return {
+      ...i,
+      quantite,
+      nbComptes: n,
+      comptes,
+      cours,
+      valeur: cours ? Math.round(quantite * cours.cours * 100) : 0,
+      ancien: quantite > 0 && (!cours || cours.date < staleLimit),
+    };
   });
 }
 
@@ -193,7 +205,7 @@ export interface InstrumentInput {
 
 function cleanInstrument(b: InstrumentInput) {
   const nom = String(b.nom ?? '').trim();
-  if (!nom) throw new PlacementError('Nom du titre obligatoire.');
+  if (!nom) throw new PlacementError('Nom de l’actif obligatoire.');
   const type = INSTRUMENT_TYPES.includes(b.type as InstrumentType) ? (b.type as InstrumentType) : 'autre';
   const isin = String(b.isin ?? '').trim().toUpperCase() || null;
   if (isin && !/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin)) throw new PlacementError('ISIN invalide : 2 lettres, 9 caractères et un chiffre de contrôle.');
@@ -208,12 +220,12 @@ export function createInstrument(db: DB, b: InstrumentInput): number {
 export function updateInstrument(db: DB, id: number, b: InstrumentInput): void {
   const v = cleanInstrument(b);
   if (!db.prepare('UPDATE instrument SET nom = @nom, code = @code, isin = @isin, type = @type WHERE id = @id').run({ ...v, id }).changes)
-    throw new PlacementError('Titre introuvable.');
+    throw new PlacementError('Actif introuvable.');
 }
 
 export function deleteInstrument(db: DB, id: number): void {
   const n = db.prepare('SELECT COUNT(*) FROM position WHERE instrument_id = ?').pluck().get(id) as number;
-  if (n) throw new PlacementError(`Ce titre est détenu sur ${n} compte${n > 1 ? 's' : ''} : retirez d’abord ces lignes.`);
+  if (n) throw new PlacementError(`Cet actif est détenu sur ${n} compte${n > 1 ? 's' : ''} : retirez d’abord ces lignes.`);
   db.prepare('DELETE FROM instrument WHERE id = ?').run(id);
 }
 
@@ -221,7 +233,7 @@ export function setPrice(db: DB, instrumentId: number, date: unknown, cours: unk
   const c = parseDecimal(cours);
   if (c == null || c < 0) throw new PlacementError('Cours illisible.');
   const d = checkDate(date);
-  if (!db.prepare('SELECT 1 FROM instrument WHERE id = ?').get(instrumentId)) throw new PlacementError('Titre introuvable.');
+  if (!db.prepare('SELECT 1 FROM instrument WHERE id = ?').get(instrumentId)) throw new PlacementError('Actif introuvable.');
   db.prepare(`INSERT INTO price_quote (instrument_id, date, cours) VALUES (?, ?, ?)
     ON CONFLICT (instrument_id, date) DO UPDATE SET cours = excluded.cours, source = 'manuel'`).run(instrumentId, d, c);
 }
@@ -238,12 +250,12 @@ export interface PositionInput {
   note?: unknown;
 }
 
-/** Fixe la quantité détenue d'un titre sur un compte (crée la ligne ou la met à jour). */
+/** Fixe la quantité détenue d'un actif sur un compte (crée la ligne ou la met à jour). */
 export function setPosition(db: DB, b: PositionInput): number {
   const account_id = Number(b.account_id);
   const instrument_id = Number(b.instrument_id);
   if (!db.prepare('SELECT 1 FROM account WHERE id = ?').get(account_id)) throw new PlacementError('Compte introuvable.');
-  if (!db.prepare('SELECT 1 FROM instrument WHERE id = ?').get(instrument_id)) throw new PlacementError('Titre introuvable.');
+  if (!db.prepare('SELECT 1 FROM instrument WHERE id = ?').get(instrument_id)) throw new PlacementError('Actif introuvable.');
   const q = parseDecimal(b.quantite);
   if (q == null || q < 0) throw new PlacementError('Quantité illisible.');
   const date = checkDate(b.date);
@@ -257,6 +269,19 @@ export function setPosition(db: DB, b: PositionInput): number {
 
 export function deletePosition(db: DB, id: number): void {
   db.prepare('DELETE FROM position WHERE id = ?').run(id);
+}
+
+/**
+ * Arrête le suivi par positions d'un compte : ses lignes et ses liquidités sont retirées, il revient au suivi
+ * par relevé. Les actifs et leurs cours restent (d'autres comptes peuvent les détenir).
+ */
+export function stopTracking(db: DB, accountId: number): number {
+  if (!db.prepare('SELECT 1 FROM account WHERE id = ?').get(accountId)) throw new PlacementError('Compte introuvable.');
+  return db.transaction(() => {
+    const n = db.prepare('DELETE FROM position WHERE account_id = ?').run(accountId).changes;
+    db.prepare('UPDATE account SET liquidites = NULL, liquidites_date = NULL WHERE id = ?').run(accountId);
+    return n;
+  })();
 }
 
 export function setCash(db: DB, accountId: number, montant: unknown, date: unknown): void {
