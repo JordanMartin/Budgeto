@@ -4,7 +4,7 @@
  */
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
-  ArrowDownUp, BanknoteArrowDown, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Download, House, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
+  ArrowDownUp, BanknoteArrowDown, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Ellipsis, Eye, FilePen, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
   Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
@@ -16,7 +16,7 @@ export type TxType = 'normal' | 'transfert_interne' | 'reglement_carte' | 'contr
 const ICONS = {
   upload: Upload, x: X, alert: TriangleAlert, info: Info, check: Check, list: List, wallet: Wallet,
   settings: SlidersHorizontal, plus: Plus, download: Download, sort: ArrowDownUp, prev: ChevronLeft, next: ChevronRight, expand: ChevronDown,
-  logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, income: BanknoteArrowDown, home: House, trending: TrendingUp,
+  logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, income: BanknoteArrowDown, home: House, trending: TrendingUp, more: Ellipsis, eye: Eye, pencil: Pencil, layers: Layers, releve: FilePen,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
 
@@ -352,6 +352,48 @@ export interface AccountItem {
   staleLabel?: string;
   pendingCents?: number;
   action?: ReactNode;
+  /** Actions du compte, regroupées dans un menu « … » en bout de ligne. */
+  menu?: RowMenuItem[];
+}
+
+export interface RowMenuItem {
+  label: string;
+  icon: IconName;
+  hint?: string;
+  onClick: () => void;
+}
+/** Petit menu d'actions d'une ligne : un bouton « … » qui ouvre la liste. */
+export function RowMenu({ items, label }: { items: RowMenuItem[]; label: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="bd-rowmenu">
+      <button type="button" className="bd-rowmenu-btn" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="more" />
+      </button>
+      {open ? (
+        <>
+          <div className="bd-rowmenu-backdrop" onClick={() => setOpen(false)} />
+          <div className="bd-rowmenu-list" role="menu" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
+            {items.map((it) => (
+              <button
+                key={it.label}
+                type="button"
+                role="menuitem"
+                title={it.hint}
+                onClick={() => {
+                  setOpen(false);
+                  it.onClick();
+                }}
+              >
+                <Icon name={it.icon} />
+                {it.label}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
 }
 export function AccountGroup({ group, title, accounts }: { group: keyof typeof GROUPS; title: string; accounts: AccountItem[] }) {
   const total = accounts.reduce((a, x) => a + (x.cents || 0), 0);
@@ -366,7 +408,7 @@ export function AccountGroup({ group, title, accounts }: { group: keyof typeof G
       </header>
       {accounts.length === 0 ? <div className="bd-acc-row bd-acc-empty">Aucun compte dans ce groupe</div> : null}
       {accounts.map((a) => (
-        <div className="bd-acc-row" key={a.id ?? a.name}>
+        <div className={a.menu?.length ? 'bd-acc-row has-menu' : 'bd-acc-row'} key={a.id ?? a.name}>
           <div>
             <div className="bd-acc-name">{a.name}</div>
             <div className="bd-acc-meta">
@@ -385,6 +427,7 @@ export function AccountGroup({ group, title, accounts }: { group: keyof typeof G
               ) : null}
             </div>
           </div>
+          {a.menu?.length ? <RowMenu items={a.menu} label={`Actions sur ${a.name}`} /> : null}
         </div>
       ))}
     </section>

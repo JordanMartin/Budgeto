@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
-import { AccountGroup, Alert, Amount, Button, Field, Panel, SelectField, type AccountItem } from '../ds';
+import { AccountGroup, Alert, Amount, Button, Field, Panel, SelectField, type AccountItem, type RowMenuItem } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { personnesOf } from '../personnes';
@@ -75,11 +75,19 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
     const a = accounts.data?.find((x) => x.id === id);
     if (a) setEditAccount(a);
   };
-  const editLink = (id: number) => (
-    <a href="#/comptes" onClick={(e) => (e.preventDefault(), edit(id))} title="Nom, type, propriétaire, groupe de la vue 360">
-      Modifier
-    </a>
-  );
+  const modifier = (id: number): RowMenuItem => ({ label: 'Modifier le compte', icon: 'pencil', hint: 'Nom, type, propriétaire, groupe de la vue 360', onClick: () => edit(id) });
+  const menuOf = (c: (typeof groups)[number]['comptes'][number]): RowMenuItem[] =>
+    c.positions != null
+      ? [{ label: 'Voir les positions', icon: 'eye', onClick: () => setVue({ kind: 'positions', id: c.id }) }, modifier(c.id)]
+      : c.nature === 'external'
+      ? [
+          { label: 'Saisir un relevé', icon: 'releve', onClick: () => setReleve(c.id) },
+          ...(suivi(c.id)
+            ? [{ label: 'Suivre par positions', icon: 'layers' as const, hint: 'Valoriser ce compte par quantités détenues × cours saisis, à la place des relevés', onClick: () => setVue({ kind: 'ligne', id: c.id }) }]
+            : []),
+          modifier(c.id),
+        ]
+      : [modifier(c.id)];
   const items = (g: (typeof groups)[number]): AccountItem[] =>
     g.comptes.map((c) => ({
       id: c.id,
@@ -103,29 +111,7 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
       stale: c.ancien,
       staleLabel: c.positions != null ? (c.date ? 'Cours du ' + formatDate(c.date) : 'Cours à saisir') : undefined,
       pendingCents: c.enCours,
-      action:
-        c.positions != null ? (
-          <>
-            <a href="#/comptes" onClick={(e) => (e.preventDefault(), setVue({ kind: 'positions', id: c.id }))}>
-              Voir les positions
-            </a>
-            {editLink(c.id)}
-          </>
-        ) : c.nature === 'external' ? (
-          <>
-            <a href="#/comptes" onClick={(e) => (e.preventDefault(), setReleve(c.id))}>
-              Saisir un relevé
-            </a>
-            {suivi(c.id) ? (
-              <a href="#/comptes" onClick={(e) => (e.preventDefault(), setVue({ kind: 'ligne', id: c.id }))} title="Valoriser ce compte par quantités détenues × cours saisis, à la place des relevés">
-                Suivre par positions
-              </a>
-            ) : null}
-            {editLink(c.id)}
-          </>
-        ) : (
-          editLink(c.id)
-        ),
+      menu: menuOf(c),
     }));
 
   const empty = groups.every((g) => g.comptes.length === 0);
