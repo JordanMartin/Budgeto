@@ -70,16 +70,113 @@ function barPath(x: number, y: number, w: number, h: number, roundTop: boolean):
   return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}z`;
 }
 
-export function Legend({ series, kind = 'rect' }: { series: { key: string; label: string; color: string }[]; kind?: 'rect' | 'line' }) {
+/**
+ * Mise en avant et sélection des séries d'un graphique, partagées entre la légende et les colonnes.
+ * Survol d'une série : elle reste pleine et cernée d'un filet d'encre, les autres s'estompent (la palette
+ * ne suffit pas à distinguer toutes les séries, l'opacité et le filet portent l'information).
+ * Clic : n'afficher qu'elle ; Ctrl/Cmd/Maj+clic ou clic sur son carré de couleur : l'ajouter ou la retirer.
+ * Une sélection vide affiche tout.
+ */
+export interface SeriesFocus {
+  all: Serie[];
+  visible: Serie[];
+  selected: string[];
+  highlight: string | null;
+  setHighlight: (key: string | null) => void;
+  pick: (key: string, multi: boolean) => void;
+  reset: () => void;
+}
+
+export function useSeriesFocus(series: Serie[]): SeriesFocus {
+  const [selection, setSelection] = useState<string[]>([]);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const present = (k: string) => series.some((s) => s.key === k);
+  // Une série disparue (autre période, autre filtre) sort de la sélection ; si plus rien n'en reste, tout s'affiche.
+  const selected = selection.filter(present);
+  const visible = selected.length ? series.filter((s) => selected.includes(s.key)) : series;
+  return {
+    all: series,
+    visible,
+    selected,
+    highlight: highlight && visible.some((s) => s.key === highlight) ? highlight : null,
+    setHighlight,
+    pick: (key, multi) =>
+      setSelection((prev) => {
+        const cur = prev.filter(present);
+        if (multi) return cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+        return cur.length === 1 && cur[0] === key ? [] : [key];
+      }),
+    reset: () => {
+      setSelection([]);
+      setHighlight(null);
+    },
+  };
+}
+
+const isMulti = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => e.ctrlKey || e.metaKey || e.shiftKey;
+
+export function Legend({
+  series,
+  kind = 'rect',
+  focus,
+}: {
+  series: { key: string; label: string; color: string }[];
+  kind?: 'rect' | 'line';
+  /** Rend la légende interactive : survol, clic pour isoler, carré pour ajouter ou retirer. */
+  focus?: SeriesFocus;
+}) {
   if (series.length < 2) return null;
+  if (!focus) {
+    return (
+      <div className="legend chart-legend">
+        {series.map((s) => (
+          <span key={s.key}>
+            <i className={kind === 'line' ? 'swatch-line' : 'swatch'} style={{ background: s.color }} />
+            {s.label}
+          </span>
+        ))}
+      </div>
+    );
+  }
+  const { selected, highlight, setHighlight, pick, reset } = focus;
   return (
-    <div className="legend chart-legend">
-      {series.map((s) => (
-        <span key={s.key}>
-          <i className={kind === 'line' ? 'swatch-line' : 'swatch'} style={{ background: s.color }} />
-          {s.label}
-        </span>
-      ))}
+    <div className="legend chart-legend legend-interactive" onMouseLeave={() => setHighlight(null)}>
+      {series.map((s) => {
+        const shown = !selected.length || selected.includes(s.key);
+        const cls = ['legend-item', shown ? '' : 'is-off', highlight === s.key ? 'is-hl' : ''].filter(Boolean).join(' ');
+        const hl = () => setHighlight(shown ? s.key : null);
+        return (
+          <span key={s.key} className={cls} onMouseEnter={hl}>
+            <button
+              type="button"
+              className="legend-swatch-btn"
+              aria-pressed={selected.includes(s.key)}
+              aria-label={`${selected.includes(s.key) ? 'Retirer' : 'Ajouter'} ${s.label} ${selected.includes(s.key) ? 'de' : 'à'} l’affichage`}
+              title={selected.includes(s.key) ? 'Retirer de l’affichage' : 'Ajouter à l’affichage'}
+              onClick={() => pick(s.key, true)}
+              onFocus={hl}
+              onBlur={() => setHighlight(null)}
+            >
+              <i className="swatch" style={shown ? { background: s.color } : { boxShadow: `inset 0 0 0 1.5px ${s.color}` }} />
+            </button>
+            <button
+              type="button"
+              className="legend-label-btn"
+              title={selected.length === 1 && selected[0] === s.key ? 'Tout afficher' : 'Afficher seulement cette série (Ctrl+clic pour l’ajouter)'}
+              onClick={(e) => pick(s.key, isMulti(e))}
+              onFocus={hl}
+              onBlur={() => setHighlight(null)}
+            >
+              {s.label}
+            </button>
+          </span>
+        );
+      })}
+      {selected.length ? (
+        <button type="button" className="legend-reset" onClick={reset}>
+          Tout afficher
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -92,13 +189,22 @@ export interface ColumnChartProps {
   /** Lignes supplémentaires de l'info-bulle (ex. solde du mois). */
   extra?: (index: number) => ReactNode;
   onSelect?: (index: number) => void;
+  /** Mise en avant et sélection des séries (voir useSeriesFocus) ; seules les séries visibles sont tracées. */
+  focus?: SeriesFocus;
   ariaLabel: string;
 }
 
-/** Colonnes par mois, groupées (comparaison) ou empilées (composition). Valeurs ≥ 0. */
-export function ColumnChart({ categories, series, stacked, height = 240, extra, onSelect, ariaLabel }: ColumnChartProps) {
+/**
+ * Colonnes par mois, groupées (comparaison) ou empilées (composition). Valeurs ≥ 0.
+ * Avec `focus`, chaque marque est une cible : survol = mise en avant de la série sur toutes les périodes,
+ * clic = l'isoler (Ctrl/Cmd+clic : l'ajouter). Le reste de la colonne (au-dessus des barres, étiquette du
+ * mois) garde le clic `onSelect` (zoom), signalé par le curseur loupe.
+ */
+export function ColumnChart({ categories, series: allSeries, stacked, height = 240, extra, onSelect, focus, ariaLabel }: ColumnChartProps) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
+  const series = focus ? focus.visible : allSeries;
+  const hl = focus?.highlight ?? null;
   const padL = 56;
   const padR = 8;
   const padT = 8;
@@ -116,11 +222,22 @@ export function ColumnChart({ categories, series, stacked, height = 240, extra, 
   const barW = Math.max(2, Math.min(24, (band * 0.7 - (groups - 1) * 2) / groups));
   const groupW = barW * groups + (groups - 1) * 2;
   const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / 48))));
+  const hlLabel = hl ? series.find((s) => s.key === hl)?.label : undefined;
 
   return (
     <div className="chart" ref={ref}>
       {width > 0 ? (
-        <svg width={width} height={height} role="img" aria-label={ariaLabel} onMouseLeave={() => setHover(null)}>
+        <svg
+          width={width}
+          height={height}
+          role="img"
+          aria-label={ariaLabel}
+          className={hl ? 'chart-has-hl' : undefined}
+          onMouseLeave={() => {
+            setHover(null);
+            focus?.setHighlight(null);
+          }}
+        >
           {ticks.map((t) => (
             <g key={t}>
               <line x1={padL} x2={width - padR} y1={y(t)} y2={y(t)} className="chart-grid" />
@@ -132,47 +249,82 @@ export function ColumnChart({ categories, series, stacked, height = 240, extra, 
           {categories.map((c, i) => {
             const x0 = padL + band * i + (band - groupW) / 2;
             let acc = 0;
+            const marks = series.map((s, k) => {
+              const v = Math.max(0, s.values[i]);
+              if (v <= 0) return null;
+              const h = Math.max(1, (v / top) * plotH);
+              let yy: number;
+              let x: number;
+              if (stacked) {
+                yy = y(acc + v);
+                x = x0;
+                acc += v;
+              } else {
+                yy = y(v);
+                x = x0 + k * (barW + 2);
+              }
+              const isTop = !stacked || series.slice(k + 1).every((o) => Math.max(0, o.values[i]) <= 0);
+              // Écart de 2px en couleur de surface entre segments empilés.
+              const gap = stacked && acc - v > 0 ? 2 : 0;
+              return { s, x, yy, h, gap, isTop };
+            });
             return (
-              <g key={c}>
+              <g key={c} onMouseEnter={() => setHover(i)}>
                 {hover === i ? <rect x={padL + band * i} y={padT} width={band} height={plotH} className="chart-hover" /> : null}
-                {series.map((s, k) => {
-                  const v = Math.max(0, s.values[i]);
-                  if (v <= 0) return null;
-                  const h = Math.max(1, (v / top) * plotH);
-                  let yy: number;
-                  let x: number;
-                  if (stacked) {
-                    yy = y(acc + v);
-                    x = x0;
-                    acc += v;
-                  } else {
-                    yy = y(v);
-                    x = x0 + k * (barW + 2);
-                  }
-                  const isTop = !stacked || series.slice(k + 1).every((o) => Math.max(0, o.values[i]) <= 0);
-                  // Écart de 2px en couleur de surface entre segments empilés.
-                  const gap = stacked && acc - v > 0 ? 2 : 0;
-                  return <path key={s.key} d={barPath(x, yy, barW, Math.max(0.5, h - gap), isTop)} fill={s.color} />;
-                })}
-                <text x={padL + band * i + band / 2} y={height - 6} className="chart-tick" textAnchor="middle">
-                  {i % every === 0 ? monthTick(c, i === 0) : ''}
-                </text>
-                {/* Zone de survol : toute la colonne du mois, plus large que les marques. */}
+                {/* Zone de la colonne (sous les marques) : survol pour l'info-bulle, clic pour zoomer sur la période. */}
                 <rect
                   x={padL + band * i}
                   y={padT}
                   width={band}
-                  height={plotH}
+                  height={plotH + padB}
                   fill="transparent"
                   tabIndex={0}
                   role="button"
                   aria-label={`${c} : ${series.map((s) => `${s.label} ${formatCents(s.values[i])}`).join(', ')}`}
-                  onMouseEnter={() => setHover(i)}
+                  onMouseEnter={() => focus?.setHighlight(null)}
                   onFocus={() => setHover(i)}
                   onBlur={() => setHover(null)}
                   onClick={() => onSelect?.(i)}
-                  style={{ cursor: onSelect ? 'pointer' : 'default', outline: 'none' }}
+                  onKeyDown={(e) => {
+                    if (onSelect && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      onSelect(i);
+                    }
+                  }}
+                  style={{ cursor: onSelect ? 'zoom-in' : 'default', outline: 'none' }}
                 />
+                {marks.map((m) =>
+                  m ? (
+                    <path
+                      key={m.s.key}
+                      d={barPath(m.x, m.yy, barW, Math.max(0.5, m.h - m.gap), m.isTop)}
+                      fill={m.s.color}
+                      className={hl === m.s.key ? 'chart-mark is-hl' : 'chart-mark'}
+                      pointerEvents="none"
+                    />
+                  ) : null,
+                )}
+                {focus
+                  ? marks.map((m) =>
+                      m ? (
+                        // Cible de la marque, sans l'écart de 2px pour que la mise en avant ne clignote pas d'un segment à l'autre.
+                        <rect
+                          key={`hit-${m.s.key}`}
+                          x={m.x - 1}
+                          y={m.yy}
+                          width={barW + 2}
+                          height={m.h}
+                          fill="transparent"
+                          style={{ cursor: 'pointer' }}
+                          onMouseEnter={() => focus.setHighlight(m.s.key)}
+                          onClick={(e) => focus.pick(m.s.key, isMulti(e))}
+                        />
+                      ) : null,
+                    )
+                  : null}
+                <text x={padL + band * i + band / 2} y={height - 6} className="chart-tick" textAnchor="middle" pointerEvents="none">
+                  {i % every === 0 ? monthTick(c, i === 0) : ''}
+                </text>
               </g>
             );
           })}
@@ -187,7 +339,7 @@ export function ColumnChart({ categories, series, stacked, height = 240, extra, 
           {series
             .filter((s) => !stacked || s.values[hover] > 0)
             .map((s) => (
-              <p key={s.key} className="chart-tip-row">
+              <p key={s.key} className={hl === s.key ? 'chart-tip-row is-hl' : hl ? 'chart-tip-row is-dim' : 'chart-tip-row'}>
                 <i className="swatch-line" style={{ background: s.color }} />
                 <span className="chart-tip-label">{s.label}</span>
                 <strong>{formatCents(s.values[hover])}</strong>
@@ -195,11 +347,18 @@ export function ColumnChart({ categories, series, stacked, height = 240, extra, 
             ))}
           {stacked ? (
             <p className="chart-tip-row chart-tip-total">
-              <span className="chart-tip-label">Total</span>
+              <span className="chart-tip-label">Total{focus && focus.visible.length < focus.all.length ? ' affiché' : ''}</span>
               <strong>{formatCents(totals[hover])}</strong>
             </p>
           ) : null}
           {extra?.(hover)}
+          {focus && hlLabel ? (
+            <p className="chart-tip-hint">
+              Clic : {focus.selected.length === 1 && focus.selected[0] === hl ? 'tout afficher' : `n’afficher que ${hlLabel}`} · Ctrl+clic : {focus.selected.includes(hl!) ? 'retirer' : 'ajouter'}
+            </p>
+          ) : onSelect && focus ? (
+            <p className="chart-tip-hint">Clic hors des barres : zoomer sur la période</p>
+          ) : null}
         </ChartTooltip>
       ) : null}
     </div>
@@ -237,6 +396,8 @@ export interface RankItem {
   onClick?: () => void;
   /** Bouton secondaire à droite de la ligne (ex. voir les transactions). */
   action?: ReactNode;
+  /** Survol ou focus de la ligne (ex. mettre la catégorie en avant dans un graphique). */
+  onHover?: (on: boolean) => void;
 }
 
 /** Barres horizontales classées : une seule série, donc une seule couleur (chart-1). */
@@ -263,7 +424,14 @@ export function RankBars({ items, total }: { items: RankItem[]; total: number })
           </>
         );
         return (
-          <li key={it.key} className={it.action ? 'rank-item has-action' : 'rank-item'}>
+          <li
+            key={it.key}
+            className={it.action ? 'rank-item has-action' : 'rank-item'}
+            onMouseEnter={it.onHover ? () => it.onHover!(true) : undefined}
+            onMouseLeave={it.onHover ? () => it.onHover!(false) : undefined}
+            onFocus={it.onHover ? () => it.onHover!(true) : undefined}
+            onBlur={it.onHover ? () => it.onHover!(false) : undefined}
+          >
             {it.onClick ? (
               <button type="button" className="rank-row rank-row-btn" onClick={it.onClick}>
                 {body}

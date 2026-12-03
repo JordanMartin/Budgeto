@@ -3,7 +3,7 @@ import { qs, type Meta } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
 import { CategoryChecklist } from '../CategoryPicker';
-import { ColumnChart, formatMonthLong, Legend, RankBars, type Serie } from '../charts';
+import { ColumnChart, formatMonthLong, Legend, RankBars, useSeriesFocus, type Serie } from '../charts';
 import { Alert, Amount, Button, FilterChip, Panel, Segmented, Stat } from '../ds';
 import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi, useDismiss } from '../hooks';
@@ -202,6 +202,18 @@ export function Analyse({ meta }: ScreenProps) {
     if (!data) return [];
     return data.contributions.slice(0, 6).map((c, i) => ({ key: c.contributeur, label: c.contributeur, color: PALETTE[i], values: c.mois }));
   }, [data]);
+  const fluxSeries = useMemo(() => flux(data), [data]);
+
+  // Survol, isolement et multi-sélection des séries de chaque graphique (légende et marques partagent l'état).
+  const catFocus = useSeriesFocus(series);
+  const fluxFocus = useSeriesFocus(fluxSeries);
+  const contribFocus = useSeriesFocus(contributions);
+  const changeVue = (v: Vue) => {
+    catFocus.reset();
+    setVue(v);
+  };
+  /** Clé de la série du graphique où tombe une catégorie du classement (hors des 5 premières : « Autres »). */
+  const serieKeyOf = (id: number | null) => (series.some((s) => s.key === String(id)) ? String(id) : 'autres');
 
   const solde = (data?.total.revenus ?? 0) - (data?.total.depenses ?? 0);
   const unit = parJour ? 'jour' : 'mois';
@@ -218,6 +230,7 @@ export function Analyse({ meta }: ScreenProps) {
       value: c.total,
       hint: parJour ? undefined : `${formatCents(Math.round(c.total / nbMonths))} / mois`,
       onClick: zoomable ? () => zoomCategory(catId!) : undefined,
+      onHover: (on: boolean) => catFocus.setHighlight(on ? serieKeyOf(catId) : null),
       action: (
         <Button
           size="sm"
@@ -288,13 +301,13 @@ export function Analyse({ meta }: ScreenProps) {
         </div>
 
         <div className="analyse-tabs">
-          <Segmented label="Analyse" options={VUES} value={vue} onChange={setVue} />
+          <Segmented label="Analyse" options={VUES} value={vue} onChange={changeVue} />
         </div>
 
         <Panel
           title={`${vue === 'depenses' ? 'Dépenses' : 'Revenus'} par ${unit}`}
-          subtitle={parJour ? 'Un clic sur un jour ouvre ses transactions.' : 'Un clic sur un mois zoome sur ses jours.'}
-          actions={<Legend series={series} />}
+          subtitle={`Survolez une catégorie pour la suivre, cliquez pour n’afficher qu’elle (Ctrl+clic ou son carré pour en ajouter). Un clic hors des barres ${parJour ? 'ouvre les transactions du jour' : 'zoome sur les jours du mois'}.`}
+          actions={<Legend series={series} focus={catFocus} />}
         >
           {series.length ? (
             <ColumnChart
@@ -304,6 +317,7 @@ export function Analyse({ meta }: ScreenProps) {
               stacked
               height={280}
               onSelect={selectPeriod}
+              focus={catFocus}
             />
           ) : (
             <div className="empty">
@@ -327,15 +341,15 @@ export function Analyse({ meta }: ScreenProps) {
           </Panel>
 
           {vue === 'depenses' ? (
-            <Panel title="Dépenses et revenus" subtitle={`Par ${unit}, pour comparer.`} actions={<Legend series={flux(data)} />}>
-              <ColumnChart ariaLabel={`Dépenses et revenus par ${unit}`} categories={keys} series={flux(data)} height={240} onSelect={selectPeriod} />
+            <Panel title="Dépenses et revenus" subtitle={`Par ${unit}, pour comparer.`} actions={<Legend series={fluxSeries} focus={fluxFocus} />}>
+              <ColumnChart ariaLabel={`Dépenses et revenus par ${unit}`} categories={keys} series={fluxSeries} height={240} onSelect={selectPeriod} focus={fluxFocus} />
             </Panel>
           ) : (
             <Panel title="Contributions au compte joint" subtitle={`Par contributeur et par ${unit}.`}>
               {contributions.length ? (
                 <div className="stack">
-                  <Legend series={contributions} />
-                  <ColumnChart ariaLabel={`Contributions par ${unit} et par contributeur`} categories={keys} series={contributions} height={220} onSelect={selectPeriod} />
+                  <Legend series={contributions} focus={contribFocus} />
+                  <ColumnChart ariaLabel={`Contributions par ${unit} et par contributeur`} categories={keys} series={contributions} height={220} onSelect={selectPeriod} focus={contribFocus} />
                   <p className="caption">{data!.contributions.map((c) => `${c.contributeur} : ${formatCents(c.total)}`).join(' · ')}</p>
                   <div className="row">
                     <Button size="sm" variant="quiet" icon="list" onClick={() => navigate('transactions', txParams({ types: 'contribution' }, null))}>
