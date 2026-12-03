@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
 import { CategoryField } from '../CategoryPicker';
 import { LABEL_OPS } from '../categories';
-import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField, Stat } from '../ds';
+import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
-import { ym } from './Analyse';
 
 // ---------------------------------------------------------------- Types de l'API
 
@@ -50,7 +49,7 @@ interface Charge {
   echeance: Echeance | null;
   historique: Echeance[];
 }
-interface Overview {
+export interface Overview {
   mois: string;
   charges: Charge[];
   total: { attendu: number; paye: number; aVenir: number; mensuel: number; alertes: number };
@@ -103,10 +102,6 @@ const STATUTS: Record<Statut, { label: string; tone: 'credit' | 'warning' | 'neu
   externe: { label: 'Non suivie', tone: 'neutral' },
 };
 
-const shift = (m: string, n: number) => {
-  const [y, mm] = m.split('-').map(Number);
-  return ym(new Date(y, mm - 1 + n, 1));
-};
 const euros = (cents: number | null) =>
   cents == null ? '' : (cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2, useGrouping: false });
 const pct = (n: number) => `${String(Math.round(n * 100) / 100).replace('.', ',')} %`;
@@ -172,12 +167,21 @@ const EMPTY: Form = {
   periodicite: 'mensuel', mois_debut: '', mois_fin: '', actif: true, parts: [], note: '',
 };
 
-// ---------------------------------------------------------------- Écran
+// ---------------------------------------------------------------- Section de l'écran Budget
 
-export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
-  const current = ym(new Date());
-  const [mois, setMois] = useState(params.get('mois') || current);
-  const { data, error, reload } = useApi<Overview>(`/api/recurring?mois=${mois}`);
+export interface ChargesHandle {
+  /** Ouvre le formulaire d'une nouvelle charge. */
+  add: () => void;
+}
+
+/**
+ * Charges fixes du mois, dans l'écran Budget : échéances, puis (après le bloc `children`, les enveloppes)
+ * ce que chacun paie, les charges détectées et les autres charges. Les données viennent de l'écran.
+ */
+export const ChargesSection = forwardRef<
+  ChargesHandle,
+  { mois: string; data: Overview | null; reload: () => void; meta: ScreenProps['meta']; refreshMeta: () => void; children?: ReactNode }
+>(function ChargesSection({ mois, data, reload, meta, refreshMeta, children }, ref) {
   const detected = useApi<Detected[]>('/api/recurring/detect');
   const [form, setForm] = useState<Form | null>(null);
 
@@ -196,6 +200,14 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
     const share = Math.floor(10000 / people.length) / 100;
     return people.map((p, i) => ({ personne: p, part: String(i === 0 ? Math.round((100 - share * (people.length - 1)) * 100) / 100 : share).replace('.', ',') }));
   };
+
+  useImperativeHandle(ref, () => ({
+    add: () => {
+      // Par défaut, le premier compte suivi ; « Externe (non suivi) » reste au choix.
+      const first = meta?.accounts.find((a) => a.nature === 'imported' && a.actif);
+      setForm({ ...EMPTY, account_id: first ? String(first.id) : '', parts: [] });
+    },
+  }));
 
   const refresh = () => {
     reload();
@@ -231,40 +243,7 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
   const sansRepartition = charges.filter((c) => c.enCours && !c.repartition).length;
 
   return (
-    <main className="main">
-      <header className="page-head">
-        <div className="page-head-text">
-          <h1 className="page-title">Charges fixes</h1>
-          <p className="page-sub">Prélèvements et abonnements attendus, rapprochés des opérations réelles et répartis entre les personnes.</p>
-        </div>
-        <div className="page-actions">
-          <Button size="sm" variant="quiet" icon="prev" aria-label="Mois précédent" onClick={() => setMois(shift(mois, -1))} />
-          <span className="month-label">{formatMonth(mois)}</span>
-          <Button size="sm" variant="quiet" icon="next" aria-label="Mois suivant" onClick={() => setMois(shift(mois, 1))} />
-          {mois !== current ? (
-            <Button size="sm" onClick={() => setMois(current)}>
-              Ce mois-ci
-            </Button>
-          ) : null}
-          <Button variant="primary" icon="plus" onClick={() => {
-              // Par défaut, le premier compte suivi ; « Externe (non suivi) » reste au choix.
-              const first = meta?.accounts.find((a) => a.nature === 'imported' && a.actif);
-              setForm({ ...EMPTY, account_id: first ? String(first.id) : '', parts: [] });
-            }}>
-            Ajouter une charge
-          </Button>
-        </div>
-      </header>
-
-      {error ? <Alert tone="danger" title="Charges fixes indisponibles">{error}</Alert> : null}
-
-      <div className="stats">
-        <Stat label="Charges du mois" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.attendu ?? 0)}</span>} hint={`${dues.length} échéance${dues.length > 1 ? 's' : ''}`} />
-        <Stat label="Déjà payé" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.paye ?? 0)}</span>} />
-        <Stat label="Reste à venir" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.aVenir ?? 0)}</span>} hint={t?.alertes ? `${t.alertes} échéance${t.alertes > 1 ? 's' : ''} à vérifier` : undefined} />
-        <Stat label="Moyenne mensuelle" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.mensuel ?? 0)}</span>} hint="charges trimestrielles et annuelles lissées" />
-      </div>
-
+    <>
       {form ? (
         <ChargeForm
           key={form.id ?? form.cle ?? 'new'}
@@ -281,79 +260,91 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
         />
       ) : null}
 
-      <Panel title={`Échéances de ${formatMonth(mois)}`} subtitle="Montants à payer ; une échéance cherche son opération autour de sa date prévue." flush>
-        {dues.length ? (
-          <div className="bd-table-wrap">
-            <table className="bd-table simple-table charges-table">
-              <thead>
-                <tr>
-                  <th>Charge</th>
-                  <th>Prévue</th>
-                  <th>Opération</th>
-                  <th className="bd-num">Attendu</th>
-                  <th className="bd-num">Payé</th>
-                  <th>Statut</th>
-                  <th>Répartition</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {dues.map((c) => {
-                  const e = c.echeance!;
-                  const s = STATUTS[e.statut];
-                  return (
-                    <tr key={c.id}>
-                      <td>
-                        <div className="charge-name">
-                          <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
-                            {c.nom}
-                          </button>
-                          <span className="caption">
-                            {[c.compte ?? 'Externe (non suivi)', c.periodicite !== 'mensuel' ? periodLabel(c.periodicite) : null].filter(Boolean).join(' · ')}
-                          </span>
-                        </div>
-                      </td>
-                      <td>{formatDate(e.prevue, true)}</td>
-                      <td>{e.transaction ? formatDate(e.transaction.date, true) : <span className="muted">—</span>}</td>
-                      <td className="bd-num">{c.montant_attendu != null ? formatCents(c.montant_attendu) : <span className="muted">—</span>}</td>
-                      <td className="bd-num">{e.paye != null ? formatCents(e.paye) : <span className="muted">—</span>}</td>
-                      <td>
-                        <Badge tone={s.tone}>{s.label}</Badge>
-                        {e.statut === 'montant_different' && e.ecart != null ? (
-                          <span className="caption"> {e.ecart > 0 ? '+' : '−'}{formatCents(Math.abs(e.ecart))}</span>
-                        ) : null}
-                      </td>
-                      <td className="caption">{repartitionLabel(c.repartition)}</td>
-                      <td className="bd-num">
-                        {c.account_id ? (
-                          <Button size="sm" variant="quiet" onClick={() => navigate('transactions', { recurring: String(c.id), accounts: String(c.account_id) })}>
-                            Opérations
-                          </Button>
-                        ) : null}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="empty">
-            <p>{charges.length ? `Aucune échéance en ${formatMonth(mois)}.` : 'Aucune charge fixe suivie pour l’instant.'}</p>
-            {charges.length ? null : (
-              <p className="caption">Suivez une charge détectée ci-dessous, ou déclarez-la avec son motif de libellé.</p>
-            )}
-          </div>
-        )}
-      </Panel>
+      <section id="charges-fixes" className="budget-section">
+        <Panel
+          title="Charges fixes"
+          subtitle={
+            dues.length && t
+              ? `${formatCents(t.paye)} payés sur ${formatCents(t.attendu)} · ${dues.length} échéance${dues.length > 1 ? 's' : ''}` +
+                (t.alertes ? ` · ${t.alertes} à vérifier` : '') +
+                (t.mensuel !== t.attendu ? ` · ${formatCents(t.mensuel)} par mois en moyenne` : '')
+              : 'Prélèvements et abonnements attendus, rapprochés des opérations réelles.'
+          }
+          flush
+        >
+          {dues.length ? (
+            <div className="bd-table-wrap">
+              <table className="bd-table simple-table charges-table">
+                <thead>
+                  <tr>
+                    <th>Charge</th>
+                    <th>Prévue</th>
+                    <th>Opération</th>
+                    <th className="bd-num">Attendu</th>
+                    <th className="bd-num">Payé</th>
+                    <th>Statut</th>
+                    <th>Répartition</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {dues.map((c) => {
+                    const e = c.echeance!;
+                    const s = STATUTS[e.statut];
+                    return (
+                      <tr key={c.id}>
+                        <td>
+                          <div className="charge-name">
+                            <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
+                              {c.nom}
+                            </button>
+                            <span className="caption">
+                              {[c.compte ?? 'Externe (non suivi)', c.periodicite !== 'mensuel' ? periodLabel(c.periodicite) : null].filter(Boolean).join(' · ')}
+                            </span>
+                          </div>
+                        </td>
+                        <td>{formatDate(e.prevue, true)}</td>
+                        <td>{e.transaction ? formatDate(e.transaction.date, true) : <span className="muted">—</span>}</td>
+                        <td className="bd-num">{c.montant_attendu != null ? formatCents(c.montant_attendu) : <span className="muted">—</span>}</td>
+                        <td className="bd-num">{e.paye != null ? formatCents(e.paye) : <span className="muted">—</span>}</td>
+                        <td>
+                          <Badge tone={s.tone}>{s.label}</Badge>
+                          {e.statut === 'montant_different' && e.ecart != null ? (
+                            <span className="caption"> {e.ecart > 0 ? '+' : '−'}{formatCents(Math.abs(e.ecart))}</span>
+                          ) : null}
+                        </td>
+                        <td className="caption">{repartitionLabel(c.repartition)}</td>
+                        <td className="bd-num">
+                          {c.account_id ? (
+                            <Button size="sm" variant="quiet" onClick={() => navigate('transactions', { recurring: String(c.id), accounts: String(c.account_id) })}>
+                              Opérations
+                            </Button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="empty">
+              <p>{charges.length ? `Aucune échéance en ${formatMonth(mois)}.` : 'Aucune charge fixe suivie pour l’instant.'}</p>
+              {charges.length ? null : <p className="caption">Suivez une charge détectée plus bas, ou déclarez-la avec son motif de libellé.</p>}
+            </div>
+          )}
+        </Panel>
+      </section>
+
+      {children}
 
       {data?.personnes.length ? (
         <Panel
           title="Ce que chacun paie"
           subtitle={
             sansRepartition
-              ? `Selon la répartition de chaque charge. ${sansRepartition} charge${sansRepartition > 1 ? 's' : ''} sans répartition.`
-              : 'Selon la répartition de chaque charge.'
+              ? `Charges fixes, selon la répartition de chacune. ${sansRepartition} charge${sansRepartition > 1 ? 's' : ''} sans répartition.`
+              : 'Charges fixes, selon la répartition de chacune.'
           }
           flush
         >
@@ -383,56 +374,58 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
       ) : null}
 
       {detected.data?.length ? (
-        <Panel title="Charges détectées" subtitle="Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant." flush>
-          <div className="bd-table-wrap">
-            <table className="bd-table simple-table">
-              <thead>
-                <tr>
-                  <th>Libellé</th>
-                  <th>Compte</th>
-                  <th>Rythme</th>
-                  <th className="bd-num">Montant</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {detected.data.map((d) => (
-                  <tr key={d.cle}>
-                    <td>
-                      <div className="charge-name">
-                        <span>{d.nom}</span>
-                        <span className="raw">{d.motif}</span>
-                      </div>
-                    </td>
-                    <td>{d.compte}</td>
-                    <td>
-                      <span>{periodLabel(d.periodicite)}, vers le {d.jour}</span>
-                      <span className="caption"> · {d.nb} fois depuis {formatMonth(d.moisDebut)}</span>
-                    </td>
-                    <td className="bd-num">
-                      {formatCents(d.montant)}
-                      {d.dernierMontant !== d.montant ? <span className="caption"> (dernier {formatCents(d.dernierMontant)})</span> : null}
-                    </td>
-                    <td className="bd-num">
-                      <span className="row row-end">
-                        <Button size="sm" onClick={() => follow(d)}>
-                          Suivre cette charge
-                        </Button>
-                        <Button size="sm" variant="quiet" onClick={() => ignore(d)}>
-                          Écarter
-                        </Button>
-                      </span>
-                    </td>
+        <section id="charges-detectees" className="budget-section">
+          <Panel title="Charges détectées" subtitle="Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant." flush>
+            <div className="bd-table-wrap">
+              <table className="bd-table simple-table">
+                <thead>
+                  <tr>
+                    <th>Libellé</th>
+                    <th>Compte</th>
+                    <th>Rythme</th>
+                    <th className="bd-num">Montant</th>
+                    <th aria-label="Actions" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
+                </thead>
+                <tbody>
+                  {detected.data.map((d) => (
+                    <tr key={d.cle}>
+                      <td>
+                        <div className="charge-name">
+                          <span>{d.nom}</span>
+                          <span className="raw">{d.motif}</span>
+                        </div>
+                      </td>
+                      <td>{d.compte}</td>
+                      <td>
+                        <span>{periodLabel(d.periodicite)}, vers le {d.jour}</span>
+                        <span className="caption"> · {d.nb} fois depuis {formatMonth(d.moisDebut)}</span>
+                      </td>
+                      <td className="bd-num">
+                        {formatCents(d.montant)}
+                        {d.dernierMontant !== d.montant ? <span className="caption"> (dernier {formatCents(d.dernierMontant)})</span> : null}
+                      </td>
+                      <td className="bd-num">
+                        <span className="row row-end">
+                          <Button size="sm" onClick={() => follow(d)}>
+                            Suivre cette charge
+                          </Button>
+                          <Button size="sm" variant="quiet" onClick={() => ignore(d)}>
+                            Écarter
+                          </Button>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        </section>
       ) : null}
 
       {autres.length ? (
-        <Panel title="Autres charges" subtitle={`Sans échéance en ${formatMonth(mois)}, ou arrêtées.`} flush>
+        <Panel title="Autres charges fixes" subtitle={`Sans échéance en ${formatMonth(mois)}, ou arrêtées.`} flush>
           <div className="bd-table-wrap">
             <table className="bd-table simple-table">
               <tbody>
@@ -454,9 +447,10 @@ export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
           </div>
         </Panel>
       ) : null}
-    </main>
+    </>
   );
-}
+});
+
 
 // ---------------------------------------------------------------- Formulaire d'une charge
 

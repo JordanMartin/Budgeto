@@ -6,6 +6,7 @@ import {
   createRecurring, deleteRecurring, detectRecurring, dueMonths, expectedDate, ignoreDetected, matchRecurring, medianDay, recurringOverview, splitAmount,
   updateRecurring, validateRecurring,
 } from '../src/domain/recurring.js';
+import { budgetsForMonth, setBudget } from '../src/domain/budgets.js';
 import { createAccount, createCard, csvBrut, memoryDb, type Line } from './helpers.js';
 
 const PERSO = '00040000001';
@@ -207,5 +208,27 @@ describe('rapprochement des charges fixes', () => {
     expect(p.Jordan.mensuel).toBe(4000 + 1399 + 2800);
     expect(p.Conjointe.mensuel).toBe(4000 + 1200);
     expect(o.total).toMatchObject({ attendu: 9500 + 1399 + 3999, paye: 9500 + 1399 + 3999, aVenir: 0, alertes: 1 });
+  });
+});
+
+describe('écran Budget : enveloppes et charges fixes', () => {
+  it("n'impute pas à une enveloppe les opérations d'une charge fixe active", () => {
+    const { db, acc } = setup();
+    const energie = Number(db.prepare("INSERT INTO category (nom) VALUES ('Énergie')").run().lastInsertRowid);
+    const courses = Number(db.prepare("INSERT INTO category (nom) VALUES ('Courses')").run().lastInsertRowid);
+    db.prepare(`UPDATE "transaction" SET category_id = ? WHERE libelle_brut LIKE '%EDF%'`).run(energie);
+    db.prepare(`UPDATE "transaction" SET category_id = ? WHERE libelle_brut LIKE '%CARREFOUR%'`).run(courses);
+    setBudget(db, energie, '2026-03', 10000);
+    const ligne = (mois: string) => budgetsForMonth(db, mois).lignes.find((l) => l.categoryId === energie)!;
+    expect(ligne('2026-11').depense).toBe(9500);
+
+    const id = createRecurring(db, { account_id: acc, nom: 'Électricité', libelle_valeur: 'EDF CLIENTS', montant_attendu: 8000, jour: 5 });
+    expect(ligne('2026-11')).toMatchObject({ depense: 0, moyenne3: 0 });
+    // Ni dans l'enveloppe, ni dans les dépenses hors budget : la charge fixe la suit déjà.
+    expect(budgetsForMonth(db, '2026-11').horsBudget.map((h) => h.nom)).not.toContain('Énergie');
+
+    // Une charge arrêtée rend ses opérations aux enveloppes.
+    updateRecurring(db, id, { actif: false });
+    expect(ligne('2026-11').depense).toBe(9500);
   });
 });

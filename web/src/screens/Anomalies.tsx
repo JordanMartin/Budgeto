@@ -125,7 +125,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             key={a.id}
             tone="warning"
             title={`Montant changé pour « ${d.nom} »`}
-            action={<Button size="sm" onClick={() => navigate('charges', { mois: d.mois })}>Voir la charge</Button>}
+            action={<Button size="sm" onClick={() => navigate('budget', { mois: d.mois, voir: 'charges-fixes' })}>Voir la charge</Button>}
           >
             {formatCents(-d.paye)} le {formatDate(d.transaction.date)} au lieu de {formatCents(-d.attendu)} attendus ({d.ecart > 0 ? '+' : '−'}{formatCents(Math.abs(d.ecart))}).
           </Alert>

@@ -39,7 +39,7 @@ export interface TodoItem {
   titre: string;
   detail: string;
   tone: 'warning' | 'brand' | 'danger';
-  ecran: 'anomalies' | 'charges' | 'categorisation';
+  ecran: 'anomalies' | 'budget' | 'categorisation';
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
@@ -100,7 +100,7 @@ function todo(db: DB, ref: string): TodoItem[] {
       titre: detectees.length > 1 ? 'Charges détectées' : 'Charge détectée',
       detail: detectees.slice(0, 3).map((d) => d.nom).join(', ') + (detectees.length > 3 ? '…' : ''),
       tone: 'brand',
-      ecran: 'charges',
+      ecran: 'budget',
     });
   return items;
 }
