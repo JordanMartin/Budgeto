@@ -80,6 +80,7 @@ export function Accueil({ params }: ScreenProps) {
   const solde = t ? t.revenus - t.depenses : 0;
   const contrib = t?.contributions ?? [];
   const pace = Math.round((data?.rythme ?? 0) * 100);
+  const prevu = data ? data.charges.total.attendu + data.budgets.total.budget : 0;
   const enCours = data ? data.rythme > 0 && data.rythme < 1 : false;
   const fraicheur = data?.derniereOperation
     ? `Données importées jusqu’au ${formatDate(data.derniereOperation)}` +
@@ -135,55 +136,137 @@ export function Accueil({ params }: ScreenProps) {
             <div className="dash-col dash-col-main">
               <Panel
                 className="dash-o2"
-                title={`Budgets de ${formatMonth(data.mois).split(' ')[0]}`}
-                subtitle={data.budgets.lignes.length ? `${formatCents(data.budgets.total.depense)} dépensés sur ${formatCents(data.budgets.total.budget)} budgétés` : undefined}
-                actions={<PanelLink label="Tous les budgets" onClick={() => navigate('budgets')} />}
+                title={`Budget de ${formatMonth(data.mois).split(' ')[0]}`}
+                subtitle={
+                  prevu ? `${formatCents(data.charges.total.paye + data.budgets.total.depense)} dépensés sur ${formatCents(prevu)} prévus` : undefined
+                }
+                flush
+                actions={<PanelLink label="Tout le budget" onClick={() => navigate('budget', { mois: data.mois })} />}
               >
-                {data.budgets.lignes.length ? (
-                  <div className="dash-budgets">
-                    {data.budgets.lignes.map((l) => {
-                      const pct = l.budget ? (l.depense / l.budget) * 100 : 0;
-                      const over = l.depense > l.budget;
-                      const ahead = !over && enCours && pct > pace + 2;
-                      return (
-                        <div key={l.categoryId} className="dash-budget">
-                          <div className="dash-budget-head">
-                            <span className="dash-budget-name">
-                              {l.nom}
-                              {over ? (
-                                <Badge tone="warning">Dépassé de {formatCents(l.depense - l.budget)}</Badge>
-                              ) : ahead ? (
-                                <Badge tone="warning">Au-dessus du rythme</Badge>
-                              ) : enCours ? (
-                                <Badge tone="credit">Dans le rythme</Badge>
-                              ) : null}
-                            </span>
-                            <span className="bd-amount">
-                              <b>{formatCents(l.depense)}</b> <span className="muted">sur {formatCents(l.budget)}</span>
-                            </span>
-                          </div>
-                          <div className="dash-bar" role="meter" aria-valuemin={0} aria-valuemax={l.budget} aria-valuenow={l.depense} aria-label={l.nom}>
-                            <span className={'dash-bar-fill' + (over ? ' is-over' : '')} style={{ width: `${Math.min(100, Math.max(l.depense > 0 ? 1 : 0, pct))}%` }} />
-                            {enCours ? <span className="dash-bar-pace" style={{ left: `${pace}%` }} /> : null}
-                          </div>
+                {prevu ? (
+                  <>
+                    <div className="dash-block">
+                      <div className="dash-block-head">
+                        <h3 className="dash-block-title">Charges fixes</h3>
+                        {data.charges.nombre ? (
                           <span className="caption">
-                            {Math.round(pct)} % consommé · {over ? 'au-delà du budget' : `reste ${formatCents(l.reste)}`}
+                            {data.charges.payees} sur {data.charges.nombre} payées
                           </span>
+                        ) : null}
+                      </div>
+                      {data.charges.nombre ? (
+                        <>
+                          <div className="dash-charges-sum">
+                            <span>
+                              <b className="bd-amount">{formatCents(data.charges.total.paye)}</b>{' '}
+                              <span className="muted">payés sur {formatCents(data.charges.total.attendu)}</span>
+                            </span>
+                          </div>
+                          <div className="dash-bar">
+                            <span className="dash-bar-fill is-paid" style={{ width: `${data.charges.total.attendu ? Math.min(100, (data.charges.total.paye / data.charges.total.attendu) * 100) : 0}%` }} />
+                          </div>
+                          <ul className="dash-list dash-dues">
+                            {data.charges.echeances.slice(0, 3).map((e) => {
+                              const st = STATUTS[e.statut] ?? { label: e.statut, tone: 'neutral' as Tone };
+                              return (
+                                <li key={e.id} className="dash-due">
+                                  <span className="caption dash-date">{formatDate(e.prevue, true)}</span>
+                                  <span className="dash-due-name">{e.nom}</span>
+                                  <Badge tone={st.tone}>{st.label}</Badge>
+                                  <span className="bd-amount">{formatCents(e.montant)}</span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          {data.charges.echeances.length > 3 ? (
+                            <button type="button" className="link-btn caption" onClick={() => navigate('budget', { mois: data.mois, voir: 'charges-fixes' })}>
+                              {data.charges.echeances.length - 3} autre{data.charges.echeances.length - 3 > 1 ? 's' : ''} échéance{data.charges.echeances.length - 3 > 1 ? 's' : ''}
+                            </button>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="muted">Aucune charge fixe attendue ce mois.</span>
+                      )}
+                    </div>
+
+                    <div className="dash-block">
+                      <div className="dash-block-head">
+                        <h3 className="dash-block-title">Enveloppes</h3>
+                        {data.budgets.lignes.length ? (
+                          <span className="caption">
+                            {formatCents(data.budgets.total.depense)} sur {formatCents(data.budgets.total.budget)}
+                          </span>
+                        ) : null}
+                      </div>
+                      {data.budgets.lignes.length ? (
+                        <div className="dash-budgets">
+                          {data.budgets.lignes.map((l) => {
+                            const pct = l.budget ? (l.depense / l.budget) * 100 : 0;
+                            const over = l.depense > l.budget;
+                            const ahead = !over && enCours && pct > pace + 2;
+                            return (
+                              <div key={l.categoryId} className="dash-budget">
+                                <div className="dash-budget-head">
+                                  <span className="dash-budget-name">
+                                    {l.nom}
+                                    {over ? (
+                                      <Badge tone="warning">Dépassé de {formatCents(l.depense - l.budget)}</Badge>
+                                    ) : ahead ? (
+                                      <Badge tone="warning">Au-dessus du rythme</Badge>
+                                    ) : enCours ? (
+                                      <Badge tone="credit">Dans le rythme</Badge>
+                                    ) : null}
+                                  </span>
+                                  <span className="bd-amount">
+                                    <b>{formatCents(l.depense)}</b> <span className="muted">sur {formatCents(l.budget)}</span>
+                                  </span>
+                                </div>
+                                <div className="dash-bar" role="meter" aria-valuemin={0} aria-valuemax={l.budget} aria-valuenow={l.depense} aria-label={l.nom}>
+                                  <span className={'dash-bar-fill' + (over ? ' is-over' : '')} style={{ width: `${Math.min(100, Math.max(l.depense > 0 ? 1 : 0, pct))}%` }} />
+                                  {enCours ? <span className="dash-bar-pace" style={{ left: `${pace}%` }} /> : null}
+                                </div>
+                                <span className="caption">
+                                  {Math.round(pct)} % consommé · {over ? 'au-delà de l’enveloppe' : `reste ${formatCents(l.reste)}`}
+                                </span>
+                              </div>
+                            );
+                          })}
+                          {enCours ? (
+                            <p className="caption dash-legend">
+                              <span className="dash-legend-pace" aria-hidden="true" />
+                              Rythme du mois : {pace} % du mois écoulé
+                            </p>
+                          ) : null}
                         </div>
-                      );
-                    })}
-                    {enCours ? (
-                      <p className="caption dash-legend">
-                        <span className="dash-legend-pace" aria-hidden="true" />
-                        Rythme du mois : {pace} % du mois écoulé
-                      </p>
+                      ) : (
+                        <div className="row">
+                          <span className="muted">Aucune enveloppe sur ce mois.</span>
+                          <Button size="sm" onClick={() => navigate('budget', { mois: data.mois, voir: 'enveloppes' })}>
+                            Poser une enveloppe
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+
+                    {data.charges.personnes.length > 1 || data.charges.personnes[0]?.personne ? (
+                      <div className="dash-foot">
+                        <span>Ce que chacun paie (charges fixes)</span>
+                        <span>
+                          {data.charges.personnes.map((p, i) => (
+                            <span key={p.personne ?? '-'}>
+                              {i ? ' · ' : ''}
+                              {p.personne ?? 'Non réparti'} <b className="bd-amount">{formatCents(p.mois)}</b>
+                            </span>
+                          ))}
+                        </span>
+                      </div>
                     ) : null}
-                  </div>
+                  </>
                 ) : (
-                  <div className="row">
-                    <span className="muted">Aucun budget sur ce mois.</span>
-                    <Button size="sm" onClick={() => navigate('budgets')}>
-                      Poser un budget
+                  <div className="dash-empty row">
+                    <span className="muted">Ni charge fixe ni enveloppe sur ce mois.</span>
+                    <Button size="sm" onClick={() => navigate('budget', { mois: data.mois })}>
+                      Préparer le budget
                     </Button>
                   </div>
                 )}
@@ -233,30 +316,6 @@ export function Accueil({ params }: ScreenProps) {
                 )}
               </Panel>
 
-              <Panel className="dash-o6" title="Dernières opérations" flush actions={<PanelLink label="Toutes les transactions" onClick={() => navigate('transactions')} />}>
-                {data.operations.length ? (
-                  <ul className="dash-list">
-                    {data.operations.map((o) => {
-                      const cat = o.categorie_nom ? (o.categorie_parent_nom ? `${o.categorie_parent_nom} › ${o.categorie_nom}` : o.categorie_nom) : 'Sans catégorie';
-                      const where = o.carte_last4 ? `Carte … ${o.carte_last4}` : o.compte_nom;
-                      return (
-                        <li key={o.id} className="dash-op">
-                          <span className="caption dash-date">{formatDate(o.date_budget, true)}</span>
-                          <span className="dash-op-text">
-                            <b>{o.libelle_perso ?? o.libelle_suggere ?? o.libelle_brut}</b>
-                            <span className="caption">
-                              {cat} · {where}
-                            </span>
-                          </span>
-                          <span className={'bd-amount' + (o.montant > 0 ? ' bd-amount-credit' : '')}>{formatCents(o.montant, { signed: true })}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p className="muted dash-empty">Aucune opération importée.</p>
-                )}
-              </Panel>
             </div>
 
             <div className="dash-col dash-col-side">
@@ -270,7 +329,7 @@ export function Accueil({ params }: ScreenProps) {
                   <ul className="dash-list">
                     {data.aTraiter.map((a) => (
                       <li key={a.kind}>
-                        <button type="button" className="dash-todo" onClick={() => navigate(a.ecran)}>
+                        <button type="button" className="dash-todo" onClick={() => navigate(a.ecran, a.kind === 'detectees' ? { voir: 'charges-detectees' } : undefined)}>
                           <span className={`dash-count dash-count-${a.tone}`}>{a.nombre}</span>
                           <span className="dash-op-text">
                             <b>{a.titre}</b>
@@ -283,66 +342,6 @@ export function Accueil({ params }: ScreenProps) {
                   </ul>
                 ) : (
                   <p className="muted dash-empty">Anomalies, catégories et charges sont à jour.</p>
-                )}
-              </Panel>
-
-              <Panel
-                className="dash-o3"
-                title={`Charges fixes de ${formatMonth(data.mois).split(' ')[0]}`}
-                subtitle={data.charges.nombre ? 'Problèmes et échéances restantes en premier' : undefined}
-                flush
-                actions={<PanelLink label="Toutes les charges" onClick={() => navigate('charges', { mois: data.mois })} />}
-              >
-                {data.charges.nombre ? (
-                  <>
-                    <div className="dash-charges-head">
-                      <div className="dash-charges-sum">
-                        <span>
-                          <b className="bd-amount bd-amount-lg">{formatCents(data.charges.total.paye)}</b>{' '}
-                          <span className="muted">payés sur {formatCents(data.charges.total.attendu)}</span>
-                        </span>
-                        <span className="caption">
-                          {data.charges.payees} sur {data.charges.nombre}
-                        </span>
-                      </div>
-                      <div className="dash-bar">
-                        <span className="dash-bar-fill is-paid" style={{ width: `${data.charges.total.attendu ? Math.min(100, (data.charges.total.paye / data.charges.total.attendu) * 100) : 0}%` }} />
-                      </div>
-                    </div>
-                    <ul className="dash-list dash-dues">
-                      {data.charges.echeances.slice(0, 5).map((e) => {
-                        const s = STATUTS[e.statut] ?? { label: e.statut, tone: 'neutral' as Tone };
-                        return (
-                          <li key={e.id} className="dash-due">
-                            <span className="caption dash-date">{formatDate(e.prevue, true)}</span>
-                            <span className="dash-due-name">{e.nom}</span>
-                            <Badge tone={s.tone}>{s.label}</Badge>
-                            <span className="bd-amount">{formatCents(e.montant)}</span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    {data.charges.personnes.length > 1 || data.charges.personnes[0]?.personne ? (
-                      <div className="dash-foot">
-                        <span>Ce que chacun paie</span>
-                        <span>
-                          {data.charges.personnes.map((p, i) => (
-                            <span key={p.personne ?? '-'}>
-                              {i ? ' · ' : ''}
-                              {p.personne ?? 'Non réparti'} <b className="bd-amount">{formatCents(p.mois)}</b>
-                            </span>
-                          ))}
-                        </span>
-                      </div>
-                    ) : null}
-                  </>
-                ) : (
-                  <div className="dash-empty row">
-                    <span className="muted">Aucune charge fixe attendue ce mois.</span>
-                    <Button size="sm" onClick={() => navigate('charges')}>
-                      Gérer les charges
-                    </Button>
-                  </div>
                 )}
               </Panel>
 
@@ -384,6 +383,31 @@ export function Accueil({ params }: ScreenProps) {
                     </div>
                   ) : null}
                 </div>
+              </Panel>
+
+              <Panel className="dash-o6" title="Dernières opérations" flush actions={<PanelLink label="Toutes les transactions" onClick={() => navigate('transactions')} />}>
+                {data.operations.length ? (
+                  <ul className="dash-list">
+                    {data.operations.map((o) => {
+                      const cat = o.categorie_nom ? (o.categorie_parent_nom ? `${o.categorie_parent_nom} › ${o.categorie_nom}` : o.categorie_nom) : 'Sans catégorie';
+                      const where = o.carte_last4 ? `Carte … ${o.carte_last4}` : o.compte_nom;
+                      return (
+                        <li key={o.id} className="dash-op">
+                          <span className="caption dash-date">{formatDate(o.date_budget, true)}</span>
+                          <span className="dash-op-text">
+                            <b>{o.libelle_perso ?? o.libelle_suggere ?? o.libelle_brut}</b>
+                            <span className="caption">
+                              {cat} · {where}
+                            </span>
+                          </span>
+                          <span className={'bd-amount' + (o.montant > 0 ? ' bd-amount-credit' : '')}>{formatCents(o.montant, { signed: true })}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="muted dash-empty">Aucune opération importée.</p>
+                )}
               </Panel>
             </div>
           </div>

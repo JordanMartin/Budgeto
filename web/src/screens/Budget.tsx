@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ScreenProps } from '../App';
+import { Alert, Button, Icon, Stat } from '../ds';
+import { formatCents, formatMonth } from '../format';
+import { useApi } from '../hooks';
+import { ym } from './Analyse';
+import { ChargesSection, type ChargesHandle, type Overview } from './Charges';
+import { EnveloppesSection, type Budgets, type EnveloppesHandle } from './Enveloppes';
+
+const shift = (m: string, n: number) => {
+  const [y, mm] = m.split('-').map(Number);
+  return ym(new Date(y, mm - 1 + n, 1));
+};
+
+/**
+ * Écran Budget : les charges fixes (ce qui tombe tout seul) et les enveloppes par catégorie (ce qu'on
+ * s'autorise) d'un même mois, avec un total prévu commun. Les opérations rattachées à une charge fixe
+ * ne comptent pas dans les enveloppes, pour ne rien compter deux fois.
+ *
+ * Paramètres : `mois` (AAAA-MM) et `voir` (identifiant d'une section à afficher : charges-fixes,
+ * enveloppes, charges-detectees).
+ */
+export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
+  const current = ym(new Date());
+  const [mois, setMois] = useState(params.get('mois') || current);
+  const charges = useApi<Overview>(`/api/recurring?mois=${mois}`);
+  const budgets = useApi<Budgets>(`/api/budgets?mois=${mois}`);
+  const chargesRef = useRef<ChargesHandle>(null);
+  const enveloppesRef = useRef<EnveloppesHandle>(null);
+  const [menu, setMenu] = useState(false);
+
+  // Section demandée par un lien (accueil, anomalies) : on y descend une fois les données chargées.
+  const voir = params.get('voir');
+  const scrolled = useRef(false);
+  const loaded = !!charges.data && !!budgets.data;
+  useEffect(() => {
+    if (!voir || !loaded || scrolled.current) return;
+    scrolled.current = true;
+    requestAnimationFrame(() => document.getElementById(voir)?.scrollIntoView({ block: 'start' }));
+  }, [voir, loaded]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [menu]);
+
+  const c = charges.data?.total;
+  const b = budgets.data?.total;
+  const prevu = (c?.attendu ?? 0) + (b?.budget ?? 0);
+  const depense = (c?.paye ?? 0) + (b?.depense ?? 0);
+  const chargesRestantes = Math.max(0, (c?.attendu ?? 0) - (c?.paye ?? 0));
+  const horsBudget = budgets.data?.horsBudget.reduce((s, h) => s + h.depense, 0) ?? 0;
+
+  return (
+    <main className="main">
+      <header className="page-head">
+        <div className="page-head-text">
+          <h1 className="page-title">Budget</h1>
+          <p className="page-sub">Charges fixes et enveloppes du mois. Un nouveau montant d’enveloppe vaut à partir du mois affiché.</p>
+        </div>
+        <div className="page-actions">
+          <Button size="sm" variant="quiet" icon="prev" aria-label="Mois précédent" onClick={() => setMois(shift(mois, -1))} />
+          <span className="month-label">{formatMonth(mois)}</span>
+          <Button size="sm" variant="quiet" icon="next" aria-label="Mois suivant" onClick={() => setMois(shift(mois, 1))} />
+          {mois !== current ? (
+            <Button size="sm" onClick={() => setMois(current)}>
+              Ce mois-ci
+            </Button>
+          ) : null}
+          <div className="add-menu">
+            <Button variant="primary" icon="plus" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+              Ajouter
+            </Button>
+            {menu ? (
+              <>
+                <div className="add-menu-backdrop" onClick={() => setMenu(false)} />
+                <div className="add-menu-list" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenu(false);
+                      chargesRef.current?.add();
+                    }}
+                  >
+                    <Icon name="recurring" />
+                    <span>
+                      <b>Une charge fixe</b>
+                      <span className="caption">Prélèvement ou abonnement au montant connu</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenu(false);
+                      enveloppesRef.current?.add();
+                    }}
+                  >
+                    <Icon name="budget" />
+                    <span>
+                      <b>Une enveloppe</b>
+                      <span className="caption">Montant à ne pas dépasser pour une catégorie</span>
+                    </span>
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </div>
+      </header>
+
+      {charges.error ? <Alert tone="danger" title="Charges fixes indisponibles">{charges.error}</Alert> : null}
+      {budgets.error ? <Alert tone="danger" title="Enveloppes indisponibles">{budgets.error}</Alert> : null}
+
+      <div className="stats">
+        <Stat
+          label="Prévu"
+          value={<span className="bd-amount bd-amount-lg">{formatCents(prevu)}</span>}
+          hint={`${formatCents(c?.attendu ?? 0)} de charges fixes + ${formatCents(b?.budget ?? 0)} d’enveloppes`}
+        />
+        <Stat
+          label="Dépensé"
+          value={<span className="bd-amount bd-amount-lg">{formatCents(depense)}</span>}
+          hint={prevu ? `${Math.round((depense / prevu) * 100)} % du prévu, dont ${formatCents(c?.paye ?? 0)} de charges` : undefined}
+        />
+        <Stat
+          label="Reste"
+          cents={prevu - depense}
+          hint={chargesRestantes ? `dont ${formatCents(chargesRestantes)} de charges pas encore passées` : prevu - depense < 0 ? 'Prévu dépassé' : undefined}
+        />
+        <Stat label="Hors budget" value={<span className="bd-amount bd-amount-lg">{formatCents(horsBudget)}</span>} hint="Dépenses sans enveloppe ni charge fixe" />
+      </div>
+
+      <ChargesSection ref={chargesRef} mois={mois} data={charges.data} reload={charges.reload} meta={meta} refreshMeta={refreshMeta}>
+        <EnveloppesSection ref={enveloppesRef} mois={mois} data={budgets.data} reload={budgets.reload} meta={meta} />
+      </ChargesSection>
+    </main>
+  );
+}

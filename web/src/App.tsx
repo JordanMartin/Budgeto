@@ -10,16 +10,19 @@ import { ImportScreen } from './screens/Import';
 import { Anomalies } from './screens/Anomalies';
 import { Configuration } from './screens/Configuration';
 import { Analyse } from './screens/Analyse';
-import { BudgetsScreen } from './screens/Budgets';
+import { BudgetScreen } from './screens/Budget';
 import { Categorisation } from './screens/Categorisation';
-import { ChargesScreen } from './screens/Charges';
 import { PlacementsScreen } from './screens/Placements';
 
-const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budgets', 'charges', 'comptes', 'placements', 'categorisation', 'anomalies', 'configuration'] as const;
+const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budget', 'comptes', 'placements', 'categorisation', 'anomalies', 'configuration'] as const;
 export type Screen = (typeof SCREENS)[number];
 
+/** Anciens écrans fusionnés dans Budget : leurs liens restent valides. */
+const ALIASES: Record<string, Screen> = { budgets: 'budget', charges: 'budget' };
+
 function readRoute(): { screen: Screen; params: URLSearchParams } {
-  const [path, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?');
+  const [raw, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?');
+  const path = ALIASES[raw] ?? raw;
   const screen = (SCREENS as readonly string[]).includes(path) ? (path as Screen) : 'accueil';
   return { screen, params: new URLSearchParams(query) };
 }
@@ -70,8 +73,7 @@ export function App() {
     { id: 'import', label: 'Import', icon: 'upload' },
     { id: 'transactions', label: 'Transactions', icon: 'list' },
     { id: 'analyse', label: 'Analyse', icon: 'chart' },
-    { id: 'budgets', label: 'Budgets', icon: 'budget' },
-    { id: 'charges', label: 'Charges fixes', icon: 'recurring' },
+    { id: 'budget', label: 'Budget', icon: 'budget' },
     { id: 'comptes', label: 'Comptes', icon: 'wallet' },
     { id: 'placements', label: 'Placements', icon: 'trending' },
     { id: 'categorisation', label: 'Catégorisation', icon: 'tags', count: meta?.aVerifier || undefined },
@@ -105,8 +107,7 @@ export function App() {
       {route.screen === 'accueil' && <Accueil key={route.params.toString()} {...props} />}
       {route.screen === 'transactions' && <Transactions key={route.params.toString()} {...props} />}
       {route.screen === 'analyse' && <Analyse {...props} />}
-      {route.screen === 'budgets' && <BudgetsScreen {...props} />}
-      {route.screen === 'charges' && <ChargesScreen key={route.params.get('mois') ?? ''} {...props} />}
+      {route.screen === 'budget' && <BudgetScreen key={route.params.toString()} {...props} />}
       {route.screen === 'categorisation' && <Categorisation {...props} />}
       {route.screen === 'comptes' && <Comptes {...props} />}
       {route.screen === 'placements' && <PlacementsScreen key={route.params.toString()} {...props} />}

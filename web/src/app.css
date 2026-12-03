@@ -339,3 +339,21 @@ button.dash-cat:hover .dash-cat-name { color: var(--brand); }
   .dash-cat-delta { min-width: 0; }
   .dash-due { grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: var(--space-2); }
 }
+
+/* Écran Budget : charges fixes + enveloppes */
+.budget-section { display: flex; flex-direction: column; gap: var(--space-5); scroll-margin-top: var(--space-4); }
+.add-menu { position: relative; }
+.add-menu-backdrop { position: fixed; inset: 0; z-index: 40; }
+.add-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 41; display: flex; flex-direction: column; min-width: 300px; padding: var(--space-1); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); }
+.add-menu-list button { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-3); align-items: start; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.add-menu-list button:hover, .add-menu-list button:focus-visible { background: var(--surface-sunken); }
+.add-menu-list button > span { display: flex; flex-direction: column; gap: 2px; }
+.add-menu-list b { font-weight: 600; }
+.add-menu-list .bd-icon, .add-menu-list svg { margin-top: 2px; color: var(--brand); }
+.dash-block { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); }
+.dash-block + .dash-block { border-top: 1px solid var(--line); }
+.dash-block-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+.dash-block-title { margin: 0; font-size: 13px; line-height: 16px; font-weight: 600; color: var(--ink-muted); }
+.dash-block .dash-dues { margin: 0 calc(-1 * var(--space-4)); }
+.dash-block > .link-btn { align-self: flex-start; }
+@media (max-width: 900px) { .budget-section { gap: var(--space-4); } }
