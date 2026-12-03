@@ -6,6 +6,8 @@ V2 : catégorisation automatique (règles, puis catégorie Bourso, puis LLM sur 
 
 V3 : charges fixes. Chaque charge (loyer, électricité, abonnements…) est reconnue par un motif de libellé, comme une règle, puis rapprochée de ses opérations réelles échéance par échéance : payée, montant changé, à venir, pas encore importée ou absente. Les absences et changements de montant des 3 derniers mois remontent dans Anomalies. La détection propose les débits réguliers non suivis. Une répartition en % par personne montre ce que chacun paie, ce mois-ci et en moyenne mensuelle.
 
+Écran Budget : les budgets par catégorie (« enveloppes ») et les charges fixes sont réunis sur un même écran, avec un total prévu du mois (charges fixes + enveloppes). Une opération rattachée à une charge fixe active ne compte pas dans les enveloppes ni dans les dépenses hors budget. Les anciens liens `#/budgets` et `#/charges` mènent à `#/budget`.
+
 Placements : sur un compte de placement (PEA, compte-titres, crypto, assurance-vie), on saisit la quantité détenue de chaque titre et ses cours à la main. La vue 360 valorise ces comptes par quantité × dernier cours + liquidités, et Anomalies signale les cours absents ou de plus de 31 jours. Pas d'achats, de ventes ni de PRU : on met la quantité à jour quand elle change. Les cours sont isolés par titre (`instrument.source_cours`) pour brancher une API plus tard.
 
 ## Démarrer en local

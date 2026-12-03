@@ -357,3 +357,4 @@ button.dash-cat:hover .dash-cat-name { color: var(--brand); }
 .dash-block .dash-dues { margin: 0 calc(-1 * var(--space-4)); }
 .dash-block > .link-btn { align-self: flex-start; }
 @media (max-width: 900px) { .budget-section { gap: var(--space-4); } }
+@media (max-width: 900px) { .add-menu-list { right: auto; left: 0; min-width: min(300px, calc(100vw - 32px)); } }
