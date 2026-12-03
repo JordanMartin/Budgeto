@@ -2,7 +2,7 @@
 
 Outil personnel de finances : import des exports CSV Boursorama, transactions filtrables, vue 360 des comptes, anomalies. Mono-utilisateur, protégé par passkey.
 
-V2 : catégorisation automatique (règles, puis catégorie Bourso, puis LLM sur les libellés inconnus ; une correction devient une règle), écran Analyse (dépenses et revenus par mois, par catégorie, épargne, contributions), budgets mensuels par catégorie, découpage d'une transaction en plusieurs catégories.
+V2 : catégorisation automatique (règles, puis catégorie reprise du fichier à l’import, puis LLM sur les libellés inconnus ; une correction devient une règle), écran Analyse (dépenses et revenus par mois, par catégorie, épargne, contributions), budgets mensuels par catégorie, découpage d'une transaction en plusieurs catégories.
 
 V3 : charges fixes. Chaque charge (loyer, électricité, abonnements…) est reconnue par un motif de libellé, comme une règle, puis rapprochée de ses opérations réelles échéance par échéance : payée, montant changé, à venir, pas encore importée ou absente. Les absences et changements de montant des 3 derniers mois remontent dans Anomalies. La détection propose les débits réguliers non suivis. Une répartition en % par personne montre ce que chacun paie, ce mois-ci et en moyenne mensuelle.
 

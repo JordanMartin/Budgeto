@@ -5,7 +5,7 @@ import { categorize, normalizeLabel, suggestPattern } from './rules.js';
 /**
  * Catégorisation par LLM des libellés inconnus (V2).
  *
- * Un libellé est « inconnu » quand aucune règle ne le couvre et que Bourso ne l'a pas catégorisé.
+ * Un libellé est « inconnu » quand aucune règle ne le couvre et que le fichier importé ne proposait pas de catégorie.
  * Seuls les libellés bruts (numéros masqués) et le sens débit/crédit partent vers l'API, jamais
  * les montants, comptes ni notes. Chaque libellé n'est envoyé qu'une fois (table llm_suggestion).
  * Les transactions ainsi catégorisées restent « à vérifier » : les valider crée une règle.
@@ -43,7 +43,7 @@ interface Unknown {
   total: number;
 }
 
-/** Libellés sans catégorie (ni règle, ni Bourso, ni réponse LLM déjà connue), hors mouvements neutres. */
+/** Libellés sans catégorie (ni règle, ni catégorie d'import, ni réponse LLM déjà connue), hors mouvements neutres. */
 export function unknownLabels(db: DB): Unknown[] {
   const rows = db
     .prepare(
@@ -100,7 +100,7 @@ export function categorisationOverview(db: DB) {
   };
 }
 
-const SYSTEM = `Tu catégorises les opérations bancaires d'un foyer français (exports BoursoBank).
+const SYSTEM = `Tu catégorises les opérations bancaires d'un foyer français.
 Pour chaque libellé brut, choisis l'identifiant de la catégorie la plus probable dans la liste fournie.
 Réponds null quand le libellé ne permet pas de décider (virement entre particuliers sans indice, référence opaque) :
 une catégorie fausse coûte plus cher qu'une absence de catégorie.

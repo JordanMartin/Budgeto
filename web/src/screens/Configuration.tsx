@@ -78,7 +78,7 @@ function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbP
   const classees = total - n('aucune');
   const parts = [
     { k: 'rule', label: 'par règle' },
-    { k: 'bourso', label: 'catégorie de la banque' },
+    { k: 'import', label: 'reprise de l’import' },
     { k: 'manual', label: 'à la main' },
     { k: 'llm', label: 'suggérées' },
   ];

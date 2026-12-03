@@ -115,7 +115,7 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
         <div className="page-head-text">
           <a className="page-crumb" href="#/configuration">Configuration ›</a>
           <h1 className="page-title">Catégories</h1>
-          <p className="page-sub">Règles d'abord, puis catégorie de la banque, puis suggestion du LLM pour les libellés inconnus. Une correction devient une règle.</p>
+          <p className="page-sub">Règles d'abord, puis catégorie reprise à l'import, puis suggestion du LLM pour les libellés inconnus. Une correction devient une règle.</p>
         </div>
         <div className="page-actions">
           <Button icon="plus" onClick={() => setEditing({ priorite: 0, actif: true, conditions: { libelle: { op: 'contient', valeur: '' } }, actions: { categoryId: 0 } })}>
@@ -144,7 +144,7 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
 
       <div className="stats stats-5">
         <Stat label="Par règle" value={<span className="amount-lg">{c.rule ?? 0}</span>} hint={pct(c.rule, total)} />
-        <Stat label="Catégorie de la banque" value={<span className="amount-lg">{c.bourso ?? 0}</span>} hint={pct(c.bourso, total)} />
+        <Stat label="Reprise de l’import" value={<span className="amount-lg">{c.import ?? 0}</span>} hint={pct(c.import, total)} />
         <Stat label="Choisies à la main" value={<span className="amount-lg">{c.manual ?? 0}</span>} hint={pct(c.manual, total)} />
         <Stat label="Suggérées, à vérifier" value={<span className="amount-lg">{c.llm ?? 0}</span>} hint={pct(c.llm, total)} />
         <Stat label="Sans catégorie" value={<span className="amount-lg">{c.aucune ?? 0}</span>} hint={pct(c.aucune, total)} />
@@ -268,7 +268,7 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
         id="categories"
         title="Catégories"
         icon="tags"
-        subtitle="Deux niveaux, créées depuis les catégories de la banque rencontrées à l’import."
+        subtitle="Deux niveaux. Celles des fichiers importés sont ajoutées au premier import, puis elles sont à vous."
         actions={<Button size="sm" icon="plus" onClick={() => setEditCategory({ parent_id: null })}>Ajouter une catégorie</Button>}
         detailLabel="Voir les catégories"
         foldable={cats.length > 0}

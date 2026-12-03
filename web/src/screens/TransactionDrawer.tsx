@@ -9,7 +9,7 @@ import { foyerOf } from '../personnes';
 const SOURCES: Record<string, string> = {
   manual: 'choisie à la main',
   rule: 'posée par une règle',
-  bourso: 'catégorie Bourso',
+  import: 'reprise du fichier importé',
   llm: 'suggérée par l’IA, à vérifier',
 };
 interface Part {
@@ -192,8 +192,6 @@ export function TransactionDrawer({
                 <dd>{tx.settlement_id ? 'Rapproché' : 'En-cours ou non rapproché'}</dd>
               </>
             ) : null}
-            <dt>Catégorie Bourso</dt>
-            <dd>{tx.categorie_bourso ?? '—'}</dd>
           </dl>
 
           <Field label="Libellé" placeholder={tx.libelle_suggere || tx.libelle_brut} value={libelle} onChange={(e) => setLibelle(e.target.value)} hint="Remplace le libellé affiché." />

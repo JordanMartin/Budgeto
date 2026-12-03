@@ -50,13 +50,13 @@ describe('règles de catégorisation', () => {
     expect(ruleMatches({ libelle: { op: 'contient', valeur: 'boulangerie' }, montantMax: 300 }, t)).toBe(false);
   });
 
-  it('passe avant la catégorie Bourso, respecte la priorité et ne touche pas une catégorie choisie à la main', () => {
+  it('passe avant la catégorie d’import, respecte la priorité et ne touche pas une catégorie choisie à la main', () => {
     const { db, cat, of } = setup([
       carte('2026-07-02', 'CARREFOUR MARKET', -4500, { cat: 'Supermarché', parent: 'Alimentation' }),
       carte('2026-07-03', 'CARREFOUR CITY', -1200, { cat: 'Supermarché', parent: 'Alimentation' }),
       carte('2026-07-04', 'CARREFOUR ENERGIES', -6000, { cat: 'Supermarché', parent: 'Alimentation' }),
     ]);
-    expect(of('CARREFOUR MARKET').category_source).toBe('bourso');
+    expect(of('CARREFOUR MARKET').category_source).toBe('import');
     const courses = cat('Alimentation', 'Courses');
     const carburant = cat('Transport', 'Carburant');
     createRule(db, { conditions: { libelle: { op: 'contient', valeur: 'carrefour' } }, actions: { categoryId: courses } });
@@ -206,7 +206,7 @@ describe('statistiques et budgets', () => {
 });
 
 describe('migration 005', () => {
-  it('garde comme choisies à la main les catégories du MVP qui diffèrent de celle de Bourso', async () => {
+  it('garde comme choisies à la main les catégories du MVP qui diffèrent de celle du fichier, puis oublie la banque (013)', async () => {
     const Database = (await import('better-sqlite3')).default;
     const { readFileSync, readdirSync } = await import('node:fs');
     const { migrate } = await import('../src/db.js');
@@ -226,7 +226,11 @@ describe('migration 005', () => {
         (4, 1, '2026-07-01', '2026-07-01', -100, 'D', 'Courses', 'Alimentation', NULL, 'd'),
         (5, 1, '2026-07-01', '2026-07-01', -100, 'E', NULL, NULL, NULL, 'e');`);
     migrate(db);
-    expect(db.prepare('SELECT category_source FROM "transaction" ORDER BY id').pluck().all()).toEqual(['bourso', 'manual', 'manual', 'manual', null]);
+    expect(db.prepare('SELECT category_source FROM "transaction" ORDER BY id').pluck().all()).toEqual(['import', 'manual', 'manual', 'manual', null]);
+    // La catégorie du fichier devient une catégorie de l'application ; les colonnes de la banque disparaissent.
+    expect(db.prepare('SELECT categorie_import_id FROM "transaction" ORDER BY id').pluck().all()).toEqual([2, 2, null, 2, null]);
+    const cols = (db.prepare('PRAGMA table_info("transaction")').all() as { name: string }[]).map((c) => c.name);
+    expect(cols.filter((c) => c.includes('bourso'))).toEqual([]);
     categorize(db);
     expect(db.prepare('SELECT category_id FROM "transaction" ORDER BY id').pluck().all()).toEqual([2, 3, 3, null, null]);
   });

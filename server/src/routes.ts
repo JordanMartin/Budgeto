@@ -347,7 +347,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     let needsCategorize = false;
     if ('category_id' in b) {
       if (b.category_id === 'auto') {
-        // Retour à la catégorie automatique (règle, Bourso ou suggestion).
+        // Retour à la catégorie automatique (règle, catégorie d'import ou suggestion).
         v.category_source = null;
         needsCategorize = true;
       } else {

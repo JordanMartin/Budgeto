@@ -72,7 +72,8 @@ export interface Tx {
   categorie_couleur: string | null;
   categorie_parent_nom: string | null;
   categorie_parent_couleur: string | null;
-  categorie_bourso: string | null;
+  /** Catégorie proposée par le fichier importé, traduite en catégorie de l'application. */
+  categorie_import_id: number | null;
   type: 'normal' | 'transfert_interne' | 'reglement_carte';
   sous_type: string | null;
   /** Personne de l'opération (porteur de la carte, titulaire…), null = partagée. */
@@ -81,7 +82,7 @@ export interface Tx {
   /** 1 si la personne a été choisie à la main. */
   personne_manuelle: number;
   type_manuel: number;
-  category_source: 'manual' | 'rule' | 'bourso' | 'llm' | null;
+  category_source: 'manual' | 'rule' | 'import' | 'llm' | null;
   rule_id: number | null;
   nb_parts: number;
   note: string | null;

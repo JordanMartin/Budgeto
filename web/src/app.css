@@ -823,7 +823,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .config-card-big b { font-size: 20px; color: var(--ink); font-weight: 600; margin-right: 4px; font-variant-numeric: tabular-nums; }
 .config-card-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--surface-sunken); }
 .config-card-bar .is-rule { background: var(--brand); }
-.config-card-bar .is-bourso { background: color-mix(in oklab, var(--brand) 55%, var(--surface)); }
+.config-card-bar .is-import { background: color-mix(in oklab, var(--brand) 55%, var(--surface)); }
 .config-card-bar .is-manual { background: color-mix(in oklab, var(--brand) 30%, var(--surface)); }
 .config-card-bar .is-llm { background: var(--warning); }
 .config-card-facts { font-size: 13px; color: var(--ink-muted); }

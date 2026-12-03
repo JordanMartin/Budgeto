@@ -1,6 +1,7 @@
 import type { DB } from '../db.js';
 import { fingerprints, parseBoursoCsv, type CsvRow } from './csv.js';
 import { categorize } from './rules.js';
+import { ensureCategory } from './categories.js';
 import { reconcile } from './reconcile.js';
 
 export interface UploadedFile {
@@ -156,12 +157,19 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
     );
     const insertTx = db.prepare(`INSERT INTO "transaction"
       (account_id, card_id, import_batch_id, date_op, date_valeur, date_achat, date_budget, montant, libelle_brut, libelle_suggere,
-       categorie_bourso, categorie_parente_bourso, category_id, note, pointage, empreinte, solde_csv, rang_fichier)
+       categorie_import_id, category_id, note, pointage, empreinte, solde_csv, rang_fichier)
       VALUES (@account_id, @card_id, @batch, @date_op, @date_valeur, @date_achat, @date_budget, @montant, @libelle_brut, @libelle_suggere,
-       @categorie_bourso, @categorie_parente_bourso, @category_id, @note, @pointage, @empreinte, @solde_csv, @rang_fichier)`);
+       @categorie_import_id, @category_id, @note, @pointage, @empreinte, @solde_csv, @rang_fichier)`);
     const upsertSnapshot = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id)
       VALUES (?, ?, ?, 'csv', ?) ON CONFLICT (account_id, date, source) DO NOTHING`);
 
+    const known = new Map<string, number>();
+    const importCategory = (parent: string | null, nom: string) => {
+      const key = `${parent ?? ''}\u0000${nom}`;
+      let id = known.get(key);
+      if (id === undefined) known.set(key, (id = ensureCategory(db, parent, nom)));
+      return id;
+    };
     const batches: number[] = [];
     for (const a of analysed) {
       const p = a.preview;
@@ -191,8 +199,8 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
           montant: r.montant,
           libelle_brut: r.libelle,
           libelle_suggere: r.libelleSuggere,
-          categorie_bourso: r.categorie,
-          categorie_parente_bourso: r.categorieParente,
+          // La catégorie du fichier devient tout de suite une catégorie de l'application : rien ne garde la trace de la banque.
+          categorie_import_id: r.categorie ? importCategory(r.categorieParente, r.categorie) : null,
           category_id: null,
           note: r.commentaire,
           pointage: r.pointage === null ? null : r.pointage ? 1 : 0,
@@ -203,7 +211,7 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
       });
     }
     reconcile(db);
-    // Catégories : règles, puis catégorie Bourso, puis suggestions LLM déjà connues.
+    // Catégories : règles, puis catégorie d'import, puis suggestions LLM déjà connues.
     categorize(db);
     return { batches, preview };
   });

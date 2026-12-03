@@ -22,7 +22,7 @@ const SOURCE_LABELS: Record<string, string> = {
   aucune: 'Sans catégorie',
   llm: 'Suggérée par l’IA',
   rule: 'Par règle',
-  bourso: 'Catégorie Bourso',
+  import: 'Reprise de l’import',
   manual: 'Choisie à la main',
 };
 
@@ -41,7 +41,7 @@ interface Filters {
   types: TypeKey[];
   /** Personnes retenues : identifiants, « aucune » = opérations partagées. */
   personnes: string[];
-  /** Origine de la catégorie (V2) : rule, bourso, manual, llm, aucune. */
+  /** Origine de la catégorie (V2) : rule, import, manual, llm, aucune. */
   sources: string[];
   /** Charges fixes (V3) : transactions rattachées. */
   charges: number[];

@@ -1,12 +1,11 @@
 import type { DB } from '../db.js';
-import { ensureCategory } from './categories.js';
 
 /**
  * Catégorisation automatique (V2).
  *
  * Ordre de décision pour une transaction dont la catégorie n'a pas été choisie à la main :
  *   1. la première règle active qui correspond (priorité décroissante, puis la plus ancienne) ;
- *   2. la catégorie Bourso du fichier importé ;
+ *   2. la catégorie d'import : celle que le fichier importé proposait, traduite à l'import en catégorie de l'application ;
  *   3. la suggestion du LLM pour ce libellé (à vérifier) ;
  *   4. sans catégorie.
  * Une correction à la main peut créer une règle : elle s'applique alors aussi aux autres libellés semblables.
@@ -204,8 +203,8 @@ export function previewRule(db: DB, c: RuleConditions) {
  * (idempotent). Les transactions découpées gardent leurs parts ; leur catégorie propre est recalculée
  * mais ne sert plus aux statistiques.
  */
-export function categorize(db: DB): { rule: number; bourso: number; llm: number; aucune: number } {
-  const counts = { rule: 0, bourso: 0, llm: 0, aucune: 0 };
+export function categorize(db: DB): { rule: number; import: number; llm: number; aucune: number } {
+  const counts = { rule: 0, import: 0, llm: 0, aucune: 0 };
   db.transaction(() => {
     const rules = listRules(db).filter((r) => r.actif);
     const llm = new Map(
@@ -216,29 +215,23 @@ export function categorize(db: DB): { rule: number; bourso: number; llm: number;
     );
     const txs = db
       .prepare(
-        `SELECT id, libelle_brut, montant, account_id, categorie_bourso, categorie_parente_bourso, category_id, category_source, rule_id
+        `SELECT id, libelle_brut, montant, account_id, categorie_import_id, category_id, category_source, rule_id
          FROM "transaction" WHERE category_source IS NULL OR category_source <> 'manual'`,
       )
       .all() as (RuleTarget & {
       id: number;
-      categorie_bourso: string | null;
-      categorie_parente_bourso: string | null;
+      categorie_import_id: number | null;
       category_id: number | null;
       category_source: string | null;
       rule_id: number | null;
     })[];
     const set = db.prepare('UPDATE "transaction" SET category_id = ?, category_source = ?, rule_id = ? WHERE id = ?');
-    const bourso = new Map<string, number>();
     for (const t of txs) {
       let next: [number | null, string | null, number | null];
       const rule = rules.find((r) => ruleMatches(r.conditions, t));
       if (rule) next = [rule.actions.categoryId, 'rule', rule.id];
-      else if (t.categorie_bourso && t.categorie_bourso !== 'Non catégorisé') {
-        const key = `${t.categorie_parente_bourso ?? ''}\u0000${t.categorie_bourso}`;
-        let id = bourso.get(key);
-        if (id === undefined) bourso.set(key, (id = ensureCategory(db, t.categorie_parente_bourso, t.categorie_bourso)));
-        next = [id, 'bourso', null];
-      } else if (llm.has(normalizeLabel(t.libelle_brut))) next = [llm.get(normalizeLabel(t.libelle_brut))!, 'llm', null];
+      else if (t.categorie_import_id != null) next = [t.categorie_import_id, 'import', null];
+      else if (llm.has(normalizeLabel(t.libelle_brut))) next = [llm.get(normalizeLabel(t.libelle_brut))!, 'llm', null];
       else next = [null, null, null];
       counts[(next[1] ?? 'aucune') as keyof typeof counts]++;
       if (next[0] !== t.category_id || next[1] !== t.category_source || next[2] !== t.rule_id) set.run(next[0], next[1], next[2], t.id);

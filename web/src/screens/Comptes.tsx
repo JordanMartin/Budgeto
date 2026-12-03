@@ -115,7 +115,7 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
           ? [c.institution, `${c.positions} ligne${c.positions > 1 ? 's' : ''}`].filter(Boolean).join(' · ')
           : c.nature === 'external'
           ? c.institution || 'Saisie manuelle'
-          : [c.institution || 'BoursoBank', c.cartes.length ? 'carte' + (c.cartes.length > 1 ? 's ' : ' ') + c.cartes.map((k) => '… ' + k.last4).join(' et ') : null]
+          : [c.institution || null, c.cartes.length ? 'carte' + (c.cartes.length > 1 ? 's ' : ' ') + c.cartes.map((k) => '… ' + k.last4).join(' et ') : null]
               .filter(Boolean)
               .join(' · '),
         c.titulaires.join(' et '),
@@ -152,7 +152,7 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
       {empty ? (
         <Panel>
           <div className="empty">
-            <p>Aucun compte pour l’instant. Importez un export Bourso ou ajoutez un compte externe.</p>
+            <p>Aucun compte pour l’instant. Importez un relevé ou ajoutez un compte externe.</p>
             <div className="row">
               <a className="bd-btn bd-btn-primary" href="#/import" style={{ textDecoration: 'none' }}>Importer des exports CSV</a>
               <Button onClick={() => setEditAccount(NEW_EXTERNAL)}>Ajouter un compte externe</Button>

@@ -3,8 +3,8 @@ import type { DB } from '../db.js';
 const PALETTE = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--chart-7)'];
 
 /**
- * Catégories sur 2 niveaux, initialisées depuis les catégories Bourso rencontrées à l'import :
- * « Catégorie parente » → niveau 1, « Catégorie » → niveau 2. Renvoie l'id de la catégorie feuille.
+ * Catégories sur 2 niveaux, créées à l'import depuis les catégories que proposent les fichiers :
+ * catégorie parente → niveau 1, catégorie → niveau 2. Renvoie l'id de la catégorie feuille.
  */
 export function ensureCategory(db: DB, parent: string | null, name: string): number {
   const find = (p: number | null, n: string) =>
