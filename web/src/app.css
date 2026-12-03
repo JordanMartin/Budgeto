@@ -555,7 +555,8 @@ button.an-mb-col:hover .an-mb-bar { background: var(--brand); }
 button.an-mb-col:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .an-mb-bar { width: 100%; background: color-mix(in oklab, var(--brand) 45%, var(--surface)); border-radius: 2px 2px 0 0; }
 .an-mb-bar.is-focus { background: var(--brand); }
-.an-mb-bar.is-sel { background: var(--brand); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink); }
+.an-mb-col.is-sel { background: var(--brand-soft); }
+.an-mb-bar.is-sel { background: var(--brand-hover); }
 .an-mb-bar.is-partial { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--brand) 50%, var(--surface)) 0 2px, transparent 2px 4px); }
 .an-mb-avg { position: absolute; left: 0; right: 0; height: 1px; background: repeating-linear-gradient(90deg, var(--ink-faint) 0 4px, transparent 4px 8px); z-index: 1; pointer-events: none; }
 

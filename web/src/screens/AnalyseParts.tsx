@@ -146,7 +146,7 @@ export function Delta({ value, base, suffix }: { value: number; base: number | n
 
 /**
  * Petites colonnes d'une série : la colonne mise en avant (mois de référence) est foncée,
- * la colonne sélectionnée est cerclée, le pointillé marque la moyenne des périodes complètes.
+ * la colonne sélectionnée a un fond teinté, le pointillé marque la moyenne des périodes complètes.
  */
 export function MiniBars({
   values,
@@ -185,7 +185,7 @@ export function MiniBars({
           <button
             key={keys[i]}
             type="button"
-            className="an-mb-col"
+            className={i === selected ? 'an-mb-col is-sel' : 'an-mb-col'}
             aria-label={title}
             onMouseEnter={() => setHover(i)}
             onFocus={() => setHover(i)}
@@ -198,7 +198,7 @@ export function MiniBars({
             {bar}
           </button>
         ) : (
-          <span key={keys[i]} className="an-mb-col" onMouseEnter={() => setHover(i)}>
+          <span key={keys[i]} className={i === selected ? 'an-mb-col is-sel' : 'an-mb-col'} onMouseEnter={() => setHover(i)}>
             {bar}
           </span>
         );
