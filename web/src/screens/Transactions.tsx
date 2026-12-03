@@ -7,7 +7,6 @@ import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../f
 import { useApi, useDismiss } from '../hooks';
 import { TransactionDrawer } from './TransactionDrawer';
 import { CategoryChecklist } from '../CategoryPicker';
-import { TxMinimap, TxMinimapShow, type SeriePoint } from './TxMinimap';
 import { foyerOf } from '../personnes';
 import { useUrlState } from '../history';
 
@@ -58,7 +57,6 @@ function monthRange(offset: number): [string, string] {
 
 const ACCOUNTS_KEY = 'budgeto.transactions.comptes';
 const COLUMNS_KEY = 'budgeto.transactions.colonnes';
-const MINIMAP_KEY = 'budgeto.transactions.frise';
 const load = <T,>(key: string, fallback: T): T => {
   try {
     const v = localStorage.getItem(key);
@@ -118,7 +116,6 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
   const [dir, setDir] = useState<'desc' | 'asc'>('desc');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Tx | null>(null);
-  const [minimap, setMinimap] = useState<boolean>(() => load(MINIMAP_KEY, true));
 
   // Recherche : on attend la fin de la frappe.
   useEffect(() => {
@@ -150,7 +147,6 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
   );
   useEffect(() => save(ACCOUNTS_KEY, f.accounts), [f.accounts]);
   useEffect(() => save(COLUMNS_KEY, columns), [columns]);
-  useEffect(() => save(MINIMAP_KEY, minimap), [minimap]);
   const onSort = (key: TxSortKey) => {
     if (key === sort) setDir(dir === 'asc' ? 'desc' : 'asc');
     else {
@@ -185,8 +181,8 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
     page,
     pageSize: 50,
   });
-  const { data, reload } = useApi<{ rows: Tx[]; total: number; page: number; pageSize: number; serie?: SeriePoint[]; totaux: { nombre: number; somme: number; moyenne: number; depenses: number; revenus: number } }>(
-    `/api/transactions?${query}${minimap ? '&serie=1' : ''}`,
+  const { data, reload } = useApi<{ rows: Tx[]; total: number; page: number; pageSize: number; totaux: { nombre: number; somme: number; moyenne: number; depenses: number; revenus: number } }>(
+    `/api/transactions?${query}`,
   );
   const overview = useApi<{ groupes: { comptes: { id: number; nom: string; nature: string; solde: number; date: string | null; enCours: number }[] }[] }>('/api/overview');
 
@@ -372,12 +368,6 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
         <Stat icon="scale" label="Solde de la sélection" cents={t?.somme ?? 0} hint="revenus − dépenses" />
         <Stat icon="card" label="En-cours cartes" cents={enCours} hint="opérations carte non encore réglées" />
       </section>
-
-      {minimap ? (
-        data?.serie ? <TxMinimap serie={data.serie} from={f.from} to={f.to} onPick={(from, to) => setF((x) => ({ ...x, from, to }))} onHide={() => setMinimap(false)} /> : null
-      ) : (
-        <TxMinimapShow onShow={() => setMinimap(true)} />
-      )}
 
       <Panel flush>
         {data && data.total === 0 ? (
