@@ -67,6 +67,21 @@ export const euros = (cents: number) => `${Math.round(Math.abs(cents) / 100).toL
 
 export const avg = (a: number[]) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
 
+/**
+ * Retire les premières périodes sans aucune opération (relevés pas encore importés) : elles
+ * fausseraient les moyennes. `start` sert à couper de la même façon la période de référence.
+ */
+export function trimLeading(data: Stats, start?: number): { data: Stats; start: number } {
+  const first = start ?? data.totaux.findIndex((t) => t.depenses || t.revenus);
+  const n = first < 0 ? 0 : first;
+  if (!n) return { data, start: 0 };
+  const cut = <T extends { mois: number[] }>(l: T[]) => l.map((c) => ({ ...c, mois: c.mois.slice(n) }));
+  return {
+    start: n,
+    data: { ...data, mois: data.mois.slice(n), totaux: data.totaux.slice(n), depenses: cut(data.depenses), revenus: cut(data.revenus), contributions: cut(data.contributions) },
+  };
+}
+
 /** Le mois en cours est partiel : il n'entre pas dans les moyennes et n'est pas le mois mis en avant. */
 export const isPartial = (k: string) => k.slice(0, 7) === ym(new Date()) && k.length === 7;
 

@@ -12,7 +12,7 @@ import { Alert, Segmented } from '../ds';
 import { useApi } from '../hooks';
 import { AnalysePanel, type PanelContext, type Volet } from './AnalysePanel';
 import {
-  addMonths, avg, Delta, euros, focusIndex, isPartial, keyLabel, lastDay, MiniBars, referenceAt,
+  addMonths, avg, Delta, monthShort, trimLeading, euros, focusIndex, isPartial, keyLabel, lastDay, MiniBars, referenceAt,
   type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
 import { AnalyseToolbar, presetPeriode, type Periode } from './AnalyseToolbar';
@@ -37,10 +37,18 @@ export function Analyse({ meta }: ScreenProps) {
 
   const { from, to } = periode;
   const filters = { accounts: account, categories };
-  const { data, error, loading, reload } = useApi<Stats>(`/api/stats?${qs({ from, to, ...filters })}&_v=${version}`);
+  const raw = useApi<Stats>(`/api/stats?${qs({ from, to, ...filters })}&_v=${version}`);
+  const { error, loading, reload } = raw;
   const prev = useApi<Stats>(reference === 'n1' ? `/api/stats?${qs({ from: addMonths(from, -12), to: addMonths(to, -12), ...filters })}&_v=${version}` : null);
+  // Les mois d'avant le premier relevé importé ne comptent pas (ni dans la frise, ni dans les moyennes).
+  const trimmed = useMemo(() => (raw.data ? trimLeading(raw.data) : null), [raw.data]);
+  const data = trimmed?.data ?? null;
+  const skipped = trimmed?.start ?? 0;
   // Sans aucune donnée un an plus tôt, il n'y a pas de base de comparaison honnête.
-  const previous = reference === 'n1' && prev.data && (prev.data.total.depenses || prev.data.total.revenus) ? prev.data : null;
+  const previous = useMemo(
+    () => (reference === 'n1' && prev.data && (prev.data.total.depenses || prev.data.total.revenus) ? trimLeading(prev.data, skipped).data : null),
+    [reference, prev.data, skipped],
+  );
 
   // La recherche ouvre son panneau ; l'effacer le referme.
   useEffect(() => {
@@ -67,7 +75,7 @@ export function Analyse({ meta }: ScreenProps) {
   const totalList = list.reduce((s, c) => s + c.total, 0);
 
   const ctx: PanelContext | null = data
-    ? { meta, data, previous, reference, sens, list, from, to, account, categories, q, version }
+    ? { meta, data, previous, reference, sens, list, from: data.mois[0]?.slice(0, 7) ?? from, to, account, categories, q, version }
     : null;
   const selectedId = volet && (volet.kind === 'poste' || volet.kind === 'case') ? volet.id : undefined;
   const selectedKey = volet && (volet.kind === 'mois' || volet.kind === 'case') ? volet.key : undefined;
@@ -96,6 +104,7 @@ export function Analyse({ meta }: ScreenProps) {
         <div className={volet && ctx ? 'an-layout has-panel' : 'an-layout'}>
           <div className={loading ? 'an-content refetching' : 'an-content'}>
             <Recap data={data} previous={previous} reference={reference} sens={sens} selected={selectedKey} onSelect={(k) => setVolet({ kind: 'mois', key: k })} />
+            {skipped && data.mois.length ? <p className="caption an-note">Aucune opération importée avant {monthShort(data.mois[0].slice(0, 7))} : la période commence là.</p> : null}
 
             <section className="an-section" aria-labelledby="an-postes">
               <div className="an-section-head">
@@ -317,12 +326,16 @@ function Recap({ data, previous, reference, sens, selected, onSelect }: { data: 
           ))}
         </div>
         <p className="an-legend caption">
-          <span className="an-key an-key-bar" /> {sens === 'depenses' ? 'Dépenses' : 'Revenus'} par {unit}, cliquez pour le détail
-          <span className="an-key an-key-avg" /> moyenne {euros(average)}
+          <span className="an-legend-item">
+            <span className="an-key an-key-bar" /> {sens === 'depenses' ? 'Dépenses' : 'Revenus'} par {unit}, cliquez pour le détail
+          </span>
+          <span className="an-legend-item">
+            <span className="an-key an-key-avg" /> moyenne {euros(average)}
+          </span>
           {keys.some(isPartial) ? (
-            <>
+            <span className="an-legend-item">
               <span className="an-key an-key-partial" /> en cours
-            </>
+            </span>
           ) : null}
         </p>
       </div>
@@ -361,7 +374,7 @@ function Tile(props: {
     >
       <header className="an-tile-head">
         <span className={props.none ? 'bd-cat-none an-tile-name' : 'an-tile-name'}>{props.title}</span>
-        {props.share !== undefined ? <span className="caption">{props.share} %</span> : <ChevronRight size={14} className="an-chev" />}
+        {props.share !== undefined ? <span className="caption">{props.share || '<1'} %</span> : <ChevronRight size={14} className="an-chev" />}
       </header>
       <div className="an-tile-amount">
         <span className="an-tile-total">{euros(props.total)}</span>

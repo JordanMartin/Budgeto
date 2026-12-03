@@ -10,7 +10,7 @@ import { Alert } from '../ds';
 import { formatCents } from '../format';
 import { useApi } from '../hooks';
 import {
-  avg, Delta, euros, isPartial, keyLabel, keyRange, lastDay, MiniBars, RefBar, referenceAt, TxRows,
+  avg, Delta, euros, focusIndex, isPartial, keyLabel, keyRange, lastDay, MiniBars, RefBar, referenceAt, TxRows,
   type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
 
@@ -165,7 +165,12 @@ function MonthPanel({ ctx, k, go, onClose, onOpen }: { ctx: PanelContext; k: str
     >
       {k.length === 7 ? (
         <p className="an-legend caption">
-          <span className="an-key an-key-bar" /> {keyLabel(k)} <span className="an-key an-key-tick" /> {refLabel}
+          <span className="an-legend-item">
+            <span className="an-key an-key-bar" /> {keyLabel(k)}
+          </span>
+          <span className="an-legend-item">
+            <span className="an-key an-key-tick" /> {refLabel}
+          </span>
         </p>
       ) : null}
       {rows.length ? (
@@ -240,7 +245,7 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
     >
       <section className="an-psection">
         <h3 className="an-psection-title">Évolution</h3>
-        <MiniBars values={serie.mois} keys={keys} height={120} label={`${serie.nom} par ${unit}`} onBar={(i) => go({ kind: 'case', id, key: keys[i] })} />
+        <MiniBars values={serie.mois} keys={keys} focus={focusIndex(keys)} height={120} label={`${serie.nom} par ${unit}`} onBar={(i) => go({ kind: 'case', id, key: keys[i] })} />
         <div className="an-ticks" style={{ gridTemplateColumns: `repeat(${keys.length}, minmax(0, 1fr))` }} aria-hidden="true">
           {keys.map((k, i) => (
             <span key={k}>{keys.length <= 13 || i % Math.ceil(keys.length / 12) === 0 ? keyLabel(k) : ''}</span>
