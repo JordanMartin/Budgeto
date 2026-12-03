@@ -31,12 +31,16 @@ export interface CsvRow {
   last4: string | null;
   /** Vraie date d'une opération carte, extraite du libellé (CARTE 30/11/26 …). */
   dateAchat: string | null;
+  /** Identifiant unique de l'opération fourni par la banque, quand le fichier en donne un. */
+  idExterne?: string | null;
 }
 
 export interface ParseResult {
   rows: CsvRow[];
   errors: { line: number; message: string }[];
-  format: 'brut' | 'livret' | 'mixte' | 'vide';
+  format: string;
+  /** Opérations lues mais volontairement écartées (en cours, refusées, annulées). */
+  ecartees?: number;
 }
 
 const NBSP = /[  \s]/g;
@@ -68,13 +72,13 @@ export function parseBalance(input: string): number | null {
 export function parseDate(input: string): string {
   const s = input.trim();
   let m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s);
-  if (m) return checkDate(`${m[3]}-${m[2]}-${m[1]}`, input);
+  if (m) return checkDateIso(`${m[3]}-${m[2]}-${m[1]}`, input);
   m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (m) return checkDate(s, input);
+  if (m) return checkDateIso(s, input);
   throw new Error(`Date illisible : « ${input} »`);
 }
 
-function checkDate(iso: string, input: string): string {
+export function checkDateIso(iso: string, input: string): string {
   const d = new Date(iso + 'T00:00:00Z');
   if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso) throw new Error(`Date invalide : « ${input} »`);
   return iso;
@@ -92,7 +96,7 @@ export function extractPurchaseDate(libelle: string, dateOp: string): string | n
   let year = Math.floor(opYear / 100) * 100 + Number(m[3]);
   if (year > opYear + 1) year -= 100;
   try {
-    return checkDate(`${year}-${m[2]}-${m[1]}`, libelle);
+    return checkDateIso(`${year}-${m[2]}-${m[1]}`, libelle);
   } catch {
     return null;
   }
@@ -100,8 +104,8 @@ export function extractPurchaseDate(libelle: string, dateOp: string): string | n
 
 const CARD_NUMBER = /^\d{4}\*{4,}(\d{4})$/;
 
-/** Découpe une ligne CSV `;` en tenant compte des guillemets ("" = guillemet échappé). */
-export function splitLine(line: string): { cells: string[]; quoted: boolean } {
+/** Découpe une ligne CSV (`;` par défaut) en tenant compte des guillemets ("" = guillemet échappé). */
+export function splitLine(line: string, sep = ';'): { cells: string[]; quoted: boolean } {
   const cells: string[] = [];
   let cur = '';
   let inQuotes = false;
@@ -118,7 +122,7 @@ export function splitLine(line: string): { cells: string[]; quoted: boolean } {
     } else if (c === '"') {
       inQuotes = true;
       quoted = true;
-    } else if (c === ';') {
+    } else if (c === sep) {
       cells.push(cur);
       cur = '';
     } else cur += c;
@@ -128,7 +132,7 @@ export function splitLine(line: string): { cells: string[]; quoted: boolean } {
 }
 
 /** Découpe le fichier en lignes logiques (un champ entre guillemets peut contenir un saut de ligne). */
-function logicalLines(text: string): { text: string; line: number }[] {
+export function logicalLines(text: string): { text: string; line: number }[] {
   const out: { text: string; line: number }[] = [];
   const physical = text.split(/\r?\n/);
   let buf: string | null = null;
@@ -148,7 +152,7 @@ function logicalLines(text: string): { text: string; line: number }[] {
   return out;
 }
 
-const nullIfEmpty = (s: string | undefined) => {
+export const nullIfEmpty = (s: string | undefined) => {
   const t = (s ?? '').trim();
   return t === '' ? null : t;
 };
@@ -211,12 +215,14 @@ function normalizeCategory(s: string | undefined): string | null {
 }
 
 /**
- * Empreinte de dédoublonnage : compte + date opération + montant + libellé brut
- * + rang d'occurrence de ce quadruplet dans le fichier (des doublons légitimes existent).
+ * Empreinte de dédoublonnage : identifiant de la banque s'il existe, sinon compte + date opération
+ * + montant + libellé brut + rang d'occurrence de ce quadruplet dans le fichier (des doublons légitimes existent).
  */
 export function fingerprints(rows: CsvRow[]): string[] {
   const seen = new Map<string, number>();
   return rows.map((r) => {
+    // Un identifiant fourni par la banque suffit (il reste stable d'un export à l'autre).
+    if (r.idExterne) return `id|${r.idExterne}`;
     const key = [r.numero, r.dateOp, r.montant, r.libelle].join('|');
     const rank = seen.get(key) ?? 0;
     seen.set(key, rank + 1);
