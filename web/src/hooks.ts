@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api';
 
 /** Charge une ressource de l'API et la recharge quand `path` change. */
@@ -29,9 +29,27 @@ export function useApi<T>(path: string | null) {
   return { data, error, loading, reload, setData };
 }
 
-/** Ferme un popover au clic extérieur ou sur Échap. */
+/** Ferme un popover au clic extérieur ou sur Échap, et le décale pour qu'il ne déborde pas sur le côté de l'écran. */
 export function useDismiss(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const pop = ref.current?.querySelector<HTMLElement>('.popover');
+    if (!pop) return;
+    const place = () => {
+      pop.style.translate = '';
+      const r = pop.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth;
+      const margin = 16;
+      let dx = 0;
+      if (r.right > vw - margin) dx = vw - margin - r.right;
+      if (r.left + dx < margin) dx = margin - r.left;
+      if (dx) pop.style.translate = `${Math.round(dx)}px 0`;
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
