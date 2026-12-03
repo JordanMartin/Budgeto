@@ -10,7 +10,7 @@ import { Alert } from '../ds';
 import { formatCents } from '../format';
 import { useApi } from '../hooks';
 import {
-  avg, Delta, euros, focusIndex, isPartial, keyLabel, keyRange, firstDay, endDay, MiniBars, RefBar, referenceAt, TxRows,
+  avg, Delta, euros, focusIndex, isPartial, keyLabel, keyRange, tickLabels, firstDay, endDay, MiniBars, RefBar, referenceAt, TxRows,
   type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
 
@@ -294,8 +294,8 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
         <h3 className="an-psection-title">Évolution</h3>
         <MiniBars values={serie.mois} keys={keys} focus={focusIndex(keys)} height={120} label={`${serie.nom} par ${unit}`} onBar={(i) => go({ kind: 'case', id, key: keys[i] })} />
         <div className="an-ticks" style={{ gridTemplateColumns: `repeat(${keys.length}, minmax(0, 1fr))` }} aria-hidden="true">
-          {keys.map((k, i) => (
-            <span key={k}>{keys.length <= 13 || i % Math.ceil(keys.length / 12) === 0 ? keyLabel(k) : ''}</span>
+          {tickLabels(keys).map((t, i) => (
+            <span key={keys[i]}>{t}</span>
           ))}
         </div>
         <p className="an-legend caption">

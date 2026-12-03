@@ -12,7 +12,7 @@ import { Alert, Segmented } from '../ds';
 import { useApi } from '../hooks';
 import { AnalysePanel, type PanelContext, type Volet } from './AnalysePanel';
 import {
-  avg, Delta, endDay, firstDay, minusYear, monthShort, trimLeading, euros, focusIndex, isPartial, keyLabel, MiniBars, referenceAt,
+  avg, Delta, endDay, firstDay, minusYear, trimLeading, euros, focusIndex, isPartial, keyLabel, MiniBars, referenceAt, tickLabels,
   type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
 import { AnalyseToolbar, presetPeriode, type Periode, type Preset } from './AnalyseToolbar';
@@ -157,7 +157,6 @@ export function Analyse({ meta, params }: ScreenProps) {
         <div className={shown && ctx ? 'an-layout has-panel' : 'an-layout'}>
           <div className={loading ? 'an-content refetching' : 'an-content'}>
             <Recap data={data} previous={previous} reference={reference} sens={sens} selected={selectedKey} onSelect={(k) => setVolet({ kind: 'mois', key: k })} />
-            {skipped && data.mois.length ? <p className="caption an-note">Aucune opération importée avant {monthShort(data.mois[0].slice(0, 7))} : la période commence là.</p> : null}
 
             <section className="an-section" aria-labelledby="an-postes">
               <div className="an-section-head">
@@ -296,7 +295,8 @@ function Recap({ data, previous, reference, sens, selected, onSelect }: { data: 
   const solde = data.total.revenus - data.total.depenses;
   const last3 = complete.slice(-3);
   const maxI = values.indexOf(Math.max(...values));
-  const step = Math.ceil(keys.length / 16);
+  const ticks = tickLabels(keys);
+  const [hover, setHover] = useState<number | null>(null);
   const trend =
     reference === 'n1' && previous ? (
       <>
@@ -354,18 +354,32 @@ function Recap({ data, previous, reference, sens, selected, onSelect }: { data: 
           {values.map((v, i) => {
             const k = keys[i];
             const on = selected === k;
-            const showValue = on || (!selected && i === maxI);
+            // Valeur affichée : la colonne survolée, sinon la sélectionnée, sinon la plus haute.
+            const shown = hover ?? (selected ? keys.indexOf(selected) : maxI);
+            const showValue = i === shown;
             return (
               <button
                 key={k}
                 type="button"
                 className={['an-strip-col', on ? 'is-on' : '', selected && !on ? 'is-dim' : '', isPartial(k) ? 'is-partial' : ''].join(' ')}
-                title={`${keyLabel(k, true)} : ${euros(v)}${isPartial(k) ? ' (en cours)' : ''}`}
+                onMouseEnter={() => setHover(i)}
+                onMouseLeave={() => setHover(null)}
+                onFocus={() => setHover(i)}
+                onBlur={() => setHover(null)}
                 aria-label={`${keyLabel(k, true)} : ${euros(v)}`}
                 aria-pressed={on}
                 onClick={() => onSelect(k)}
               >
-                <span className="an-strip-val">{showValue ? euros(v) : ''}</span>
+                <span className={hover === i ? 'an-strip-val is-hover' : 'an-strip-val'}>
+                  {showValue ? (
+                    <>
+                      {euros(v)}
+                      {hover === i ? <span className="an-strip-val-key">{keyLabel(k, true)}{isPartial(k) ? ' (en cours)' : ''}</span> : null}
+                    </>
+                  ) : (
+                    ''
+                  )}
+                </span>
                 <span className="an-strip-bar" style={{ height: `${(v / max) * 100}%` }} />
               </button>
             );
@@ -374,7 +388,7 @@ function Recap({ data, previous, reference, sens, selected, onSelect }: { data: 
         <div className="an-strip-ticks" style={{ gridTemplateColumns: `repeat(${keys.length}, minmax(0, 1fr))` }} aria-hidden="true">
           {keys.map((k, i) => (
             <span key={k} className={selected === k ? 'is-on' : undefined}>
-              {i % step === 0 ? keyLabel(k) : ''}
+              {selected === k ? keyLabel(k) : ticks[i]}
             </span>
           ))}
         </div>

@@ -3,6 +3,7 @@
  * Règle dataviz : une seule teinte (brand) pour les montants ; l'écart se lit en mots et en flèche,
  * jamais par la couleur seule (ton « warning » au-delà de +15 %).
  */
+import { useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import type { Tx } from '../api';
 import { formatDate } from '../format';
@@ -69,6 +70,23 @@ export function keyLabel(k: string, long = false): string {
   if (d) return long ? `${Number(d)} ${MOIS[i]} ${y}` : `${Number(d)} ${MOIS_COURTS[i]}`;
   return long ? `${MOIS[i][0].toUpperCase()}${MOIS[i].slice(1)} ${y}` : MOIS_COURTS[i];
 }
+/**
+ * Graduations lisibles d'un axe de périodes : chaque mois jusqu'à 13, un mois par trimestre jusqu'à 2 ans
+ * (l'année sous janvier), au-delà seulement l'année sous chaque janvier. Par jour, une graduation sur ~12.
+ */
+export function tickLabels(keys: string[]): string[] {
+  const n = keys.length;
+  if (!n) return [];
+  if (keys[0].length === 10) {
+    const step = Math.ceil(n / 12);
+    return keys.map((k, i) => (n <= 13 || i % step === 0 ? keyLabel(k) : ''));
+  }
+  if (n <= 13) return keys.map((k) => keyLabel(k));
+  if (n <= 24) return keys.map((k) => (k.endsWith('-01') ? `${keyLabel(k)} ${k.slice(0, 4)}` : ['04', '07', '10'].includes(k.slice(5, 7)) ? keyLabel(k) : ''));
+  const yearStep = Math.ceil(n / 12 / 10);
+  return keys.map((k) => (k.endsWith('-01') && Number(k.slice(0, 4)) % yearStep === 0 ? k.slice(0, 4) : ''));
+}
+
 export const monthShort = (m: string) => `${MOIS_COURTS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
 /** Montant arrondi à l'euro, sans signe : une dépense n'est ni un débit rouge ni un crédit. */
@@ -150,9 +168,15 @@ export function MiniBars({
   const max = Math.max(1, ...values) * 1.05;
   const complete = values.filter((_, i) => !isPartial(keys[i]));
   const a = avg(complete.length ? complete : values);
+  const [hover, setHover] = useState<number | null>(null);
   return (
-    <div className="an-mb" style={{ height }} role="group" aria-label={label}>
+    <div className="an-mb" style={{ height }} role="group" aria-label={label} onMouseLeave={() => setHover(null)}>
       {a > 0 ? <span className="an-mb-avg" style={{ bottom: `${(a / max) * 100}%` }} aria-hidden="true" /> : null}
+      {hover !== null && keys[hover] ? (
+        <span className={['an-mb-tip', hover < values.length / 4 ? 'is-start' : hover >= (values.length * 3) / 4 ? 'is-end' : ''].join(' ')} style={{ left: `${((hover + 0.5) / values.length) * 100}%` }} aria-hidden="true">
+          <b>{euros(values[hover])}</b> {keyLabel(keys[hover], keys[hover].length === 7)}
+        </span>
+      ) : null}
       {values.map((v, i) => {
         const cls = ['an-mb-bar', i === focus ? 'is-focus' : '', i === selected ? 'is-sel' : '', isPartial(keys[i]) ? 'is-partial' : ''].join(' ');
         const title = `${keyLabel(keys[i], true)} : ${euros(v)}${isPartial(keys[i]) ? ' (en cours)' : ''}`;
@@ -162,8 +186,10 @@ export function MiniBars({
             key={keys[i]}
             type="button"
             className="an-mb-col"
-            title={title}
             aria-label={title}
+            onMouseEnter={() => setHover(i)}
+            onFocus={() => setHover(i)}
+            onBlur={() => setHover(null)}
             onClick={(e) => {
               e.stopPropagation();
               onBar(i);
@@ -172,7 +198,7 @@ export function MiniBars({
             {bar}
           </button>
         ) : (
-          <span key={keys[i]} className="an-mb-col" title={title}>
+          <span key={keys[i]} className="an-mb-col" onMouseEnter={() => setHover(i)}>
             {bar}
           </span>
         );
