@@ -4,7 +4,7 @@
  * des mois, une tuile par poste ; le détail (mois, poste, poste × mois) s'ouvre dans un panneau à droite.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, ZoomIn } from 'lucide-react';
 import { qs, type Tx } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
@@ -164,6 +164,11 @@ export function Analyse({ meta, params }: ScreenProps) {
                 <h2 className="an-section-title" id="an-postes">
                   {categories.length ? 'Détail des catégories filtrées' : sens === 'depenses' ? 'Postes de dépense' : 'Sources de revenus'}
                 </h2>
+                {categories.length ? (
+                  <button type="button" className="link-btn caption" onClick={() => (setCategories([]), setVolet(null))}>
+                    ← Tous les postes
+                  </button>
+                ) : null}
                 <span className="caption an-section-hint">
                   {focus >= 0 && unit === 'mois' ? `La colonne foncée est ${keyLabel(keys[focus], true).toLowerCase()}, le pointillé la moyenne.` : 'Le pointillé est la moyenne.'}
                 </span>
@@ -212,6 +217,14 @@ export function Analyse({ meta, params }: ScreenProps) {
                         }
                         onOpen={() => setVolet({ kind: 'poste', id: c.id })}
                         onBar={(i) => setVolet({ kind: 'case', id: c.id, key: keys[i] })}
+                        onZoom={
+                          c.id !== null && meta?.categories.some((x) => x.parent_id === c.id) && !(categories.length === 1 && categories[0] === c.id)
+                            ? () => {
+                                setCategories([c.id!]);
+                                setVolet(null);
+                              }
+                            : undefined
+                        }
                       />
                     );
                   })}
@@ -430,6 +443,8 @@ function Tile(props: {
   footer?: ReactNode;
   onOpen: () => void;
   onBar?: (i: number) => void;
+  /** Zoom sur le poste : filtre sur lui, les tuiles montrent alors ses sous-catégories. */
+  onZoom?: () => void;
 }) {
   return (
     <article
@@ -447,7 +462,23 @@ function Tile(props: {
     >
       <header className="an-tile-head">
         <span className={props.none ? 'bd-cat-none an-tile-name' : 'an-tile-name'}>{props.title}</span>
-        {props.share !== undefined ? <span className="caption">{props.share || '<1'} %</span> : <ChevronRight size={14} className="an-chev" />}
+        <span className="an-tile-head-right">
+          {props.onZoom ? (
+            <button
+              type="button"
+              className="an-tile-zoom"
+              title="Zoomer sur ce poste (sous-catégories)"
+              aria-label={`Zoomer sur ${props.title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onZoom!();
+              }}
+            >
+              <ZoomIn size={14} />
+            </button>
+          ) : null}
+          {props.share !== undefined ? <span className="caption">{props.share || '<1'} %</span> : <ChevronRight size={14} className="an-chev" />}
+        </span>
       </header>
       <div className="an-tile-amount">
         <span className="an-tile-total">{euros(props.total)}</span>

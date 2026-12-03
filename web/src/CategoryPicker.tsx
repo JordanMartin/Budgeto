@@ -356,9 +356,14 @@ export function CategoryChecklist({ meta, value, onChange }: { meta: Meta | null
   const [active, setActive] = useState(0);
   const listId = useId('catcheck');
   const options = useOptions(meta, query, null);
+  // Cocher une sous-catégorie décoche son parent (qui l'inclut déjà), et cocher un parent décoche ses
+  // sous-catégories : sans quoi le filtre garderait toute la catégorie parent.
   const toggle = (v: string) => {
     const n = Number(v);
-    onChange(value.includes(n) ? value.filter((x) => x !== n) : [...value, n]);
+    if (value.includes(n)) return onChange(value.filter((x) => x !== n));
+    const cat = meta?.categories.find((c) => c.id === n);
+    const related = (x: number) => x === cat?.parent_id || meta?.categories.find((c) => c.id === x)?.parent_id === n;
+    onChange([...value.filter((x) => !related(x)), n]);
   };
   if (!meta?.categories.length) return <span className="caption">Rien à filtrer pour l’instant.</span>;
   return (
