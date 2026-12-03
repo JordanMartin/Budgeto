@@ -31,12 +31,14 @@ export interface CsvRow {
   last4: string | null;
   /** Vraie date d'une opération carte, extraite du libellé (CARTE 30/11/26 …). */
   dateAchat: string | null;
+  /** Identifiant unique de l'opération fourni par la banque (synchronisation par API). */
+  idExterne?: string | null;
 }
 
 export interface ParseResult {
   rows: CsvRow[];
   errors: { line: number; message: string }[];
-  format: 'brut' | 'livret' | 'mixte' | 'vide';
+  format: string;
 }
 
 const NBSP = /[  \s]/g;
@@ -217,6 +219,8 @@ function normalizeCategory(s: string | undefined): string | null {
 export function fingerprints(rows: CsvRow[]): string[] {
   const seen = new Map<string, number>();
   return rows.map((r) => {
+    // Un identifiant fourni par la banque suffit : il reste stable d'une synchronisation à l'autre.
+    if (r.idExterne) return `id|${r.idExterne}`;
     const key = [r.numero, r.dateOp, r.montant, r.libelle].join('|');
     const rank = seen.get(key) ?? 0;
     seen.set(key, rank + 1);
