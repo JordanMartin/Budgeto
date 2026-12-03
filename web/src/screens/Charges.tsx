@@ -106,7 +106,8 @@ const shift = (m: string, n: number) => {
   const [y, mm] = m.split('-').map(Number);
   return ym(new Date(y, mm - 1 + n, 1));
 };
-const euros = (cents: number | null) => (cents == null ? '' : (cents / 100).toLocaleString('fr-FR', { maximumFractionDigits: 2, useGrouping: false }));
+const euros = (cents: number | null) =>
+  cents == null ? '' : (cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2, useGrouping: false });
 const pct = (n: number) => `${String(Math.round(n * 100) / 100).replace('.', ',')} %`;
 
 /** « Jordan 70 % · Conjointe 30 % », ou « Non répartie ». */
