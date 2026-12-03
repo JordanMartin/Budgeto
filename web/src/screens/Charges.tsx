@@ -7,6 +7,7 @@ import { LABEL_OPS } from '../categories';
 import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
+import { FoldPanel, RankBars, StatusBar, type StatusSegment } from './BudgetFold';
 
 // ---------------------------------------------------------------- Types de l'API
 
@@ -101,6 +102,18 @@ const STATUTS: Record<Statut, { label: string; tone: 'credit' | 'warning' | 'neu
   non_importee: { label: 'Pas encore importée', tone: 'neutral' },
   externe: { label: 'Non suivie', tone: 'neutral' },
 };
+
+/** Regroupement des statuts pour la vue repliée. */
+const GROUP: Record<Statut, StatusSegment['group']> = {
+  payee: 'paid',
+  montant_different: 'check',
+  absente: 'check',
+  a_venir: 'todo',
+  non_importee: 'todo',
+  externe: 'off',
+};
+/** Montant d'une échéance pour la barre : le payé s'il existe, sinon l'attendu. */
+const dueAmount = (c: Charge) => c.echeance?.paye ?? c.montant_attendu ?? c.dernierMontant ?? 0;
 
 const euros = (cents: number | null) =>
   cents == null ? '' : (cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2, useGrouping: false });
@@ -241,6 +254,9 @@ export const ChargesSection = forwardRef<
   const autres = charges.filter((c) => !c.echeance);
   const t = data?.total;
   const sansRepartition = charges.filter((c) => c.enCours && !c.repartition).length;
+  const aVerifier = dues.filter((c) => GROUP[c.echeance!.statut] === 'check');
+  const detectes = detected.data ?? [];
+  const autresEnCours = autres.filter((c) => c.enCours).length;
 
   return (
     <>
@@ -261,8 +277,38 @@ export const ChargesSection = forwardRef<
       ) : null}
 
       <section id="charges-fixes" className="budget-section">
-        <Panel
+        <FoldPanel
+          id="charges-fixes"
           title="Charges fixes"
+          foldable={dues.length > 0}
+          detailLabel={`Voir les ${dues.length} échéance${dues.length > 1 ? 's' : ''}`}
+          summary={
+            <div className="fold-body">
+              <StatusBar
+                ariaLabel={`Charges fixes de ${formatMonth(mois)} : ${formatCents(t?.paye ?? 0)} payés sur ${formatCents(t?.attendu ?? 0)}`}
+                segments={dues.map((c): StatusSegment => ({ key: String(c.id), label: `${c.nom} · ${STATUTS[c.echeance!.statut].label}`, value: dueAmount(c), group: GROUP[c.echeance!.statut] }))}
+              />
+              {aVerifier.length ? (
+                <ul className="fold-alerts">
+                  {aVerifier.map((c) => (
+                    <li key={c.id}>
+                      <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
+                        {c.nom}
+                      </button>
+                      <Badge tone="warning">{STATUTS[c.echeance!.statut].label}</Badge>
+                      <span className="caption">
+                        prévue le {formatDate(c.echeance!.prevue, true)}
+                        {c.echeance!.statut === 'montant_different' && c.echeance!.ecart != null
+                          ? ` · ${c.echeance!.ecart > 0 ? '+' : '−'}${formatCents(Math.abs(c.echeance!.ecart))}`
+                          : ''}
+                      </span>
+                      <span className="bd-amount">{formatCents(dueAmount(c))}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          }
           subtitle={
             dues.length && t
               ? `${formatCents(t.paye)} payés sur ${formatCents(t.attendu)} · ${dues.length} échéance${dues.length > 1 ? 's' : ''}` +
@@ -270,7 +316,6 @@ export const ChargesSection = forwardRef<
                 (t.mensuel !== t.attendu ? ` · ${formatCents(t.mensuel)} par mois en moyenne` : '')
               : 'Prélèvements et abonnements attendus, rapprochés des opérations réelles.'
           }
-          flush
         >
           {dues.length ? (
             <div className="bd-table-wrap">
@@ -333,20 +378,25 @@ export const ChargesSection = forwardRef<
               {charges.length ? null : <p className="caption">Suivez une charge détectée plus bas, ou déclarez-la avec son motif de libellé.</p>}
             </div>
           )}
-        </Panel>
+        </FoldPanel>
       </section>
 
       {children}
 
       {data?.personnes.length ? (
-        <Panel
+        <FoldPanel
+          id="chacun-paie"
           title="Ce que chacun paie"
           subtitle={
             sansRepartition
               ? `Charges fixes, selon la répartition de chacune. ${sansRepartition} charge${sansRepartition > 1 ? 's' : ''} sans répartition.`
               : 'Charges fixes, selon la répartition de chacune.'
           }
-          flush
+          summary={
+            <div className="fold-body">
+              <RankBars rows={data.personnes.map((p) => ({ key: p.personne ?? '—', label: p.personne ?? <span className="muted">Non réparti</span>, value: p.mois }))} />
+            </div>
+          }
         >
           <div className="bd-table-wrap">
             <table className="bd-table simple-table">
@@ -370,12 +420,27 @@ export const ChargesSection = forwardRef<
               </tbody>
             </table>
           </div>
-        </Panel>
+        </FoldPanel>
       ) : null}
 
       {detected.data?.length ? (
         <section id="charges-detectees" className="budget-section">
-          <Panel title="Charges détectées" subtitle="Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant." flush>
+          <FoldPanel
+            id="charges-detectees"
+            title="Charges détectées"
+            subtitle="Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant."
+            detailLabel="Examiner"
+            summary={
+              <p className="fold-line">
+                <Badge tone="neutral">{detectes.length}</Badge>
+                <span>
+                  {detectes.length > 1 ? 'débits réguliers à suivre ou écarter' : 'débit régulier à suivre ou écarter'} :{' '}
+                  {detectes.slice(0, 3).map((d) => d.nom).join(', ')}
+                  {detectes.length > 3 ? '…' : ''}
+                </span>
+              </p>
+            }
+          >
             <div className="bd-table-wrap">
               <table className="bd-table simple-table">
                 <thead>
@@ -420,12 +485,25 @@ export const ChargesSection = forwardRef<
                 </tbody>
               </table>
             </div>
-          </Panel>
+          </FoldPanel>
         </section>
       ) : null}
 
       {autres.length ? (
-        <Panel title="Autres charges fixes" subtitle={`Sans échéance en ${formatMonth(mois)}, ou arrêtées.`} flush>
+        <FoldPanel
+          id="autres-charges"
+          title="Autres charges fixes"
+          subtitle={`Sans échéance en ${formatMonth(mois)}, ou arrêtées.`}
+          detailLabel="Voir la liste"
+          summary={
+            <p className="fold-line">
+              <span>
+                {autresEnCours} en cours hors échéance
+                {autres.length - autresEnCours ? ` · ${autres.length - autresEnCours} arrêtée${autres.length - autresEnCours > 1 ? 's' : ''} ou hors période` : ''}
+              </span>
+            </p>
+          }
+        >
           <div className="bd-table-wrap">
             <table className="bd-table simple-table">
               <tbody>
@@ -445,7 +523,7 @@ export const ChargesSection = forwardRef<
               </tbody>
             </table>
           </div>
-        </Panel>
+        </FoldPanel>
       ) : null}
     </>
   );
