@@ -42,6 +42,22 @@ describe('API V2', () => {
     return { db, app, cookies };
   }
 
+  it('regroupe les opérations par commerçant (libellé affiché) et filtre sur l’un d’eux', async () => {
+    const { db, app, cookies } = await session();
+    const acc = Number(db.prepare("INSERT INTO account (nature, nom) VALUES ('imported', 'Perso')").run().lastInsertRowid);
+    const ins = db.prepare('INSERT INTO "transaction" (account_id, date_op, date_budget, montant, libelle_brut, libelle_suggere, empreinte) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    ins.run(acc, '2026-07-01', '2026-07-01', -2000, 'CARTE 01/07/26 AUCHAN CB*1', 'Auchan', 'a');
+    ins.run(acc, '2026-07-09', '2026-07-09', -3000, 'CARTE 09/07/26 AUCHAN CB*1', 'AUCHAN', 'b');
+    ins.run(acc, '2026-07-03', '2026-07-03', -9000, 'PRLV AMAZON', 'Amazon', 'c');
+    ins.run(acc, '2026-07-05', '2026-07-05', 100000, 'VIR SALAIRE', 'Salaire', 'd');
+    const g = (await app.inject({ method: 'GET', url: '/api/transactions/groupes?sens=debit&from=2026-07-01&to=2026-07-31', cookies })).json();
+    expect(g.total).toBe(2);
+    expect(g.groupes.map((x: { libelle: string; nb: number; total: number }) => [x.nb, x.total])).toEqual([[1, -9000], [2, -5000]]);
+    expect(g.groupes[1].derniere).toBe('2026-07-09');
+    const tx = (await app.inject({ method: 'GET', url: `/api/transactions?libelle=${encodeURIComponent('auchan')}`, cookies })).json();
+    expect(tx.total).toBe(2);
+  });
+
   it('une correction de catégorie crée une règle qui s’applique aux libellés semblables', async () => {
     const { db, app, cookies } = await session();
     const acc = Number(db.prepare("INSERT INTO account (nature, nom) VALUES ('imported', 'Perso')").run().lastInsertRowid);

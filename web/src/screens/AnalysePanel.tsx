@@ -95,6 +95,8 @@ function openTransactions(params: Record<string, unknown>) {
   const p: Record<string, string> = {};
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)) p[k] = Array.isArray(v) ? v.join(',') : String(v);
   delete p.pageSize;
+  // L'écran Transactions n'a pas de filtre de libellé exact : la recherche texte s'en approche.
+  if (p.libelle) (p.q = p.libelle, delete p.libelle);
   navigate('transactions', p);
 }
 
@@ -152,7 +154,7 @@ function TxBlock({ ctx, params, onOpen, showCategory, step = 6 }: { ctx: PanelCo
       <TxRows rows={data.rows} showCategory={showCategory} onOpen={onOpen} />
       <div className="an-more">
         <span className="caption">
-          {data.rows.length < data.total ? `${data.rows.length} sur ${data.total} opérations, les plus grosses d’abord` : `${data.total} opération${data.total > 1 ? 's' : ''}`}
+          {data.rows.length < data.total ? `${data.rows.length} sur ${data.total} opérations${params.sort === 'montant' ? ', les plus grosses d’abord' : ''}` : `${data.total} opération${data.total > 1 ? 's' : ''}`}
         </span>
         {!all && data.rows.length < data.total ? (
           <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm" onClick={() => setAll(true)}>
@@ -162,6 +164,70 @@ function TxBlock({ ctx, params, onOpen, showCategory, step = 6 }: { ctx: PanelCo
         <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm" onClick={() => openTransactions(params)}>
           <ExternalLink size={14} aria-hidden="true" /> Transactions
         </button>
+      </div>
+    </div>
+  );
+}
+
+interface Groupes {
+  groupes: { libelle: string; nb: number; total: number; derniere: string }[];
+  total: number;
+}
+
+/**
+ * Opérations regroupées par libellé affiché (un même commerçant : Auchan, Amazon…), les plus lourds d'abord.
+ * Un clic sur un commerçant déplie ses opérations.
+ */
+function GroupesBlock({ ctx, params, onOpen, showCategory, step = 8 }: { ctx: PanelContext; params: Record<string, unknown>; onOpen: (t: Tx) => void; showCategory?: boolean; step?: number }) {
+  const [all, setAll] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const key = qs(params);
+  useEffect(() => (setOpen(null), setAll(false)), [key]);
+  const { data, error, loading } = useApi<Groupes>(`/api/transactions/groupes?${key}&_v=${ctx.version}`);
+  if (error) return <Alert tone="danger" title="Opérations indisponibles">{error}</Alert>;
+  if (!data) return <p className="caption">{loading ? 'Chargement…' : ''}</p>;
+  if (!data.groupes.length) return <p className="caption">Aucune opération.</p>;
+  const shown = all ? data.groupes : data.groupes.slice(0, step);
+  const max = Math.max(1, ...data.groupes.map((g) => Math.abs(g.total)));
+  const sum = data.groupes.reduce((s, g) => s + Math.abs(g.total), 0);
+  return (
+    <div className="an-txblock">
+      <ul className="an-mlist an-glist">
+        {shown.map((g) => {
+          const isOpen = open === g.libelle;
+          return (
+            <li key={g.libelle} className={isOpen ? 'is-open' : undefined}>
+              <button type="button" className="an-mlist-row" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : g.libelle)}>
+                <span className="an-mlist-name">
+                  {isOpen ? <ChevronDown size={14} className="an-chev" /> : <ChevronRight size={14} className="an-chev" />}
+                  <span title={g.libelle}>{g.libelle}</span>
+                </span>
+                <span className="an-gbar" aria-hidden="true">
+                  <span style={{ width: `${(Math.abs(g.total) / max) * 100}%` }} />
+                </span>
+                <span className="bd-amount an-num">{euros(g.total)}</span>
+                <span className="caption an-gcount">
+                  {g.nb > 1 ? `${g.nb} op.` : '1 op.'} · {sum ? Math.round((Math.abs(g.total) / sum) * 100) || '<1' : 0} %
+                </span>
+              </button>
+              {isOpen ? (
+                <div className="an-mlist-detail">
+                  <TxBlock ctx={ctx} params={{ ...params, libelle: g.libelle, sort: 'date', dir: 'desc' }} onOpen={onOpen} showCategory={showCategory} step={10} />
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="an-more">
+        <span className="caption">
+          {shown.length < data.total ? `${shown.length} sur ${data.total} libellés` : `${data.total} libellé${data.total > 1 ? 's' : ''}`}
+        </span>
+        {!all && shown.length < data.total ? (
+          <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm" onClick={() => setAll(true)}>
+            Tout afficher
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -228,7 +294,7 @@ function MonthPanel({ ctx, k, go, onClose, onOpen }: { ctx: PanelContext; k: str
                   <div className="an-mlist-detail">
                     <TxBlock ctx={ctx} params={{ ...txParams(ctx, c.id, from, to), ...biggest(ctx.sens) }} onOpen={onOpen} showCategory={c.id !== null} />
                     <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm an-link" onClick={() => go({ kind: 'poste', id: c.id })}>
-                      Évolution de {c.nom} →
+                      {c.nom} sur la période →
                     </button>
                   </div>
                 ) : null}
@@ -254,10 +320,7 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
   if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">{loading ? 'Chargement…' : 'Ce poste n’a rien sur la période.'}</p></Shell>;
   const total = ctx.list.reduce((s, c) => s + c.total, 0);
   const complete = serie.mois.map((v, i) => ({ v, k: keys[i] })).filter((x) => !isPartial(x.k));
-  const hi = complete.reduce((a, b) => (b.v > a.v ? b : a), complete[0] ?? { v: 0, k: keys[0] });
-  const lo = complete.reduce((a, b) => (b.v < a.v ? b : a), complete[0] ?? { v: 0, k: keys[0] });
   const average = avg(complete.map((x) => x.v));
-  const last3 = complete.slice(-3).map((x) => x.v);
   const prevSerie = ctx.previous ? (ctx.previous[ctx.sens].find((c) => c.id === id) ?? null) : null;
   const subs = (sub.data ? sub.data[ctx.sens] : []).filter((s) => s.total > 0);
   const subMax = Math.max(1, ...subs.flatMap((s) => s.mois));
@@ -282,6 +345,12 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
       sub={
         <>
           {euros(serie.total)} sur la période · {euros(average)} par {unit} · {total ? Math.round((serie.total / total) * 100) : 0} % {ctx.sens === 'depenses' ? 'des dépenses' : 'des revenus'}
+          {ctx.reference === 'n1' && ctx.previous ? (
+            <>
+              {' '}
+              · <Delta value={serie.total} base={prevSerie?.total ?? 0} suffix="vs N-1" />
+            </>
+          ) : null}
         </>
       }
       nav={
@@ -294,49 +363,12 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
       }
       onClose={onClose}
     >
-      <section className="an-psection">
-        <h3 className="an-psection-title">Évolution</h3>
-        <MiniBars values={serie.mois} keys={keys} focus={focusIndex(keys)} height={120} label={`${serie.nom} par ${unit}`} onBar={(i) => go({ kind: 'case', id, key: keys[i] })} />
-        <div className="an-ticks" style={{ gridTemplateColumns: `repeat(${keys.length}, minmax(0, 1fr))` }} aria-hidden="true">
-          {tickLabels(keys).map((t, i) => (
-            <span key={keys[i]}>{t}</span>
-          ))}
-        </div>
-        <p className="an-legend caption">
-          <span className="an-key an-key-avg" /> moyenne {euros(average)} · cliquez une colonne pour ses opérations
-        </p>
-        <div className="an-kpis">
-          <div>
-            <span className="caption">Plus haut</span>
-            <b>{euros(hi.v)}</b>
-            <span className="caption">{keyLabel(hi.k, true)}</span>
-          </div>
-          <div>
-            <span className="caption">Plus bas</span>
-            <b>{euros(lo.v)}</b>
-            <span className="caption">{keyLabel(lo.k, true)}</span>
-          </div>
-          {ctx.reference === 'n1' && ctx.previous ? (
-            <div>
-              <span className="caption">Un an plus tôt</span>
-              <b>{euros(prevSerie?.total ?? 0)}</b>
-              <Delta value={serie.total} base={prevSerie?.total ?? 0} />
-            </div>
-          ) : unit === 'mois' && complete.length >= 6 ? (
-            <div>
-              <span className="caption">3 derniers mois</span>
-              <b>{euros(avg(last3))} / mois</b>
-              <Delta value={avg(last3)} base={average} />
-            </div>
-          ) : null}
-        </div>
-      </section>
       {subs.length > 1 ? (
         <section className="an-psection">
-          <h3 className="an-psection-title">Sous-catégories, même échelle</h3>
+          <h3 className="an-psection-title">Sous-catégories <span className="caption">même échelle, un clic pour zoomer</span></h3>
           <div className="an-multiples">
             {subs.map((s) => (
-              <button key={String(s.id)} type="button" className="an-multiple" onClick={() => go({ kind: 'poste', id: s.id === null ? id : s.id })} title={`Évolution de ${s.nom}`}>
+              <button key={String(s.id)} type="button" className="an-multiple" onClick={() => go({ kind: 'poste', id: s.id === null ? id : s.id })} title={`Zoomer sur ${s.nom}`}>
                 <span className="an-multiple-name">{s.nom.replace(/ \(sans sous-catégorie\)$/, ' (autre)')}</span>
                 <span className="caption">
                   {euros(s.total)} · {serie.total ? Math.round((s.total / serie.total) * 100) : 0} %
@@ -347,6 +379,10 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
           </div>
         </section>
       ) : null}
+      <section className="an-psection">
+        <h3 className="an-psection-title">{ctx.sens === 'depenses' ? 'Par commerçant' : 'Par origine'} <span className="caption">opérations au même libellé regroupées</span></h3>
+        <GroupesBlock ctx={ctx} params={txParams(ctx, id, firstDay(ctx.from), endDay(ctx.to))} onOpen={onOpen} showCategory={hasChildren} />
+      </section>
       <section className="an-psection">
         <h3 className="an-psection-title">Plus grosses opérations de la période</h3>
         <TxBlock ctx={ctx} params={{ ...txParams(ctx, id, firstDay(ctx.from), endDay(ctx.to)), ...biggest(ctx.sens) }} onOpen={onOpen} showCategory={hasChildren} step={5} />
@@ -400,7 +436,7 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
       nav={{ prev: i > 0 ? () => go({ kind: 'case', id, key: keys[i - 1] }) : undefined, next: i < keys.length - 1 ? () => go({ kind: 'case', id, key: keys[i + 1] }) : undefined }}
       onClose={onClose}
     >
-      <button type="button" className="an-mini-evo" onClick={() => go({ kind: 'poste', id })} title={`Évolution de ${serie.nom}`}>
+      <button type="button" className="an-mini-evo" onClick={() => go({ kind: 'poste', id })} title={`${serie.nom} sur toute la période`}>
         <span className="caption">{serie.nom} sur la période</span>
         <MiniBars values={serie.mois} keys={keys} selected={i} focus={i} height={40} label={`${serie.nom} sur la période`} />
       </button>
@@ -431,7 +467,7 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
           </>
         )
       ) : (
-        <TxBlock ctx={ctx} params={params} onOpen={onOpen} step={20} />
+        <GroupesBlock ctx={ctx} params={txParams(ctx, id, from, to)} onOpen={onOpen} />
       )}
     </Shell>
   );
