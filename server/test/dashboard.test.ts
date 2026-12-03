@@ -100,6 +100,6 @@ describe('tableau de bord', () => {
     const d = dashboard(db, '2026-11', '2026-12-03');
     expect(d.aTraiter.find((t) => t.kind === 'detectees')?.nombre).toBeGreaterThan(0);
     expect(d.operations).toHaveLength(5);
-    expect(d.operations[0].date_op).toBe('2026-11-20');
+    expect((d.operations[0] as { date_op: string }).date_op).toBe('2026-11-20');
   });
 });
