@@ -66,7 +66,7 @@ function txParams(ctx: PanelContext, id: number | null | undefined, from: string
     personnes: ctx.personnes,
     q: ctx.q.trim(),
     sens: ctx.sens === 'depenses' ? 'debit' : 'credit',
-    ...(id === undefined ? { categories: ctx.categories } : id === null ? { sources: 'aucune', categories: ctx.categories } : { categories: [id], exact: ownOnly(ctx, id) ? '1' : undefined }),
+    ...(id === undefined ? { categories: ctx.categories } : id === null ? { sansCategorie: '1' } : { categories: [id], exact: ownOnly(ctx, id) ? '1' : undefined }),
     ...extra,
   };
 }

@@ -29,6 +29,8 @@ export interface TxFilters {
   recurring?: number[];
   /** Origine de la catégorie : manual, rule, import, ou aucune (sans catégorie). */
   sources?: string[];
+  /** Ajoute les opérations sans catégorie à celles des catégories choisies (ou les retient seules). */
+  sansCategorie?: boolean;
   q?: string;
   /** Libellé affiché exact (perso, suggéré ou brut), sans tenir compte de la casse : les opérations d'un même commerçant. */
   libelle?: string;
@@ -68,19 +70,22 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
   if (f.max != null) (where.push('ABS(t.montant) <= ?'), params.push(f.max));
   if (f.sens === 'debit') where.push('t.montant < 0');
   if (f.sens === 'credit') where.push('t.montant > 0');
+  const catParts: string[] = [];
   if (f.categories?.length) {
     // Une transaction découpée correspond si l'une de ses parts est dans la catégorie (ou ses sous-catégories).
     const marks = f.categories.map(() => '?').join(',');
     if (f.exact) {
-      where.push(`((t.category_id IN (${marks}) AND NOT EXISTS (SELECT 1 FROM transaction_split s0 WHERE s0.transaction_id = t.id))
+      catParts.push(`((t.category_id IN (${marks}) AND NOT EXISTS (SELECT 1 FROM transaction_split s0 WHERE s0.transaction_id = t.id))
         OR t.id IN (SELECT s.transaction_id FROM transaction_split s WHERE s.category_id IN (${marks})))`);
       params.push(...f.categories, ...f.categories);
     } else {
-      where.push(`(((t.category_id IN (${marks}) OR c.parent_id IN (${marks})) AND NOT EXISTS (SELECT 1 FROM transaction_split s0 WHERE s0.transaction_id = t.id))
+      catParts.push(`(((t.category_id IN (${marks}) OR c.parent_id IN (${marks})) AND NOT EXISTS (SELECT 1 FROM transaction_split s0 WHERE s0.transaction_id = t.id))
         OR t.id IN (SELECT s.transaction_id FROM transaction_split s LEFT JOIN category sc ON sc.id = s.category_id WHERE s.category_id IN (${marks}) OR sc.parent_id IN (${marks})))`);
       params.push(...f.categories, ...f.categories, ...f.categories, ...f.categories);
     }
   }
+  if (f.sansCategorie) catParts.push('t.category_id IS NULL');
+  if (catParts.length) where.push(`(${catParts.join(' OR ')})`);
   if (f.sources?.length) {
     const named = f.sources.filter((x) => x !== 'aucune');
     const parts: string[] = [];

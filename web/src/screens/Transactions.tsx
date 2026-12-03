@@ -18,7 +18,6 @@ const TYPE_LABELS: Record<TypeKey, string> = {
 };
 const DEFAULT_TYPES: TypeKey[] = ['normal'];
 const SOURCE_LABELS: Record<string, string> = {
-  aucune: 'Sans catégorie',
   rule: 'Par règle',
   import: 'Reprise de l’import',
   manual: 'Choisie à la main',
@@ -39,8 +38,10 @@ interface Filters {
   types: TypeKey[];
   /** Personnes retenues : identifiants, « aucune » = opérations partagées. */
   personnes: string[];
-  /** Origine de la catégorie (V2) : rule, import, manual, aucune. */
+  /** Origine de la catégorie (V2) : rule, import, manual. */
   sources: string[];
+  /** Opérations sans catégorie, en plus des catégories cochées. */
+  sansCategorie: boolean;
   /** Charges fixes (V3) : transactions rattachées. */
   charges: number[];
   /** Seulement les opérations marquées « à vérifier ». */
@@ -102,7 +103,9 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
     exact: p.get('exact') === '1',
     types: p.get('types') ? (p.get('types')!.split(',') as TypeKey[]) : DEFAULT_TYPES,
     personnes: p.get('personnes') ? p.get('personnes')!.split(',') : [],
-    sources: p.get('sources') ? p.get('sources')!.split(',') : [],
+    // « aucune » dans les origines : ancien lien vers les opérations sans catégorie.
+    sources: p.get('sources') ? p.get('sources')!.split(',').filter((x) => x !== 'aucune') : [],
+    sansCategorie: p.get('sansCategorie') === '1' || !!p.get('sources')?.split(',').includes('aucune'),
     charges: ids('recurring'),
     verifier: p.get('verifier') === '1',
   };
@@ -140,6 +143,7 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
       types: f.types.join() !== DEFAULT_TYPES.join() ? f.types.join(',') : '',
       personnes: f.personnes.join(','),
       sources: f.sources.join(','),
+      sansCategorie: f.sansCategorie ? '1' : '',
       recurring: f.charges.join(','),
       verifier: f.verifier ? '1' : '',
     },
@@ -175,6 +179,7 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
     personnes: f.personnes,
     verifier: f.verifier ? '1' : '',
     sources: f.sources,
+    sansCategorie: f.sansCategorie ? '1' : '',
     recurring: f.charges,
     sort,
     dir,
@@ -219,11 +224,28 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
     return all.filter((a) => f.accounts.length === 0 || f.accounts.includes(a.id)).reduce((s, a) => s + a.enCours, 0);
   }, [overview.data, f.accounts]);
 
-  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.personnes.length || f.sources.length || f.charges.length || f.verifier || f.types.join() !== DEFAULT_TYPES.join();
+  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.sansCategorie || f.personnes.length || f.sources.length || f.charges.length || f.verifier || f.types.join() !== DEFAULT_TYPES.join();
   const clear = () => {
     setQ('');
     setF((x) => ({ ...initialFilters(new URLSearchParams(), false), accounts: x.accounts }));
   };
+
+  const catName = nameOf(meta?.categories ?? [], f.categories, (c) => c.nom);
+  const categoryLabel =
+    f.categories.length && f.sansCategorie
+      ? `${f.categories.length === 1 ? catName : `${f.categories.length} catégories`} + sans catégorie`
+      : f.categories.length
+        ? `${catName}${f.exact ? ' (sans sous-catégorie)' : ''}`
+        : f.sansCategorie
+          ? 'Sans catégorie'
+          : undefined;
+  const advancedParts = [
+    f.types.join() !== DEFAULT_TYPES.join() ? (f.types.length === Object.keys(TYPE_LABELS).length ? 'Tous types' : f.types.map((x) => TYPE_LABELS[x]).join(', ')) : null,
+    f.sources.length ? f.sources.map((x) => SOURCE_LABELS[x] ?? x).join(', ') : null,
+    f.charges.length ? (f.charges.length === 1 ? (meta?.charges.find((c) => c.id === f.charges[0])?.nom ?? '1 charge') : `${f.charges.length} charges`) : null,
+  ].filter((x): x is string => !!x);
+  const advancedCount = advancedParts.length;
+  const advancedLabel = advancedCount === 0 ? undefined : advancedCount === 1 ? advancedParts[0] : `${advancedCount} filtres`;
 
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const t = data?.totaux;
@@ -309,17 +331,6 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
         <ChipPopover label="Période" value={f.from || f.to ? periodLabel(f.from, f.to) : undefined} onRemove={f.from || f.to ? () => setF((x) => ({ ...x, from: '', to: '' })) : undefined}>
           <PeriodPicker from={f.from} to={f.to} onChange={(from, to) => setF((x) => ({ ...x, from, to }))} />
         </ChipPopover>
-        <ChipPopover
-          label="Type"
-          value={f.types.join() === DEFAULT_TYPES.join() ? undefined : f.types.length === 4 ? 'Tous' : f.types.map((x) => TYPE_LABELS[x]).join(', ')}
-          onRemove={f.types.join() !== DEFAULT_TYPES.join() ? () => set('types', DEFAULT_TYPES) : undefined}
-        >
-          <CheckList
-            items={(Object.keys(TYPE_LABELS) as TypeKey[]).map((k) => ({ id: k, label: TYPE_LABELS[k] }))}
-            value={f.types}
-            onChange={(v) => set('types', v.length ? v : DEFAULT_TYPES)}
-          />
-        </ChipPopover>
         <ChipPopover label="Carte" value={nameOf(meta?.cards ?? [], f.cards, (c) => c.nom)} onRemove={f.cards.length ? () => set('cards', []) : undefined}>
           <CheckList items={(meta?.cards ?? []).map((c) => ({ id: c.id, label: `${c.nom} · … ${c.last4}${c.date_fin ? ' (expirée)' : ''}` }))} value={f.cards} onChange={(v) => set('cards', v)} />
         </ChipPopover>
@@ -330,35 +341,49 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
           </div>
           <span className="caption">Montants en valeur absolue, débit comme crédit.</span>
         </ChipPopover>
-        <ChipPopover label="Sens" value={f.sens === 'debit' ? 'Débit' : f.sens === 'credit' ? 'Crédit' : undefined} onRemove={f.sens ? () => set('sens', '') : undefined}>
-          <Segmented label="Sens" value={f.sens} onChange={(v) => set('sens', v)} options={[{ value: '', label: 'Tous' }, { value: 'debit', label: 'Débit' }, { value: 'credit', label: 'Crédit' }]} />
-        </ChipPopover>
         <ChipPopover
           label="Catégorie"
-          value={f.categories.length ? `${nameOf(meta?.categories ?? [], f.categories, (c) => c.nom)}${f.exact ? ' (sans sous-catégorie)' : ''}` : undefined}
-          onRemove={f.categories.length ? () => setF((x) => ({ ...x, categories: [], exact: false })) : undefined}
-        >
-          <CategoryChecklist meta={meta} value={f.categories} onChange={(v) => setF((x) => ({ ...x, categories: v, exact: false }))} />
-        </ChipPopover>
-        <ChipPopover
-          label="Catégorisation"
-          value={f.sources.length ? f.sources.map((x) => SOURCE_LABELS[x] ?? x).join(', ') : undefined}
-          onRemove={f.sources.length ? () => set('sources', []) : undefined}
+          value={categoryLabel}
+          onRemove={f.categories.length || f.sansCategorie ? () => setF((x) => ({ ...x, categories: [], exact: false, sansCategorie: false })) : undefined}
         >
           <div className="check-list">
-            {Object.entries(SOURCE_LABELS).map(([k, label]) => (
-              <label key={k}>
-                <input type="checkbox" checked={f.sources.includes(k)} onChange={() => set('sources', f.sources.includes(k) ? f.sources.filter((x) => x !== k) : [...f.sources, k])} />
-                {label}
-              </label>
-            ))}
+            <label>
+              <input type="checkbox" checked={f.sansCategorie} onChange={() => set('sansCategorie', !f.sansCategorie)} />
+              Sans catégorie
+            </label>
           </div>
+          <CategoryChecklist meta={meta} value={f.categories} onChange={(v) => setF((x) => ({ ...x, categories: v, exact: false }))} />
         </ChipPopover>
-        {meta?.charges.length || f.charges.length ? (
-          <ChipPopover label="Charge ou revenu fixe" value={nameOf(meta?.charges ?? [], f.charges, (c) => c.nom)} onRemove={f.charges.length ? () => set('charges', []) : undefined}>
-            <CheckList items={(meta?.charges ?? []).map((c) => ({ id: c.id, label: c.actif ? c.nom : `${c.nom} (arrêtée)` }))} value={f.charges} onChange={(v) => set('charges', v)} />
-          </ChipPopover>
-        ) : null}
+        <ChipPopover label="Avancé" value={advancedLabel} onRemove={advancedCount ? () => setF((x) => ({ ...x, types: DEFAULT_TYPES, sources: [], charges: [] })) : undefined}>
+          <div className="pop-section">
+            <span className="pop-section-title">Type</span>
+            <CheckList
+              items={(Object.keys(TYPE_LABELS) as TypeKey[]).map((k) => ({ id: k, label: TYPE_LABELS[k] }))}
+              value={f.types}
+              onChange={(v) => set('types', v.length ? v : DEFAULT_TYPES)}
+            />
+          </div>
+          <div className="pop-section">
+            <span className="pop-section-title">Catégorisation</span>
+            <CheckList items={Object.entries(SOURCE_LABELS).map(([k, label]) => ({ id: k, label }))} value={f.sources} onChange={(v) => set('sources', v)} />
+          </div>
+          {meta?.charges.length || f.charges.length ? (
+            <div className="pop-section">
+              <span className="pop-section-title">Charge ou revenu fixe</span>
+              <CheckList items={(meta?.charges ?? []).map((c) => ({ id: c.id, label: c.actif ? c.nom : `${c.nom} (arrêtée)` }))} value={f.charges} onChange={(v) => set('charges', v)} />
+            </div>
+          ) : null}
+        </ChipPopover>
+        <Segmented
+          label="Sens"
+          value={f.sens}
+          onChange={(v) => set('sens', v)}
+          options={[
+            { value: 'debit', label: 'Débit' },
+            { value: 'credit', label: 'Crédit' },
+            { value: '', label: 'Tous' },
+          ]}
+        />
         {hasFilters ? <Button variant="quiet" size="sm" onClick={clear}>Effacer les filtres</Button> : null}
       </section>
 

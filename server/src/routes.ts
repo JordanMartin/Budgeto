@@ -85,6 +85,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     personnes: personnesParam(q.personnes),
     recurring: nums(q.recurring),
     sources: list(q.sources),
+    sansCategorie: q.sansCategorie === '1',
     q: (q.q as string) || undefined,
     libelle: typeof q.libelle === 'string' && q.libelle ? q.libelle : undefined,
     sort: TX_SORTS.includes(q.sort as TxSort) ? (q.sort as TxSort) : 'date',

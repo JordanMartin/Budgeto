@@ -68,6 +68,10 @@ textarea.bd-input { height: auto; min-height: 72px; padding: var(--space-2) var(
 .check-list label { display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-2); border-radius: var(--radius-sm); cursor: pointer; }
 .check-list label:hover { background: var(--surface-sunken); }
 .check-list .child { padding-left: var(--space-5); }
+.pop-section { display: flex; flex-direction: column; gap: var(--space-1); }
+.pop-section + .pop-section { border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.pop-section-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-muted); padding: 0 var(--space-2); }
+.pop-section .check-list { max-height: 200px; }
 input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width: 16px; height: 16px; margin: 0; }
 
 /* Tableau */
