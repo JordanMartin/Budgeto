@@ -81,6 +81,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     dir: q.dir === 'asc' ? 'asc' : 'desc',
     page: q.page ? Number(q.page) : 1,
     pageSize: q.pageSize ? Number(q.pageSize) : 50,
+    serie: q.serie === '1',
   };
 }
 

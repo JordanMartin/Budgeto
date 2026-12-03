@@ -30,6 +30,8 @@ export interface TxFilters {
   dir?: 'asc' | 'desc';
   page?: number;
   pageSize?: number;
+  /** Ajoute à la réponse la série jour par jour (dépenses, revenus) de toute la sélection. */
+  serie?: boolean;
 }
 
 function ftsQuery(q: string): string {
@@ -150,12 +152,25 @@ export function listTransactions(db: DB, f: TxFilters) {
     )
     .get(...amountParams, ...amountParams, ...amountParams, ...params) as { nombre: number; somme: number; depenses: number; revenus: number };
   const total = db.prepare(`SELECT COUNT(*) ${FROM} ${sql}`).pluck().get(...params) as number;
+  // Série pour la frise : mêmes conventions que les totaux (mouvements internes exclus).
+  const serie = f.serie
+    ? (db
+        .prepare(
+          `SELECT t.date_budget AS date,
+            COALESCE(SUM(CASE WHEN t.montant < 0 THEN ${amountExpr} END), 0) AS depenses,
+            COALESCE(SUM(CASE WHEN t.montant > 0 THEN ${amountExpr} END), 0) AS revenus
+           ${FROM} ${sql} AND t.type NOT IN ('transfert_interne', 'reglement_carte')
+           GROUP BY t.date_budget ORDER BY t.date_budget`,
+        )
+        .all(...amountParams, ...amountParams, ...params) as { date: string; depenses: number; revenus: number }[])
+    : undefined;
 
   return {
     rows,
     page,
     pageSize,
     total,
+    serie,
     totaux: { ...totals, moyenne: totals.nombre ? Math.round(totals.somme / totals.nombre) : 0 },
   };
 }

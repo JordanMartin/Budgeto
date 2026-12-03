@@ -120,6 +120,17 @@ describe('débit différé', () => {
     const r = listTransactions(db, {});
     expect(r.rows.every((t: any) => t.type !== 'reglement_carte')).toBe(true);
     expect(r.totaux.somme).toBe(-100000 + 1198 - 22980 - 10000 - 5000 - 8423);
+    expect(r.serie).toBeUndefined();
+  });
+
+  it('donne la série jour par jour de la sélection, mouvements internes exclus', () => {
+    const { db } = setup();
+    commitImport(db, [{ name: 'joint.csv', content: csvBrut(cycle) }]);
+    const { serie, totaux } = listTransactions(db, { serie: true });
+    expect(serie!.map((p) => p.date)).toEqual([...serie!.map((p) => p.date)].sort());
+    expect(serie!.find((p) => p.date === '2026-11-05')).toEqual({ date: '2026-11-05', depenses: 0, revenus: 1198 });
+    expect(serie!.reduce((s, p) => s + p.depenses, 0)).toBe(totaux.depenses);
+    expect(serie!.reduce((s, p) => s + p.revenus, 0)).toBe(totaux.revenus);
   });
 
   it('rattache un achat du 30/11 compté le 01/12 au budget de novembre', () => {

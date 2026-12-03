@@ -470,3 +470,23 @@ button.rank-bars-row:hover .rank-bars-label { color: var(--brand); }
   .balance-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
   .balance-track { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* Transactions : frise des montants dans le temps (revenus au-dessus de l'axe, dépenses en dessous) */
+.minimap { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.minimap-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.minimap-key { display: inline-flex; align-items: center; gap: 4px; margin-left: var(--space-3); }
+.minimap-key::before { content: ''; width: 8px; height: 8px; border-radius: 2px; }
+.minimap-key-in::before { background: var(--credit); }
+.minimap-key-out::before { background: var(--danger); }
+.minimap-bars { display: flex; gap: 2px; height: 64px; }
+.minimap-col { flex: 1 1 0; min-width: 1px; display: flex; flex-direction: column; padding: 0; border: 0; border-radius: 2px; background: none; cursor: pointer; }
+.minimap-col:hover, .minimap-col:focus-visible { background: var(--surface-sunken); }
+.minimap-half { flex: 1 1 0; display: flex; }
+.minimap-up { align-items: flex-end; border-bottom: 1px solid var(--line); }
+.minimap-down { align-items: flex-start; }
+.minimap-bar { display: block; width: 100%; min-height: 1px; }
+.minimap-bar.is-in { background: var(--credit); border-radius: 2px 2px 0 0; }
+.minimap-bar.is-out { background: var(--danger); opacity: 0.85; border-radius: 0 0 2px 2px; }
+.minimap-axis { display: flex; justify-content: space-between; }
+.minimap-show { display: inline-flex; align-items: center; gap: var(--space-2); align-self: flex-start; }
+.minimap-show .bd-icon, .minimap-show svg { width: 14px; height: 14px; }
