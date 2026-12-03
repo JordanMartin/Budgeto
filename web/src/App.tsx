@@ -12,13 +12,12 @@ import { Configuration } from './screens/Configuration';
 import { Analyse } from './screens/Analyse';
 import { BudgetScreen } from './screens/Budget';
 import { Categorisation } from './screens/Categorisation';
-import { PlacementsScreen } from './screens/Placements';
 
-const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budget', 'comptes', 'placements', 'categorisation', 'anomalies', 'configuration'] as const;
+const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budget', 'comptes', 'categorisation', 'anomalies', 'configuration'] as const;
 export type Screen = (typeof SCREENS)[number];
 
-/** Anciens écrans fusionnés dans Budget : leurs liens restent valides. */
-const ALIASES: Record<string, Screen> = { budgets: 'budget', charges: 'budget' };
+/** Anciens écrans fusionnés ailleurs (budgets et charges dans Budget, placements dans Comptes) : leurs liens restent valides. */
+const ALIASES: Record<string, Screen> = { budgets: 'budget', charges: 'budget', placements: 'comptes' };
 
 function readRoute(): { screen: Screen; params: URLSearchParams } {
   const [raw, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?');
@@ -70,12 +69,10 @@ export function App() {
 
   const items: AppNavItem[] = [
     { id: 'accueil', label: 'Accueil', icon: 'home' },
-    { id: 'import', label: 'Import', icon: 'upload' },
     { id: 'transactions', label: 'Transactions', icon: 'list' },
     { id: 'analyse', label: 'Analyse', icon: 'chart' },
     { id: 'budget', label: 'Budget', icon: 'budget' },
     { id: 'comptes', label: 'Comptes', icon: 'wallet' },
-    { id: 'placements', label: 'Placements', icon: 'trending' },
     { id: 'categorisation', label: 'Catégorisation', icon: 'tags', count: meta?.aVerifier || undefined },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined },
     { id: 'configuration', label: 'Configuration', icon: 'settings' },
@@ -109,8 +106,7 @@ export function App() {
       {route.screen === 'analyse' && <Analyse {...props} />}
       {route.screen === 'budget' && <BudgetScreen key={route.params.toString()} {...props} />}
       {route.screen === 'categorisation' && <Categorisation {...props} />}
-      {route.screen === 'comptes' && <Comptes {...props} />}
-      {route.screen === 'placements' && <PlacementsScreen key={route.params.toString()} {...props} />}
+      {route.screen === 'comptes' && <Comptes key={route.params.toString()} {...props} />}
       {route.screen === 'import' && <ImportScreen {...props} />}
       {route.screen === 'anomalies' && <Anomalies {...props} />}
       {route.screen === 'configuration' && <Configuration {...props} />}

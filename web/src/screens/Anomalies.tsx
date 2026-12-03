@@ -5,7 +5,7 @@ import { Alert, Button, Panel, Segmented } from '../ds';
 import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi } from '../hooks';
 import { ReleveDialog } from './Comptes';
-import { formatPrice } from './Placements';
+import { formatPrice } from './Positions';
 
 interface Anomaly {
   id: string;
@@ -92,7 +92,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             key={a.id}
             tone="warning"
             title={d.cours == null ? `Aucun cours pour ${d.nom}` : `Cours de ${d.nom} daté de plus de ${d.jours} jours`}
-            action={<Button size="sm" onClick={() => navigate('placements', { cours: '1' })}>Mettre à jour les cours</Button>}
+            action={<Button size="sm" onClick={() => navigate('comptes', { cours: '1' })}>Mettre à jour les cours</Button>}
           >
             {d.cours == null ? 'Ce titre est détenu mais compte pour 0 € tant qu’aucun cours n’est saisi.' : `Dernier cours le ${formatDate(a.date)} : ${formatPrice(d.cours)}.`}
           </Alert>

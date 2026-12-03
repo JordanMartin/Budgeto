@@ -1,25 +1,23 @@
 import { useState } from 'react';
 import { api } from '../api';
-import type { ScreenProps } from '../App';
-import { navigate } from '../App';
-import { Alert, Amount, Badge, Button, Field, Panel, SelectField } from '../ds';
+import { Modal } from '../Modal';
+import { Alert, Amount, Badge, Button, Field, SelectField } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
-import { useApi } from '../hooks';
 
 type InstrumentType = 'action' | 'etf' | 'fonds' | 'crypto' | 'obligation' | 'autre';
-interface Instrument {
+export interface Instrument {
   id: number;
   nom: string;
   code: string | null;
   isin: string | null;
   type: InstrumentType;
 }
-interface Price {
+export interface Price {
   id: number;
   cours: number;
   date: string;
 }
-interface Ligne {
+export interface Ligne {
   id: number;
   instrument: Instrument;
   quantite: number;
@@ -28,7 +26,7 @@ interface Ligne {
   valeur: number;
   ancien: boolean;
 }
-interface Compte {
+export interface Compte {
   accountId: number;
   nom: string;
   type: string;
@@ -42,13 +40,13 @@ interface Compte {
   ancien: boolean;
   suivi: boolean;
 }
-interface InstrumentRow extends Instrument {
+export interface InstrumentRow extends Instrument {
   quantite: number;
   nbComptes: number;
   cours: Price | null;
   ancien: boolean;
 }
-interface Overview {
+export interface PlacementsOverview {
   date: string;
   total: number;
   comptes: Compte[];
@@ -77,189 +75,109 @@ export function parseDecimal(s: string): number | null {
 const toInput = (n: number) => String(n).replace('.', ',');
 const titre = (i: Instrument) => (i.code ? `${i.nom} (${i.code})` : i.nom);
 
-export function PlacementsScreen({ refreshMeta, params }: ScreenProps) {
-  const { data, error, reload } = useApi<Overview>('/api/placements');
-  const [ligne, setLigne] = useState<{ accountId?: number; edit?: Ligne } | null>(null);
-  const [cours, setCours] = useState(params.get('cours') === '1');
-  const [cash, setCash] = useState<Compte | null>(null);
-
-  const saved = () => {
-    setLigne(null);
-    setCours(false);
-    setCash(null);
-    reload();
-    refreshMeta();
-  };
-
-  if (!data) return <main className="main">{error ? <Alert tone="danger" title="Placements indisponibles">{error}</Alert> : null}</main>;
-  const suivis = data.comptes.filter((c) => c.suivi);
-  const autres = data.comptes.filter((c) => !c.suivi);
-  const detenus = data.instruments.filter((i) => i.quantite > 0);
-  const aMettreAJour = detenus.filter((i) => i.ancien).length;
-
+/**
+ * Suivi par positions d'un compte de placement, ouvert depuis l'écran Comptes : lignes (quantité × dernier
+ * cours), liquidités, cours. Un compte passe en suivi par positions dès sa première ligne.
+ */
+export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCours }: {
+  compte: Compte;
+  onClose: () => void;
+  onAdd: () => void;
+  onEdit: (l: Ligne) => void;
+  onCash: () => void;
+  onCours: () => void;
+}) {
+  const nb = compte.lignes.filter((l) => l.quantite > 0).length;
   return (
-    <main className="main">
-      <header className="page-head">
-        <div className="page-head-text">
-          <h1 className="page-title">Placements</h1>
-          <p className="page-sub">Quantités détenues × derniers cours saisis, plus les liquidités. Valeur au {formatDate(data.date)}</p>
-          <Amount cents={data.total} variant="balance" size="xl" />
-        </div>
-        <div className="page-actions">
-          <Button icon="plus" onClick={() => setLigne({})} disabled={data.comptes.length === 0}>
-            Ajouter une ligne
-          </Button>
-          <Button variant="primary" onClick={() => setCours(true)} disabled={detenus.length === 0}>
-            Mettre à jour les cours
-          </Button>
-        </div>
-      </header>
-
-      {aMettreAJour ? (
-        <Alert tone="warning" title={`${aMettreAJour} titre${aMettreAJour > 1 ? 's' : ''} sans cours récent`} action={<Button size="sm" onClick={() => setCours(true)}>Mettre à jour les cours</Button>}>
-          Un cours de plus de 31 jours, ou absent, fausse la vue 360. Un titre sans cours compte pour 0 €.
-        </Alert>
-      ) : null}
-
-      {data.comptes.length === 0 ? (
-        <Panel>
-          <div className="empty">
-            <p>Aucun compte de placement. Ajoutez un compte externe (PEA, compte-titres, crypto, assurance-vie) dans la configuration, puis ses lignes ici.</p>
-            <Button variant="primary" onClick={() => navigate('configuration')}>Ouvrir la configuration</Button>
+    <Modal
+      title={`Positions du ${compte.nom}`}
+      subtitle={[compte.institution, `${nb} ligne${nb > 1 ? 's' : ''}`, compte.coursAu ? `cours au ${formatDate(compte.coursAu)}` : null].filter(Boolean).join(' · ')}
+      large
+      onClose={onClose}
+    >
+      <div className="stack">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <div className="stack" style={{ gap: 2 }}>
+            <span className="caption">Quantités détenues × derniers cours saisis, plus les liquidités</span>
+            <Amount cents={compte.total} variant="balance" size="lg" />
           </div>
-        </Panel>
-      ) : null}
-
-      {suivis.map((c) => (
-        <Panel
-          key={c.accountId}
-          title={c.nom}
-          subtitle={[c.institution, `${c.lignes.filter((l) => l.quantite > 0).length} ligne${c.lignes.length > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}
-          actions={
-            <>
-              <Amount cents={c.total} variant="balance" size="lg" />
-              <Button size="sm" icon="plus" onClick={() => setLigne({ accountId: c.accountId })}>
-                Ligne
-              </Button>
-            </>
-          }
-          flush
-        >
-          <div className="bd-table-wrap">
-            <table className="bd-table simple-table">
-              <thead>
-                <tr>
-                  <th>Titre</th>
-                  <th className="bd-num">Quantité</th>
-                  <th className="bd-num">Dernier cours</th>
-                  <th className="bd-num">Valeur</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {c.lignes.map((l) => (
-                  <tr key={l.id}>
-                    <td>
-                      <div>{l.instrument.nom}</div>
-                      <div className="caption">{[l.instrument.code, l.instrument.isin, TYPES.find((t) => t.value === l.instrument.type)?.label].filter(Boolean).join(' · ')}</div>
-                    </td>
-                    <td className="bd-num">
-                      <div>{formatQty(l.quantite)}</div>
-                      <div className="caption">au {formatDate(l.date)}</div>
-                    </td>
-                    <td className="bd-num">
-                      {l.cours ? (
-                        <>
-                          <div>{formatPrice(l.cours.cours)}</div>
-                          <div className="caption">{l.ancien ? <Badge tone="warning">du {formatDate(l.cours.date)}</Badge> : `au ${formatDate(l.cours.date)}`}</div>
-                        </>
-                      ) : l.quantite > 0 ? (
-                        <Badge tone="warning">Aucun cours</Badge>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
-                    <td className="bd-num">
-                      <Amount cents={l.valeur} variant="balance" />
-                    </td>
-                    <td className="bd-num">
-                      <Button size="sm" variant="quiet" onClick={() => setLigne({ accountId: c.accountId, edit: l })}>
-                        Modifier
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-                <tr>
+          <div className="row">
+            <Button size="sm" onClick={onCours} disabled={nb === 0}>Mettre à jour les cours</Button>
+            <Button size="sm" variant="primary" icon="plus" onClick={onAdd}>Ajouter une ligne</Button>
+          </div>
+        </div>
+        <div className="bd-table-wrap">
+          <table className="bd-table simple-table">
+            <thead>
+              <tr>
+                <th>Titre</th>
+                <th className="bd-num">Quantité</th>
+                <th className="bd-num">Dernier cours</th>
+                <th className="bd-num">Valeur</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {compte.lignes.map((l) => (
+                <tr key={l.id}>
                   <td>
-                    <div>Liquidités</div>
-                    <div className="caption">{c.liquiditesDate ? `Solde espèces au ${formatDate(c.liquiditesDate)}` : 'Solde espèces non saisi'}</div>
-                  </td>
-                  <td />
-                  <td />
-                  <td className="bd-num">
-                    <Amount cents={c.liquidites} variant="balance" />
+                    <div>{l.instrument.nom}</div>
+                    <div className="caption">{[l.instrument.code, l.instrument.isin, TYPES.find((t) => t.value === l.instrument.type)?.label].filter(Boolean).join(' · ')}</div>
                   </td>
                   <td className="bd-num">
-                    <Button size="sm" variant="quiet" onClick={() => setCash(c)}>
+                    <div>{formatQty(l.quantite)}</div>
+                    <div className="caption">au {formatDate(l.date)}</div>
+                  </td>
+                  <td className="bd-num">
+                    {l.cours ? (
+                      <>
+                        <div>{formatPrice(l.cours.cours)}</div>
+                        <div className="caption">{l.ancien ? <Badge tone="warning">du {formatDate(l.cours.date)}</Badge> : `au ${formatDate(l.cours.date)}`}</div>
+                      </>
+                    ) : l.quantite > 0 ? (
+                      <Badge tone="warning">Aucun cours</Badge>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                  <td className="bd-num">
+                    <Amount cents={l.valeur} variant="balance" />
+                  </td>
+                  <td className="bd-num">
+                    <Button size="sm" variant="quiet" onClick={() => onEdit(l)}>
                       Modifier
                     </Button>
                   </td>
                 </tr>
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-      ))}
-
-      {autres.length ? (
-        <Panel title="Comptes suivis par relevé" subtitle="Leur solde vient des relevés saisis. Ajoutez une ligne pour les valoriser par quantités et cours : les relevés ne compteront plus.">
-          <ul className="plain-list">
-            {autres.map((c) => (
-              <li key={c.accountId} className="row" style={{ justifyContent: 'space-between' }}>
-                <span>
-                  {c.nom} <span className="caption">{c.institution}</span>
-                </span>
-                <Button size="sm" icon="plus" onClick={() => setLigne({ accountId: c.accountId })}>
-                  Ajouter une ligne
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      ) : null}
-
-      {ligne ? (
-        <LigneDialog
-          comptes={data.comptes}
-          instruments={data.instruments}
-          accountId={ligne.accountId}
-          edit={ligne.edit}
-          onClose={() => setLigne(null)}
-          onSaved={saved}
-        />
-      ) : null}
-      {cours ? <CoursDialog instruments={detenus} onClose={() => setCours(false)} onSaved={saved} /> : null}
-      {cash ? <LiquiditesDialog compte={cash} onClose={() => setCash(null)} onSaved={saved} /> : null}
-    </main>
-  );
-}
-
-function Dialog({ title, subtitle, wide, onClose, children }: { title: string; subtitle?: string; wide?: boolean; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <>
-      <div className="dialog-scrim" onClick={onClose} />
-      <div className={wide ? 'dialog dialog-lg' : 'dialog'} role="dialog" aria-label={title}>
-        <Panel title={title} subtitle={subtitle}>
-          {children}
-        </Panel>
+              ))}
+              <tr>
+                <td>
+                  <div>Liquidités</div>
+                  <div className="caption">{compte.liquiditesDate ? `Solde espèces au ${formatDate(compte.liquiditesDate)}` : 'Solde espèces non saisi'}</div>
+                </td>
+                <td />
+                <td />
+                <td className="bd-num">
+                  <Amount cents={compte.liquidites} variant="balance" />
+                </td>
+                <td className="bd-num">
+                  <Button size="sm" variant="quiet" onClick={onCash}>
+                    Modifier
+                  </Button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="caption">Retirer toutes les lignes repasse le compte en suivi par relevé.</p>
       </div>
-    </>
+    </Modal>
   );
 }
 
 const NEW = 'nouveau';
 
-function LigneDialog({
+export function LigneDialog({
   comptes, instruments, accountId, edit, onClose, onSaved,
 }: {
   comptes: Compte[];
@@ -310,11 +228,13 @@ function LigneDialog({
   };
 
   return (
-    <Dialog title={edit ? `Modifier ${edit.instrument.nom}` : 'Ajouter une ligne'} subtitle="Quantité détenue d’un titre sur un compte" onClose={onClose}>
+    <Modal title={edit ? `Modifier ${edit.instrument.nom}` : 'Ajouter une ligne'} subtitle={accountId != null ? `Quantité détenue sur ${comptes.find((c) => c.accountId === accountId)?.nom ?? 'le compte'}` : 'Quantité détenue d’un titre sur un compte'} onClose={onClose}>
       <form className="stack" onSubmit={(e) => (e.preventDefault(), canSave && save())}>
         {edit ? null : (
           <div className="form-grid">
-            <SelectField label="Compte" value={account} onChange={(e) => setAccount(e.target.value)} options={comptes.map((c) => ({ value: c.accountId, label: c.nom }))} />
+            {accountId == null ? (
+              <SelectField label="Compte" value={account} onChange={(e) => setAccount(e.target.value)} options={comptes.map((c) => ({ value: c.accountId, label: c.nom }))} />
+            ) : null}
             <SelectField
               label="Titre"
               value={instrument}
@@ -370,11 +290,11 @@ function LigneDialog({
           <Button variant="primary" type="submit" disabled={!canSave}>Enregistrer</Button>
         </div>
       </form>
-    </Dialog>
+    </Modal>
   );
 }
 
-function CoursDialog({ instruments, onClose, onSaved }: { instruments: InstrumentRow[]; onClose: () => void; onSaved: () => void }) {
+export function CoursDialog({ instruments, onClose, onSaved }: { instruments: InstrumentRow[]; onClose: () => void; onSaved: () => void }) {
   const [date, setDate] = useState(todayIso());
   const [values, setValues] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -389,7 +309,7 @@ function CoursDialog({ instruments, onClose, onSaved }: { instruments: Instrumen
     }
   };
   return (
-    <Dialog title="Mettre à jour les cours" subtitle="Les champs laissés vides gardent leur dernier cours." wide onClose={onClose}>
+    <Modal title="Mettre à jour les cours" subtitle="Les champs laissés vides gardent leur dernier cours." large onClose={onClose}>
       <form className="stack" onSubmit={(e) => (e.preventDefault(), filled.length && !invalid && save())}>
         <div className="form-grid">
           <Field label="Date des cours" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
@@ -450,11 +370,11 @@ function CoursDialog({ instruments, onClose, onSaved }: { instruments: Instrumen
           </Button>
         </div>
       </form>
-    </Dialog>
+    </Modal>
   );
 }
 
-function LiquiditesDialog({ compte, onClose, onSaved }: { compte: Compte; onClose: () => void; onSaved: () => void }) {
+export function LiquiditesDialog({ compte, onClose, onSaved }: { compte: Compte; onClose: () => void; onSaved: () => void }) {
   const [montant, setMontant] = useState(compte.liquiditesDate ? (compte.liquidites / 100).toLocaleString('fr-FR', { useGrouping: false }) : '');
   const [date, setDate] = useState(todayIso());
   const [error, setError] = useState<string | null>(null);
@@ -468,7 +388,7 @@ function LiquiditesDialog({ compte, onClose, onSaved }: { compte: Compte; onClos
     }
   };
   return (
-    <Dialog title={`Liquidités du ${compte.nom}`} subtitle="Espèces disponibles sur le compte, ajoutées à la valeur des titres" onClose={onClose}>
+    <Modal title={`Liquidités du ${compte.nom}`} subtitle="Espèces disponibles sur le compte, ajoutées à la valeur des titres" onClose={onClose}>
       <form className="stack" onSubmit={(e) => (e.preventDefault(), cents != null && save())}>
         <div className="form-grid">
           <Field label="Montant" amount placeholder="0,00" value={montant} onChange={(e) => setMontant(e.target.value)} error={montant && cents == null ? 'Montant illisible.' : undefined} />
@@ -480,6 +400,6 @@ function LiquiditesDialog({ compte, onClose, onSaved }: { compte: Compte; onClos
           <Button variant="primary" type="submit" disabled={cents == null || !date}>Enregistrer</Button>
         </div>
       </form>
-    </Dialog>
+    </Modal>
   );
 }

@@ -4,6 +4,14 @@ import type { ScreenProps } from '../App';
 import { AccountGroup, Alert, Amount, Button, Field, Panel, SelectField, type AccountItem } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
+import { CoursDialog, LigneDialog, LiquiditesDialog, PositionsDialog, type Ligne, type PlacementsOverview } from './Positions';
+
+/** Fenêtre ouverte : une seule à la fois ; une ligne ou des liquidités modifiées ramènent aux positions du compte. */
+type Vue =
+  | { kind: 'positions'; id: number }
+  | { kind: 'ligne'; id: number; edit?: Ligne }
+  | { kind: 'cash'; id: number }
+  | { kind: 'cours'; id?: number };
 
 interface Overview {
   date: string;
@@ -20,17 +28,33 @@ interface Overview {
 
 const TITLES = { courant: 'Disponible', epargne: 'Épargne réglementée', placement: 'Placements' };
 
-export function Comptes({ refreshMeta }: ScreenProps) {
+export function Comptes({ refreshMeta, params }: ScreenProps) {
   const { data, reload } = useApi<Overview>('/api/overview');
+  const placements = useApi<PlacementsOverview>('/api/placements');
   const [releve, setReleve] = useState<number | 'choose' | null>(null);
+  // Liens directs : Anomalies ouvre la mise à jour des cours, un lien peut ouvrir les positions d'un compte.
+  const [vue, setVue] = useState<Vue | null>(() =>
+    params.get('cours') === '1' ? { kind: 'cours' } : params.get('positions') ? { kind: 'positions', id: Number(params.get('positions')) } : null,
+  );
 
   if (!data) return <main className="main" />;
+  const pl = placements.data;
+  const suivi = (id: number) => pl?.comptes.find((c) => c.accountId === id);
+  const detenus = pl?.instruments.filter((i) => i.quantite > 0) ?? [];
+  const coursAnciens = detenus.filter((i) => i.ancien).length;
+  const back = (id: number) => (suivi(id)?.suivi ? setVue({ kind: 'positions', id }) : setVue(null));
+  const savedPositions = (next: Vue | null) => {
+    setVue(next);
+    reload();
+    placements.reload();
+    refreshMeta();
+  };
   const groups = data.groupes;
   const groupTotal = (g: (typeof groups)[number]) => g.comptes.reduce((s, c) => s + c.solde, 0);
   const total = groups.reduce((s, g) => s + groupTotal(g), 0);
   const positive = groups.map((g) => Math.max(groupTotal(g), 0));
   const posSum = positive.reduce((a, b) => a + b, 0) || 1;
-  // Les comptes suivis par positions se valorisent dans Placements, pas par relevé.
+  // Les comptes suivis par positions se valorisent par quantités × cours, pas par relevé.
   const externals = groups.flatMap((g) => g.comptes).filter((c) => c.nature === 'external' && c.positions == null);
   const stale = externals.filter((c) => c.ancien);
 
@@ -54,11 +78,20 @@ export function Comptes({ refreshMeta }: ScreenProps) {
       pendingCents: c.enCours,
       action:
         c.positions != null ? (
-          <a href="#/placements">Voir les positions</a>
-        ) : c.nature === 'external' ? (
-          <a href="#/comptes" onClick={(e) => (e.preventDefault(), setReleve(c.id))}>
-            Saisir un relevé
+          <a href="#/comptes" onClick={(e) => (e.preventDefault(), setVue({ kind: 'positions', id: c.id }))}>
+            Voir les positions
           </a>
+        ) : c.nature === 'external' ? (
+          <>
+            <a href="#/comptes" onClick={(e) => (e.preventDefault(), setReleve(c.id))}>
+              Saisir un relevé
+            </a>
+            {suivi(c.id) ? (
+              <a href="#/comptes" onClick={(e) => (e.preventDefault(), setVue({ kind: 'ligne', id: c.id }))} title="Valoriser ce compte par quantités détenues × cours saisis, à la place des relevés">
+                Suivre par positions
+              </a>
+            ) : null}
+          </>
         ) : null,
     }));
 
@@ -74,6 +107,7 @@ export function Comptes({ refreshMeta }: ScreenProps) {
           <Amount cents={total} variant="balance" size="xl" />
         </div>
         <div className="page-actions">
+          {detenus.length ? <Button onClick={() => setVue({ kind: 'cours' })}>Mettre à jour les cours</Button> : null}
           <Button icon="plus" onClick={() => setReleve('choose')} disabled={externals.length === 0}>
             Saisir un relevé
           </Button>
@@ -114,6 +148,15 @@ export function Comptes({ refreshMeta }: ScreenProps) {
             </div>
             <div className="stack-lg" style={{ minWidth: 0 }}>
               <AccountGroup group="placement" title={TITLES.placement} accounts={items(placement)} />
+              {coursAnciens ? (
+                <Alert
+                  tone="warning"
+                  title={`${coursAnciens} titre${coursAnciens > 1 ? 's' : ''} sans cours récent`}
+                  action={<Button size="sm" onClick={() => setVue({ kind: 'cours' })}>Mettre à jour les cours</Button>}
+                >
+                  Un cours de plus de 31 jours, ou absent, fausse la vue 360. Un titre sans cours compte pour 0 €.
+                </Alert>
+              ) : null}
               {stale.filter((c) => c.positions == null).map((c) => (
                 <Alert
                   key={c.id}
@@ -128,6 +171,37 @@ export function Comptes({ refreshMeta }: ScreenProps) {
           </div>
         </>
       )}
+
+      {pl && vue?.kind === 'positions' && suivi(vue.id)?.suivi ? (
+        <PositionsDialog
+          compte={suivi(vue.id)!}
+          onClose={() => setVue(null)}
+          onAdd={() => setVue({ kind: 'ligne', id: vue.id })}
+          onEdit={(l) => setVue({ kind: 'ligne', id: vue.id, edit: l })}
+          onCash={() => setVue({ kind: 'cash', id: vue.id })}
+          onCours={() => setVue({ kind: 'cours', id: vue.id })}
+        />
+      ) : null}
+      {pl && vue?.kind === 'ligne' && suivi(vue.id) ? (
+        <LigneDialog
+          comptes={pl.comptes}
+          instruments={pl.instruments}
+          accountId={vue.id}
+          edit={vue.edit}
+          onClose={() => back(vue.id)}
+          onSaved={() => savedPositions({ kind: 'positions', id: vue.id })}
+        />
+      ) : null}
+      {pl && vue?.kind === 'cash' && suivi(vue.id) ? (
+        <LiquiditesDialog compte={suivi(vue.id)!} onClose={() => back(vue.id)} onSaved={() => savedPositions({ kind: 'positions', id: vue.id })} />
+      ) : null}
+      {pl && vue?.kind === 'cours' ? (
+        <CoursDialog
+          instruments={vue.id != null ? detenus.filter((i) => suivi(vue.id!)?.lignes.some((l) => l.instrument.id === i.id && l.quantite > 0)) : detenus}
+          onClose={() => (vue.id != null ? back(vue.id) : setVue(null))}
+          onSaved={() => savedPositions(vue.id != null ? { kind: 'positions', id: vue.id } : null)}
+        />
+      ) : null}
 
       {releve !== null ? (
         <ReleveDialog
