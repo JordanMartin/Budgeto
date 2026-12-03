@@ -88,8 +88,8 @@ describe('import Qonto', () => {
     expect(p.pret).toBe(false);
     expect(() => commitImport(db, [file])).toThrow();
 
+    commitImport(db, [{ ...file, accountId: qonto }]);
     const txs = listTransactions(db, { types: ['normal', 'transfert_interne', 'reglement_carte'] }).rows as Record<string, unknown>[];
-    const txs = listTransactions(db, { types: ['normal', 'transfert_interne', 'reglement_carte'] }).rows;
     expect(txs).toHaveLength(4);
     const carte = txs.find((t) => t.montant === -4290)!;
     expect(carte).toMatchObject({ account_id: qonto, card_id: null, date_budget: '2026-11-30', libelle_brut: 'CARTE Carrefour Market' });
