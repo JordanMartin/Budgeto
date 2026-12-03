@@ -390,7 +390,7 @@ export function Accueil({ params }: ScreenProps) {
                   <ul className="dash-list">
                     {data.operations.map((o) => {
                       const cat = o.categorie_nom ? (o.categorie_parent_nom ? `${o.categorie_parent_nom} › ${o.categorie_nom}` : o.categorie_nom) : 'Sans catégorie';
-                      const where = o.carte_last4 ? `Carte … ${o.carte_last4}` : o.compte_nom;
+                      const where = o.carte_nom || (o.carte_last4 ? `Carte … ${o.carte_last4}` : o.compte_nom);
                       return (
                         <li key={o.id} className="dash-op">
                           <span className="caption dash-date">{formatDate(o.date_budget, true)}</span>

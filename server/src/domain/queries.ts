@@ -182,7 +182,7 @@ export function exportTransactionsCsv(db: DB, f: TxFilters): string {
       r.date_budget, r.date_op, r.date_valeur,
       r.libelle_perso ?? r.libelle_suggere ?? r.libelle_brut, r.libelle_brut,
       r.categorie_parent_nom ? `${r.categorie_parent_nom} › ${r.categorie_nom}` : r.categorie_nom,
-      r.compte_nom, r.carte_last4 ? `… ${r.carte_last4}` : '', r.type, r.contributeur,
+      r.compte_nom, r.carte_nom ?? (r.carte_last4 ? `… ${r.carte_last4}` : ''), r.type, r.contributeur,
       fr(r.montant as number), r.note,
     ].map(esc).join(';'),
   );

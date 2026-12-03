@@ -138,7 +138,7 @@ export function trackedAccountIds(db: DB): Set<number> {
   return new Set(db.prepare('SELECT DISTINCT account_id FROM position').pluck().all() as number[]);
 }
 
-/** Écran Placements : comptes suivis et comptes de placement qui pourraient l'être. */
+/** Placements des comptes (écran Comptes) : comptes suivis par positions et comptes de placement qui pourraient l'être. */
 export function placementsOverview(db: DB, ref = today()) {
   const tracked = trackedAccountIds(db);
   const candidates = db

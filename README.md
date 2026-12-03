@@ -8,7 +8,7 @@ V3 : charges fixes. Chaque charge (loyer, électricité, abonnements…) est rec
 
 Écran Budget : les budgets par catégorie (« enveloppes ») et les charges fixes sont réunis sur un même écran, avec un total prévu du mois (charges fixes + enveloppes). Une opération rattachée à une charge fixe active ne compte pas dans les enveloppes ni dans les dépenses hors budget. Les anciens liens `#/budgets` et `#/charges` mènent à `#/budget`.
 
-Placements : sur un compte de placement (PEA, compte-titres, crypto, assurance-vie), on saisit la quantité détenue de chaque titre et ses cours à la main. La vue 360 valorise ces comptes par quantité × dernier cours + liquidités, et Anomalies signale les cours absents ou de plus de 31 jours. Pas d'achats, de ventes ni de PRU : on met la quantité à jour quand elle change. Les cours sont isolés par titre (`instrument.source_cours`) pour brancher une API plus tard.
+Placements (option d’un compte, dans l’écran Comptes : « Suivre par positions ») : sur un compte de placement (PEA, compte-titres, crypto, assurance-vie), on saisit la quantité détenue de chaque titre et ses cours à la main. La vue 360 valorise ces comptes par quantité × dernier cours + liquidités, et Anomalies signale les cours absents ou de plus de 31 jours. Pas d'achats, de ventes ni de PRU : on met la quantité à jour quand elle change. Les cours sont isolés par titre (`instrument.source_cours`) pour brancher une API plus tard.
 
 ## Démarrer en local
 
