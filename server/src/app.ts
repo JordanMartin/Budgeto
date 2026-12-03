@@ -7,6 +7,7 @@ import type { DB } from './db.js';
 import type { Config } from './config.js';
 import { registerAuthRoutes, requireAuth } from './auth.js';
 import { registerApiRoutes } from './routes.js';
+import { registerMembresRoutes } from './membres.js';
 
 export async function buildApp(db: DB, config: Config): Promise<FastifyInstance> {
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test', bodyLimit: 50 * 1024 * 1024 });
@@ -19,6 +20,7 @@ export async function buildApp(db: DB, config: Config): Promise<FastifyInstance>
   await app.register(async (api) => {
     api.addHook('preHandler', requireAuth(db));
     registerApiRoutes(api, db);
+    registerMembresRoutes(api, db, config);
   });
 
   if (config.webDist && existsSync(config.webDist)) {
