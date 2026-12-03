@@ -27,6 +27,8 @@ function lignes(): Line[] {
     out.push(tx(m === 7 ? '2026-07-04' : `2026-${mm}-05`, `PRLV SEPA EDF CLIENTS PARTICULIERS ${100000 + m}`, m === 11 ? -9500 : -8000));
     out.push(carte(`2026-${mm}-12`, 'NETFLIX.COM', -1399));
     if (m !== 10) out.push(tx(`2026-${mm}-20`, `PRLV SEPA FREE TELECOM FREEBOX ${200 + m}`, -3999));
+    // Assurance : le 15 à 100 € jusqu'en juillet, puis le 5 à 200 € (nouveau contrat).
+    out.push(tx(m <= 7 ? `2026-${mm}-15` : `2026-${mm}-0${m === 9 ? 7 : 5}`, 'PRLV SEPA ASSURANCES MUTUELLES LE CONSERVATEUR', m <= 7 ? -10000 : -20000));
     // Cotisation au même montant chaque mois, mais à date variable.
     out.push(tx(`2026-${mm}-${String([3, 17, 9, 26, 12, 21, 5, 28, 14][m - 3]).padStart(2, '0')}`, 'VIR SEPA CLUB DE SPORT COTISATION', -3500));
     for (const d of [2, 9, 16, 23]) out.push(carte(`2026-${mm}-${String(d).padStart(2, '0')}`, 'CARREFOUR MARKET', -4000 - d * 10 - m));
@@ -98,6 +100,7 @@ describe('détection des charges fixes', () => {
     expect(by('NETFLIX')).toMatchObject({ periodicite: 'mensuel', jour: 12, montant: 1399 });
     expect(by('MAIF')).toMatchObject({ periodicite: 'trimestriel', jour: 15, montant: 12000 });
     expect(by('FREEBOX')).toBeDefined();
+    expect(by('MUTUELLES')).toMatchObject({ periodicite: 'mensuel', jour: 5, montant: 20000 });
     expect(by('CLUB DE SPORT')).toMatchObject({ periodicite: 'mensuel', montant: 3500 });
     expect(by('CARREFOUR')).toBeUndefined();
     expect(by('FIN DE MOIS')).toBeUndefined();

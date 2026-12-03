@@ -568,17 +568,24 @@ export function detectRecurring(db: DB): Detected[] {
     if (!periodicite || gaps.filter((x) => x === step).length < gaps.length * 0.75) continue;
     // Toujours en cours : dernière occurrence au plus une période (et un mois de marge) avant les dernières données.
     if (monthsDiff(months[months.length - 1], last.slice(0, 7)) > step + 1) continue;
-    const days = g.map((t) => Number(t.date_budget.slice(8, 10)));
-    const jour = medianDay(days)!;
-    const montants = g.map((t) => -t.montant).sort((a, b) => a - b);
-    const median = montants[Math.floor(montants.length / 2)];
     // Jour presque fixe (±4 jours), ou montant constant : un même montant chaque période, quel que soit
-    // le jour, suffit (abonnement prélevé à date variable, virement fait à la main).
-    const near = days.filter((d) => Math.min(Math.abs(d - jour), 31 - Math.abs(d - jour)) <= 4).length;
-    const constant = montants.every((m) => Math.abs(m - median) <= Math.max(100, median * 0.02));
-    if (near < g.length * 0.75 && !constant) continue;
+    // le jour, suffit (abonnement prélevé à date variable, virement fait à la main). Jugé sur tout
+    // l'historique, ou à défaut sur les 4 dernières occurrences : une charge dont le jour ou le montant
+    // a changé (nouveau contrat) reste proposée avec ses valeurs actuelles.
+    const regular = (sample: typeof g) => {
+      const days = sample.map((t) => Number(t.date_budget.slice(8, 10)));
+      const jour = medianDay(days)!;
+      const montants = sample.map((t) => -t.montant).sort((a, b) => a - b);
+      const median = montants[Math.floor(montants.length / 2)];
+      const near = days.filter((d) => Math.min(Math.abs(d - jour), 31 - Math.abs(d - jour)) <= 4).length;
+      const constant = montants.every((m) => Math.abs(m - median) <= Math.max(100, median * 0.02));
+      return near >= sample.length * 0.75 || constant ? { jour, median } : null;
+    };
+    const fit = regular(g) ?? (g.length > 4 ? regular(g.slice(-4)) : null);
+    if (!fit) continue;
+    const { jour, median } = fit;
     const recent = g.slice(-6).map((t) => -t.montant);
-    const spread = Math.max(...recent.map((m) => Math.abs(m - median)));
+    const spread = Math.min(...[recent, g.slice(-4).map((t) => -t.montant)].map((r) => Math.max(...r.map((m) => Math.abs(m - median)))));
     const motif = cle.slice(cle.indexOf('|') + 1);
     const sugg = mostFrequent(g.map((t) => t.libelle_suggere?.trim() || null));
     const lastTx = g[g.length - 1];
