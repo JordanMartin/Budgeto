@@ -94,6 +94,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
 
 /* Dialogue */
 .dialog { position: fixed; z-index: 51; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
+.dialog-lg { width: min(880px, calc(100vw - 32px)); }
+.dialog > .bd-panel { border: 0; }
 .dialog-scrim { position: fixed; inset: 0; background: rgba(15, 17, 21, 0.36); z-index: 50; }
 
 /* Répartition de la vue 360 */

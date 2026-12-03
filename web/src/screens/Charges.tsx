@@ -548,10 +548,23 @@ function ChargeForm({
 
   const accounts = (meta?.accounts ?? []).filter((a) => a.nature === 'imported');
 
+  // Échap ferme la fenêtre, sauf quand un sélecteur ouvert (catégorie) l'a déjà consommé.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.dialog .popover, .dialog [aria-expanded="true"]')) onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
+    <>
+    <div className="dialog-scrim" onClick={onClose} />
+    <div className="dialog dialog-lg" role="dialog" aria-modal="true" aria-label={isNew ? 'Nouvelle charge fixe' : `Modifier ${initial.nom}`}>
     <Panel
       title={isNew ? 'Nouvelle charge fixe' : `Modifier « ${initial.nom} »`}
       subtitle={isNew ? 'Le motif de libellé reconnaît ses opérations, comme une règle de catégorisation.' : undefined}
+      actions={<Button variant="quiet" size="sm" icon="x" aria-label="Fermer" onClick={onClose} />}
     >
       <div className="stack">
         <div className="form-grid">
@@ -724,5 +737,7 @@ function ChargeForm({
         </div>
       </div>
     </Panel>
+    </div>
+    </>
   );
 }
