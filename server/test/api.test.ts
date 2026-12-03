@@ -85,8 +85,7 @@ describe('API V2', () => {
     expect(budget.statusCode).toBe(200);
     expect((await app.inject({ method: 'GET', url: '/api/budgets?mois=2026-07', cookies })).json().lignes[0]).toMatchObject({ budget: 15000 });
     expect((await app.inject({ method: 'GET', url: '/api/stats?from=2026-07&to=2026-08', cookies })).json().total.depenses).toBe(5000);
-    delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.ANTHROPIC_AUTH_TOKEN;
-    expect((await app.inject({ method: 'POST', url: '/api/categorisation/llm', cookies, payload: {} })).statusCode).toBe(400);
+    // Plus de catégorisation par IA : la route n'existe plus.
+    expect((await app.inject({ method: 'POST', url: '/api/categorisation/llm', cookies, payload: {} })).statusCode).toBe(404);
   });
 });

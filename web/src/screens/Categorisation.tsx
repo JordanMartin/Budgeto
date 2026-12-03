@@ -18,7 +18,7 @@ interface Rule {
   nom: string | null;
   priorite: number;
   actif: boolean;
-  origine: 'manual' | 'correction' | 'llm';
+  origine: 'manual' | 'correction';
   conditions: { libelle?: { op: Op; valeur: string }; sens?: 'debit' | 'credit'; montantMin?: number; montantMax?: number; accountId?: number };
   actions: { categoryId: number };
   transactions: number;
@@ -35,15 +35,11 @@ interface LabelGroup {
   categorie_couleur?: string | null;
 }
 interface Overview {
-  llm: boolean;
-  modele: string;
   compteurs: Record<string, number>;
-  inconnus: number;
-  aVerifier: LabelGroup[];
   sansCategorie: LabelGroup[];
 }
 
-const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction', llm: 'Suggestion validée' };
+const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction' };
 
 interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null; icone?: string | null }
 const COLORS = Array.from({ length: 8 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
@@ -60,8 +56,6 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
   const overview = useApi<Overview>('/api/categorisation');
   const rules = useApi<Rule[]>('/api/rules');
   const categories = useApi<Category[]>('/api/categories');
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; title: string; text?: string } | null>(null);
   const [editing, setEditing] = useState<Partial<Rule> | null>(null);
   const [editCategory, setEditCategory] = useState<Partial<Category> | null>(null);
   const [opened, setOpened] = useState<Set<string>>(() => new Set(voir === 'regles' || voir === 'categories' || voir === 'sans-categorie' ? [voir] : []));
@@ -88,23 +82,6 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
   const cats = categories.data ?? [];
   const parents = cats.filter((x) => x.parent_id === null);
 
-  const runLlm = async () => {
-    setBusy(true);
-    setNotice(null);
-    try {
-      const r = await api<{ envoyes: number; classes: number; restants: number }>('/api/categorisation/llm', { body: {} });
-      setNotice({
-        tone: 'success',
-        title: `${r.classes} libellé${r.classes > 1 ? 's' : ''} catégorisé${r.classes > 1 ? 's' : ''} sur ${r.envoyes}`,
-        text: 'Les suggestions sont à vérifier ci-dessous ; les valider crée une règle.' + (r.restants ? ` ${r.restants} libellés restent à envoyer.` : ''),
-      });
-      refresh();
-    } catch (e) {
-      setNotice({ tone: 'danger', title: 'Suggestion impossible', text: (e as Error).message });
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const c = overview.data?.compteurs ?? {};
   const total = Object.values(c).reduce((s, n) => s + n, 0);
@@ -115,38 +92,21 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
         <div className="page-head-text">
           <a className="page-crumb" href="#/configuration">Configuration ›</a>
           <h1 className="page-title">Catégories</h1>
-          <p className="page-sub">Règles d'abord, puis catégorie reprise à l'import, puis suggestion du LLM pour les libellés inconnus. Une correction devient une règle.</p>
+          <p className="page-sub">Règles d'abord, puis catégorie reprise à l'import. Une correction devient une règle.</p>
         </div>
         <div className="page-actions">
           <Button icon="plus" onClick={() => setEditing({ priorite: 0, actif: true, conditions: { libelle: { op: 'contient', valeur: '' } }, actions: { categoryId: 0 } })}>
             Nouvelle règle
           </Button>
-          {overview.data?.llm ? (
-            <Button variant="primary" icon="sparkles" disabled={busy || !overview.data.inconnus} onClick={runLlm}>
-              {busy ? 'Envoi en cours…' : `Suggérer ${overview.data.inconnus} libellé${overview.data.inconnus > 1 ? 's' : ''} avec l'IA`}
-            </Button>
-          ) : null}
         </div>
       </header>
 
       <FoldContext.Provider value={fold}>
-      {overview.data && !overview.data.llm ? (
-        <Alert tone="info" title="Suggestions par LLM désactivées">
-          Définissez <code>ANTHROPIC_API_KEY</code> sur le service API pour proposer une catégorie aux libellés inconnus. Seuls les libellés bruts, numéros masqués, et le
-          sens débit ou crédit sont envoyés.
-        </Alert>
-      ) : null}
-      {notice ? (
-        <Alert tone={notice.tone} title={notice.title}>
-          {notice.text}
-        </Alert>
-      ) : null}
 
-      <div className="stats stats-5">
+      <div className="stats">
         <Stat label="Par règle" value={<span className="amount-lg">{c.rule ?? 0}</span>} hint={pct(c.rule, total)} />
         <Stat label="Reprise de l’import" value={<span className="amount-lg">{c.import ?? 0}</span>} hint={pct(c.import, total)} />
         <Stat label="Choisies à la main" value={<span className="amount-lg">{c.manual ?? 0}</span>} hint={pct(c.manual, total)} />
-        <Stat label="Suggérées, à vérifier" value={<span className="amount-lg">{c.llm ?? 0}</span>} hint={pct(c.llm, total)} />
         <Stat label="Sans catégorie" value={<span className="amount-lg">{c.aucune ?? 0}</span>} hint={pct(c.aucune, total)} />
       </div>
 
@@ -162,11 +122,6 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
         />
       ) : null}
 
-      {overview.data?.aVerifier.length ? (
-        <Panel icon="sparkles" title="Suggestions à vérifier" subtitle={`Proposées par ${overview.data.modele}. Valider crée une règle sur le motif indiqué.`} flush>
-          <LabelTable groups={overview.data.aVerifier} meta={meta} action="Valider" onDone={refresh} suggested />
-        </Panel>
-      ) : null}
 
       <FoldPanel
         id="sans-categorie"
@@ -308,7 +263,7 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
 function RulesSummary({ rules }: { rules: Rule[] }) {
   const actives = rules.filter((r) => r.actif).length;
   const by = (o: Rule['origine']) => rules.filter((r) => r.origine === o).length;
-  const parts = (['manual', 'correction', 'llm'] as const).filter((o) => by(o)).map((o) => `${by(o)} ${ORIGINES[o].toLowerCase()}`);
+  const parts = (['manual', 'correction'] as const).filter((o) => by(o)).map((o) => `${by(o)} ${ORIGINES[o].toLowerCase()}`);
   return (
     <p className="fold-line">
       {rules.length} règle{rules.length > 1 ? 's' : ''}
@@ -430,7 +385,7 @@ function RuleSummary({ rule, meta }: { rule: Pick<Rule, 'conditions' | 'nom'>; m
 }
 
 /** Libellés groupés : choisir une catégorie et un motif, puis créer la règle. */
-function LabelTable({ groups, meta, action, onDone, suggested }: { groups: LabelGroup[]; meta: ScreenProps['meta']; action: string; onDone: () => void; suggested?: boolean }) {
+function LabelTable({ groups, meta, action, onDone }: { groups: LabelGroup[]; meta: ScreenProps['meta']; action: string; onDone: () => void }) {
   return (
     <div className="bd-table-wrap">
       <table className="bd-table simple-table label-table">
@@ -445,7 +400,7 @@ function LabelTable({ groups, meta, action, onDone, suggested }: { groups: Label
         </thead>
         <tbody>
           {groups.map((g) => (
-            <LabelRow key={`${g.libelle_brut}-${g.category_id ?? ''}`} g={g} meta={meta} action={action} onDone={onDone} suggested={suggested} />
+            <LabelRow key={`${g.libelle_brut}-${g.category_id ?? ''}`} g={g} meta={meta} action={action} onDone={onDone} />
           ))}
         </tbody>
       </table>
@@ -453,15 +408,14 @@ function LabelTable({ groups, meta, action, onDone, suggested }: { groups: Label
   );
 }
 
-function LabelRow({ g, meta, action, onDone, suggested }: { g: LabelGroup; meta: ScreenProps['meta']; action: string; onDone: () => void; suggested?: boolean }) {
+function LabelRow({ g, meta, action, onDone }: { g: LabelGroup; meta: ScreenProps['meta']; action: string; onDone: () => void }) {
   const [category, setCategory] = useState(g.category_id ? String(g.category_id) : '');
   const [motif, setMotif] = useState(g.motif);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
     setError(null);
     try {
-      if (suggested) await api('/api/categorisation/valider', { body: { libelle: g.libelle_brut, category_id: Number(category), valeur: motif } });
-      else await api('/api/rules', { body: { conditions: { libelle: { op: 'contient', valeur: motif } }, actions: { categoryId: Number(category) } } });
+      await api('/api/rules', { body: { conditions: { libelle: { op: 'contient', valeur: motif } }, actions: { categoryId: Number(category) } } });
       onDone();
     } catch (e) {
       setError((e as Error).message);
@@ -489,7 +443,7 @@ function LabelRow({ g, meta, action, onDone, suggested }: { g: LabelGroup; meta:
         <CategoryPicker meta={meta} aria-label="Catégorie" emptyLabel={null} placeholder="Choisir…" value={category} onChange={setCategory} />
       </td>
       <td className="bd-num">
-        <Button size="sm" variant={suggested ? 'primary' : 'secondary'} disabled={!category || !motif.trim()} onClick={save}>
+        <Button size="sm" variant="secondary" disabled={!category || !motif.trim()} onClick={save}>
           {action}
         </Button>
       </td>

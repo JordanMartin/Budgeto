@@ -136,8 +136,8 @@ export function App() {
     ] },
     { id: 'comptes', label: 'Comptes', icon: 'wallet', section: 'Patrimoine' },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined, section: 'Gérer' },
-    // Les catégories se règlent depuis Configuration (carte de synthèse) : leurs suggestions à vérifier y sont comptées.
-    { id: 'configuration', label: 'Configuration', icon: 'settings', count: meta?.aVerifier || undefined, subs: [
+    // Les catégories se règlent depuis Configuration (carte de synthèse).
+    { id: 'configuration', label: 'Configuration', icon: 'settings', subs: [
       { label: 'Foyer', href: '#/configuration?voir=foyer' },
       { label: 'Catégories', href: '#/categories' },
       { label: 'Sécurité', href: '#/configuration?voir=securite' },

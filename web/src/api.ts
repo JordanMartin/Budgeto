@@ -44,11 +44,8 @@ export interface Meta {
   /** Personnes du foyer, dans l'ordre de la configuration. */
   personnes: { id: number; nom: string }[];
   anomalies: number;
-  /** Transactions catégorisées par le LLM, à vérifier. */
-  aVerifier: number;
   /** Opérations marquées « à vérifier » à la main. */
   marquees: number;
-  llm: boolean;
   /** Charges fixes (V3), pour les rattachements. */
   charges: { id: number; nom: string; actif: number; sens?: 'debit' | 'credit' }[];
   /** Dernier import (« AAAA-MM-JJ HH:MM:SS », UTC), null avant le premier. */
@@ -82,7 +79,7 @@ export interface Tx {
   /** 1 si la personne a été choisie à la main. */
   personne_manuelle: number;
   type_manuel: number;
-  category_source: 'manual' | 'rule' | 'import' | 'llm' | null;
+  category_source: 'manual' | 'rule' | 'import' | null;
   rule_id: number | null;
   nb_parts: number;
   note: string | null;

@@ -11,9 +11,6 @@ services:
       # de session passe en Secure dès qu'elle est en https.
       ORIGIN: ${ORIGIN:-http://localhost:8080}
       RP_ID: ${RP_ID:-}
-      # Facultatif : suggestions de catégorie par LLM pour les libellés inconnus.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-}
     volumes:
       - sqlite-data:/data/db
     networks: [internal]

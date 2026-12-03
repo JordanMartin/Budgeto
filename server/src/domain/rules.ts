@@ -6,8 +6,7 @@ import type { DB } from '../db.js';
  * Ordre de décision pour une transaction dont la catégorie n'a pas été choisie à la main :
  *   1. la première règle active qui correspond (priorité décroissante, puis la plus ancienne) ;
  *   2. la catégorie d'import : celle que le fichier importé proposait, traduite à l'import en catégorie de l'application ;
- *   3. la suggestion du LLM pour ce libellé (à vérifier) ;
- *   4. sans catégorie.
+ *   3. sans catégorie.
  * Une correction à la main peut créer une règle : elle s'applique alors aussi aux autres libellés semblables.
  */
 
@@ -32,7 +31,7 @@ export interface Rule {
   nom: string | null;
   priorite: number;
   actif: boolean;
-  origine: 'manual' | 'correction' | 'llm';
+  origine: 'manual' | 'correction';
   conditions: RuleConditions;
   actions: RuleActions;
   created_at: string | null;
@@ -203,16 +202,10 @@ export function previewRule(db: DB, c: RuleConditions) {
  * (idempotent). Les transactions découpées gardent leurs parts ; leur catégorie propre est recalculée
  * mais ne sert plus aux statistiques.
  */
-export function categorize(db: DB): { rule: number; import: number; llm: number; aucune: number } {
-  const counts = { rule: 0, import: 0, llm: 0, aucune: 0 };
+export function categorize(db: DB): { rule: number; import: number; aucune: number } {
+  const counts = { rule: 0, import: 0, aucune: 0 };
   db.transaction(() => {
     const rules = listRules(db).filter((r) => r.actif);
-    const llm = new Map(
-      (db.prepare('SELECT libelle, category_id FROM llm_suggestion WHERE category_id IS NOT NULL').all() as { libelle: string; category_id: number }[]).map((r) => [
-        r.libelle,
-        r.category_id,
-      ]),
-    );
     const txs = db
       .prepare(
         `SELECT id, libelle_brut, montant, account_id, categorie_import_id, category_id, category_source, rule_id
@@ -231,7 +224,6 @@ export function categorize(db: DB): { rule: number; import: number; llm: number;
       const rule = rules.find((r) => ruleMatches(r.conditions, t));
       if (rule) next = [rule.actions.categoryId, 'rule', rule.id];
       else if (t.categorie_import_id != null) next = [t.categorie_import_id, 'import', null];
-      else if (llm.has(normalizeLabel(t.libelle_brut))) next = [llm.get(normalizeLabel(t.libelle_brut))!, 'llm', null];
       else next = [null, null, null];
       counts[(next[1] ?? 'aucune') as keyof typeof counts]++;
       if (next[0] !== t.category_id || next[1] !== t.category_source || next[2] !== t.rule_id) set.run(next[0], next[1], next[2], t.id);

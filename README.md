@@ -2,7 +2,7 @@
 
 Outil personnel de finances : import des exports CSV Boursorama, transactions filtrables, vue 360 des comptes, anomalies. Mono-utilisateur, protégé par passkey.
 
-V2 : catégorisation automatique (règles, puis catégorie reprise du fichier à l’import, puis LLM sur les libellés inconnus ; une correction devient une règle), écran Analyse (dépenses et revenus par mois, par catégorie, épargne, contributions), budgets mensuels par catégorie, découpage d'une transaction en plusieurs catégories.
+V2 : catégorisation automatique (règles, puis catégorie reprise du fichier à l’import ; une correction devient une règle), écran Analyse (dépenses et revenus par mois, par catégorie, épargne, contributions), budgets mensuels par catégorie, découpage d'une transaction en plusieurs catégories.
 
 V3 : charges fixes. Chaque charge (loyer, électricité, abonnements…) est reconnue par un motif de libellé, comme une règle, puis rapprochée de ses opérations réelles échéance par échéance : payée, montant changé, à venir, pas encore importée ou absente. Les absences et changements de montant des 3 derniers mois remontent dans Anomalies. La détection propose les débits réguliers non suivis. Une répartition en % par personne montre ce que chacun paie, ce mois-ci et en moyenne mensuelle.
 
@@ -37,7 +37,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 
 | Commande | Rôle |
 | --- | --- |
-| `npm test` | Tests de l'API (parseur, dédoublonnage, débit différé, transferts, soldes, authentification, règles, LLM simulé, découpage, statistiques, budgets, charges fixes) |
+| `npm test` | Tests de l'API (parseur, dédoublonnage, débit différé, transferts, soldes, authentification, règles, découpage, statistiques, budgets, charges fixes) |
 | `npm run typecheck` | Types de l'API et du front |
 | `npm run build` | Build du front (`web/dist`) et de l'API (`server/dist`) |
 
@@ -49,7 +49,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
   - `src/domain/matching.ts` : rapprochement des règlements carte, appariement des transferts, contrôle des soldes en date de valeur.
   - `src/domain/reconcile.ts` : recalcul idempotent des types (règlement carte, transfert interne, contribution, intérêts).
   - `src/domain/rules.ts` : règles de catégorisation et recalcul idempotent des catégories (`categorize`).
-  - `src/domain/llm.ts` : suggestions de catégorie par l'API Claude pour les libellés inconnus (libellés masqués, une seule demande par libellé).
+  - `src/domain/categorisation.ts` : vue d'ensemble de la catégorisation (origines, libellés sans catégorie).
   - `src/domain/recurring.ts` : charges fixes (V3) : rattachement des transactions par motif (recalculé par `reconcile`, sauf rattachement manuel), échéances et statuts, alertes, détection, répartition entre les personnes.
   - `src/domain/placements.ts` : titres, quantités détenues, cours saisis, liquidités et valorisation des comptes de placement.
   - `src/domain/stats.ts`, `src/domain/budgets.ts`, `src/domain/splits.ts` : statistiques, budgets mensuels historisés, découpage. Tous lisent la vue SQL `ligne_budget` (une ligne par transaction, ou par part).
@@ -64,8 +64,6 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 | `RP_ID` | nom d'hôte de `ORIGIN` | Domaine des passkeys. |
 | `DB_FILE` | `data/budgeto.db` | Fichier SQLite. |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute de l'API. |
-| `ANTHROPIC_API_KEY` | — | Active les suggestions de catégorie par LLM (section Catégorisation de Configuration). Sans clé, tout le reste fonctionne. |
-| `LLM_MODEL` | `claude-opus-5-5` | Modèle utilisé pour ces suggestions. |
 
 ## Déploiement (Coolify)
 

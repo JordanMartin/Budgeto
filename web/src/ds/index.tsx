@@ -235,8 +235,6 @@ export interface TransactionRow {
   category?: CategoryTagProps | null;
   /** Nombre de parts quand la transaction est découpée (V2). */
   parts?: number;
-  /** Catégorie suggérée par le LLM, à vérifier (V2). */
-  suggested?: boolean;
   account: string;
   card?: string | null;
   cents: number;
@@ -348,7 +346,6 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
                   ) : (
                     <>
                       <CategoryTag {...(r.category || {})} />
-                      {r.suggested ? <span className="bd-tx-sub">Suggérée, à vérifier</span> : null}
                     </>
                   )}
                 </td>

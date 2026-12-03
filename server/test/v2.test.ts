@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { commitImport } from '../src/domain/importer.js';
 import { listTransactions } from '../src/domain/queries.js';
 import { categorize, createRule, ruleMatches, suggestPattern } from '../src/domain/rules.js';
-import { maskForLlm, suggestWithLlm, unknownLabels } from '../src/domain/llm.js';
 import { setSplits, SplitError } from '../src/domain/splits.js';
 import { stats } from '../src/domain/stats.js';
 import { budgetsForMonth, setBudget } from '../src/domain/budgets.js';
@@ -74,39 +73,6 @@ describe('règles de catégorisation', () => {
     createRule(db, { conditions: { libelle: { op: 'commence', valeur: 'PRLV SEPA NETFLIX' } }, actions: { categoryId: abonnements } });
     commitImport(db, [{ name: 'b.csv', content: csvBrut([tx('2026-08-05', 'PRLV SEPA NETFLIX INTERNATIONAL', -1399)]) }]);
     expect(db.prepare('SELECT category_id FROM "transaction"').pluck().get()).toBe(abonnements);
-  });
-});
-
-describe('catégorisation par LLM', () => {
-  it('masque numéros et références avant l’envoi', () => {
-    expect(maskForLlm('CARTE 30/11/26 SNCF CB*9211')).toBe('CARTE 30/11/26 SNCF CB*XXXX');
-    expect(maskForLlm('VIR SEPA FR7630004000031234567890143 REF 123456789')).toBe('VIR SEPA IBAN REF ######');
-  });
-
-  it('n’envoie que les libellés inconnus, une seule fois, et marque le résultat à vérifier', async () => {
-    const { db, cat, of } = setup([
-      tx('2026-07-01', 'PRLV SEPA FREE MOBILE', -1999),
-      tx('2026-08-01', 'PRLV SEPA FREE MOBILE', -1999),
-      tx('2026-07-10', 'VIR M DUPONT', -5000),
-      carte('2026-07-02', 'BOULANGERIE', -350, { cat: 'Boulangerie', parent: 'Alimentation' }),
-    ]);
-    const tel = cat('Abonnements', 'Téléphone');
-    const prompts: string[] = [];
-    const r = await suggestWithLlm(db, {
-      model: 'test',
-      classify: async (prompt) => {
-        prompts.push(prompt);
-        const lines = prompt.split('Libellés')[1].split('\n').filter((l) => /^\d+\t/.test(l));
-        return lines.map((l) => ({ libelle: Number(l.split('\t')[0]), categorie: l.includes('FREE') ? tel : null }));
-      },
-    });
-    expect(r).toMatchObject({ envoyes: 2, classes: 1, restants: 0 });
-    expect(prompts[0]).not.toContain('BOULANGERIE');
-    expect(prompts[0]).not.toContain('19,99');
-    expect(of('FREE MOBILE')).toMatchObject({ category_id: tel, category_source: 'llm' });
-    expect(of('DUPONT').category_id).toBeNull();
-    // Déjà demandés : rien n'est renvoyé.
-    expect(unknownLabels(db)).toHaveLength(0);
   });
 });
 

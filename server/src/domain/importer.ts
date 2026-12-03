@@ -211,7 +211,7 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
       });
     }
     reconcile(db);
-    // Catégories : règles, puis catégorie d'import, puis suggestions LLM déjà connues.
+    // Catégories : règles, puis catégorie d'import.
     categorize(db);
     return { batches, preview };
   });

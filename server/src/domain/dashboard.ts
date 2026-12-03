@@ -35,7 +35,7 @@ const TOP_CATEGORIES = 5;
 const NB_OPERATIONS = 5;
 
 export interface TodoItem {
-  kind: 'anomalies' | 'charges' | 'a_verifier' | 'detectees' | 'revenus_detectes';
+  kind: 'anomalies' | 'charges' | 'detectees' | 'revenus_detectes';
   nombre: number;
   titre: string;
   detail: string;
@@ -84,17 +84,6 @@ function todo(db: DB, ref: string): TodoItem[] {
       ecran: 'anomalies',
     });
   }
-
-  const aVerifier = db.prepare("SELECT COUNT(*) FROM \"transaction\" WHERE category_source = 'llm'").pluck().get() as number;
-  if (aVerifier)
-    items.push({
-      kind: 'a_verifier',
-      nombre: aVerifier,
-      titre: aVerifier > 1 ? 'Opérations à vérifier' : 'Opération à vérifier',
-      detail: 'Catégories proposées automatiquement, en attente de confirmation',
-      tone: 'brand',
-      ecran: 'categories',
-    });
 
   const detectees = detectRecurring(db);
   if (detectees.length)

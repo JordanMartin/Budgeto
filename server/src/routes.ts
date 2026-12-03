@@ -19,7 +19,7 @@ import {
   setPrice, updateInstrument,
 } from './domain/placements.js';
 import { dashboard } from './domain/dashboard.js';
-import { categorisationOverview, llmAvailable, suggestWithLlm, LlmError } from './domain/llm.js';
+import { categorisationOverview } from './domain/categorisation.js';
 import {
   createPersonne, deletePersonne, findPersonne, listPersonnes, personneExists, personneRefs, renamePersonne, setTitulaires, titulairesByAccount,
 } from './domain/personnes.js';
@@ -111,10 +111,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     /** Personnes du foyer, dans l'ordre de la configuration. */
     personnes: personneRefs(db),
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
-    aVerifier: db.prepare("SELECT COUNT(*) FROM \"transaction\" WHERE category_source = 'llm'").pluck().get(),
     /** Opérations marquées « à vérifier » à la main. */
     marquees: db.prepare('SELECT COUNT(*) FROM "transaction" WHERE a_verifier = 1').pluck().get(),
-    llm: llmAvailable(),
     charges: db.prepare('SELECT id, nom, actif, sens FROM recurring ORDER BY nom COLLATE NOCASE').all(),
     /** Date et heure (UTC) du dernier import non annulé, pour le rappel dans la navigation. */
     dernierImport: (db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE statut = 'imported'").pluck().get() as string | null) ?? null,
@@ -431,7 +429,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.post<{ Body: RuleInput }>('/api/rules', async (req, reply) => {
     const err = validateRule(req.body.conditions, req.body.actions);
     if (err) return reply.code(400).send({ error: err });
-    const id = createRule(db, { ...req.body, origine: req.body.origine === 'llm' ? 'llm' : req.body.origine === 'correction' ? 'correction' : 'manual' });
+    const id = createRule(db, { ...req.body, origine: req.body.origine === 'correction' ? 'correction' : 'manual' });
     return { id, ...categorize(db) };
   });
   app.patch<{ Params: { id: string }; Body: Partial<RuleInput> }>('/api/rules/:id', async (req, reply) => {
@@ -449,26 +447,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     return categorize(db);
   });
 
-  // ---------------------------------------------------------------- Catégorisation : libellés inconnus et LLM
+  // ---------------------------------------------------------------- Catégorisation : libellés sans catégorie
   app.get('/api/categorisation', async () => categorisationOverview(db));
-  app.post<{ Body: { limit?: number } }>('/api/categorisation/llm', async (req, reply) => {
-    try {
-      return await suggestWithLlm(db, { limit: req.body?.limit });
-    } catch (e) {
-      if (e instanceof LlmError) return reply.code(e.status).send({ error: e.message });
-      throw e;
-    }
-  });
-  /** Valide les suggestions du LLM pour un libellé : la catégorie devient une règle. */
-  app.post<{ Body: { libelle: string; category_id: number; op?: 'contient' | 'commence' | 'egal'; valeur?: string } }>('/api/categorisation/valider', async (req, reply) => {
-    const valeur = (req.body.valeur ?? suggestPattern(req.body.libelle ?? '')).trim();
-    const conditions = { libelle: { op: req.body.op ?? 'contient', valeur } };
-    const actions = { categoryId: Number(req.body.category_id) };
-    const err = validateRule(conditions, actions);
-    if (err) return reply.code(400).send({ error: err });
-    const id = createRule(db, { conditions, actions, origine: 'llm' });
-    return { id, ...categorize(db) };
-  });
 
   // ---------------------------------------------------------------- Statistiques
   app.get<{ Querystring: Record<string, string> }>('/api/stats', async (req, reply) => {

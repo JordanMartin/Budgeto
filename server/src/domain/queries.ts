@@ -27,7 +27,7 @@ export interface TxFilters {
   personnes?: (number | null)[];
   /** Charges fixes : transactions rattachées à l'une d'elles. */
   recurring?: number[];
-  /** Origine de la catégorie : manual, rule, import, llm, ou aucune (sans catégorie). */
+  /** Origine de la catégorie : manual, rule, import, ou aucune (sans catégorie). */
   sources?: string[];
   q?: string;
   /** Libellé affiché exact (perso, suggéré ou brut), sans tenir compte de la casse : les opérations d'un même commerçant. */

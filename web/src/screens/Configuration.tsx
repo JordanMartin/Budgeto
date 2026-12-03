@@ -80,7 +80,6 @@ function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbP
     { k: 'rule', label: 'par règle' },
     { k: 'import', label: 'reprise de l’import' },
     { k: 'manual', label: 'à la main' },
-    { k: 'llm', label: 'suggérées' },
   ];
   const plural = (v: number, one: string, many = one + 's') => `${v.toLocaleString('fr-FR')} ${v > 1 ? many : one}`;
   return (
@@ -101,9 +100,8 @@ function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbP
           <span className="config-card-facts">
             {plural(nbParents, 'catégorie')} · {plural(nbCategories - nbParents, 'sous-catégorie')} · {plural(rules.data?.length ?? 0, 'règle')}
           </span>
-          {n('llm') || n('aucune') ? (
+          {n('aucune') ? (
             <span className="config-card-todo">
-              {n('llm') ? <span className="bd-badge bd-badge-warning">{plural(n('llm'), 'suggestion')} à vérifier</span> : null}
               {n('aucune') ? <span className="bd-badge">{plural(n('aucune'), 'opération')} sans catégorie</span> : null}
             </span>
           ) : null}
