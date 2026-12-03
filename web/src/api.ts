@@ -40,6 +40,8 @@ export interface Meta {
   /** Transactions catégorisées par le LLM, à vérifier. */
   aVerifier: number;
   llm: boolean;
+  /** Charges fixes (V3), pour les rattachements. */
+  charges: { id: number; nom: string; actif: number }[];
 }
 
 export interface Tx {
@@ -71,4 +73,7 @@ export interface Tx {
   compte_nom: string;
   carte_last4: string | null;
   settlement_id: number | null;
+  recurring_id: number | null;
+  recurring_manuel: number;
+  charge_nom: string | null;
 }

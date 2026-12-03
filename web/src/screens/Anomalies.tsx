@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { api } from '../api';
 import { navigate, type ScreenProps } from '../App';
 import { Alert, Button, Panel, Segmented } from '../ds';
-import { formatCents, formatDate } from '../format';
+import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi } from '../hooks';
 import { ReleveDialog } from './Comptes';
 
 interface Anomaly {
   id: string;
-  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche';
+  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche' | 'charge_absente' | 'charge_montant';
   tone: 'danger' | 'warning' | 'success';
   date: string | null;
   data: any;
@@ -96,6 +96,28 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             {d.montant == null ? 'Saisissez son solde pour qu’il compte dans la vue 360.' : `Dernier relevé le ${formatDate(a.date)} : ${formatCents(d.montant)}.`}
           </Alert>
         );
+      case 'charge_absente':
+        return (
+          <Alert
+            key={a.id}
+            tone="warning"
+            title={`Charge fixe « ${d.nom} » absente en ${formatMonth(d.mois)}`}
+            action={<Button size="sm" onClick={() => navigate('transactions', { ...(d.accountId ? { accounts: String(d.accountId) } : {}), from: addDays(d.prevue, -20), to: addDays(d.prevue, 20), sens: 'debit' })}>Chercher l’opération</Button>}
+          >
+            Attendue le {formatDate(d.prevue)}{d.attendu != null ? ` pour ${formatCents(-d.attendu)}` : ''} : aucune opération ne correspond à son motif. Prélèvement rejeté, changement de libellé ou charge résiliée ?
+          </Alert>
+        );
+      case 'charge_montant':
+        return (
+          <Alert
+            key={a.id}
+            tone="warning"
+            title={`Montant changé pour « ${d.nom} »`}
+            action={<Button size="sm" onClick={() => navigate('charges', { mois: d.mois })}>Voir la charge</Button>}
+          >
+            {formatCents(-d.paye)} le {formatDate(d.transaction.date)} au lieu de {formatCents(-d.attendu)} attendus ({d.ecart > 0 ? '+' : '−'}{formatCents(Math.abs(d.ecart))}).
+          </Alert>
+        );
       case 'reglement_rapproche':
         return (
           <Alert key={a.id} tone="success" title={`Règlement carte … ${d.last4} du ${formatDate(a.date)} rapproché`}>
@@ -145,7 +167,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
       {data && open.length === 0 && filtre === 'ouvertes' ? (
         <Panel>
           <div className="empty">
-            <p>Tout est cohérent : soldes, règlements carte et transferts.</p>
+            <p>Tout est cohérent : soldes, règlements carte, transferts et charges fixes.</p>
             {success.length ? <Button onClick={() => setFiltre('toutes')}>Voir les rapprochements récents</Button> : null}
           </div>
         </Panel>
