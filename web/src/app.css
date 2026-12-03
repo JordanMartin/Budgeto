@@ -136,6 +136,26 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
 .chart-legend { gap: var(--space-4); }
 .swatch-line { display: inline-block; width: 12px; height: 2px; border-radius: 1px; flex: none; }
 .legend .swatch { display: inline-block; }
+/* Mise en avant d'une série : les autres s'estompent, la série gardée prend un filet d'encre (pas seulement la couleur). */
+.chart-mark { transition: opacity 120ms ease; }
+.chart-has-hl .chart-mark { opacity: 0.22; }
+.chart-has-hl .chart-mark.is-hl { opacity: 1; stroke: var(--ink); stroke-width: 1.5px; paint-order: stroke; }
+.chart-tip-row.is-hl .chart-tip-label { color: var(--ink); font-weight: 600; }
+.chart-tip-row.is-dim { opacity: 0.55; }
+.chart-tip-hint { padding-top: 4px; border-top: 1px solid var(--line); font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+.legend-interactive { gap: var(--space-1) var(--space-3); align-items: center; }
+.legend-interactive .legend-item { gap: 0; border-radius: var(--radius-sm); }
+.legend-interactive button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: var(--radius-sm); }
+.legend-swatch-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; }
+.legend-swatch-btn .swatch { width: 10px; height: 10px; }
+.legend-swatch-btn:hover { background: var(--surface-sunken); }
+.legend-label-btn { padding: 4px 6px 4px 2px; }
+.legend-label-btn:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.legend-item.is-hl .legend-label-btn { color: var(--ink); font-weight: 600; }
+.legend-item.is-off .legend-label-btn { color: var(--ink-faint); }
+.legend-interactive button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.legend-interactive .legend-reset { padding: 4px 8px; color: var(--brand); font-weight: 600; }
+.legend-interactive .legend-reset:hover { background: var(--surface-sunken); }
 .refetching { opacity: 0.6; transition: opacity 120ms; }
 
 /* Barres classées */
