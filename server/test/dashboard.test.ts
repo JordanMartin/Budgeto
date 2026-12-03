@@ -114,10 +114,14 @@ describe('tableau de bord', () => {
     expect(d.variation).toBe(before.variation! + 20000);
   });
 
-  it('propose les charges détectées et liste les dernières opérations', () => {
+  it('liste les opérations à vérifier et les dernières opérations', () => {
     const { db } = setup();
+    expect(dashboard(db, '2026-11', '2026-12-03').aVerifier).toEqual({ total: 0, operations: [] });
+    const id = db.prepare('SELECT id FROM "transaction" ORDER BY id LIMIT 1').pluck().get() as number;
+    db.prepare('UPDATE "transaction" SET a_verifier = 1 WHERE id = ?').run(id);
     const d = dashboard(db, '2026-11', '2026-12-03');
-    expect(d.aTraiter.find((t) => t.kind === 'detectees')?.nombre).toBeGreaterThan(0);
+    expect(d.aVerifier.total).toBe(1);
+    expect((d.aVerifier.operations[0] as { id: number }).id).toBe(id);
     expect(d.operations).toHaveLength(5);
     expect((d.operations[0] as { date_op: string }).date_op).toBe('2026-11-20');
   });

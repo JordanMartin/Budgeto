@@ -129,7 +129,7 @@ describe('revenus fixes', () => {
 
     const d = dashboard(db, '2026-11', REF);
     expect(d.balance.marge).toBe(b.marge);
-    expect(d.aTraiter.some((t) => t.kind === 'revenus_detectes')).toBe(true);
+    expect(detectRecurring(db, 'credit').length).toBeGreaterThan(0);
   });
 });
 

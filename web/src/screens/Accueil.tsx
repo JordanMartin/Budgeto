@@ -2,12 +2,13 @@ import { CategoryIcon } from '../icons';
 import { useUrlState } from '../history';
 import { useState } from 'react';
 import type { Tx } from '../api';
-import type { ScreenProps, Screen } from '../App';
+import type { ScreenProps } from '../App';
 import { navigate } from '../App';
 import { Alert, Badge, Button, Icon, Panel, Stat } from '../ds';
 import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi } from '../hooks';
 import { BalanceView, type MonthBalance } from './Balance';
+import { TransactionDrawer } from './TransactionDrawer';
 
 type Tone = 'neutral' | 'brand' | 'credit' | 'warning' | 'danger';
 
@@ -32,7 +33,7 @@ interface Dashboard {
     personnes: { personne: string | null; mois: number }[];
   };
   balance: MonthBalance;
-  aTraiter: { kind: string; nombre: number; titre: string; detail: string; tone: Tone; ecran: Screen }[];
+  aVerifier: { total: number; operations: Tx[] };
   patrimoine: { date: string; total: number; groupes: { groupe: 'courant' | 'epargne' | 'placement'; total: number }[]; enCours: number; variation: number | null; depuis: string };
   operations: Tx[];
 }
@@ -74,10 +75,11 @@ function ecart(total: number, moyenne: number | null): string {
   return (p > 0 ? '+' : '−') + Math.abs(p) + ' %';
 }
 
-export function Accueil({ params }: ScreenProps) {
+export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
   const [mois, setMois] = useState<string | null>(params.get('mois'));
   useUrlState('accueil', { mois });
-  const { data, error } = useApi<Dashboard>(`/api/dashboard${mois ? `?mois=${mois}` : ''}`);
+  const [ouverte, setOuverte] = useState<Tx | null>(null);
+  const { data, error, reload } = useApi<Dashboard>(`/api/dashboard${mois ? `?mois=${mois}` : ''}`);
   const shown = data?.mois ?? mois;
   const go = (n: number) => shown && setMois(shift(shown, n));
 
@@ -345,26 +347,33 @@ export function Accueil({ params }: ScreenProps) {
                 className="dash-o1"
                 icon="todo"
                 title="À traiter"
-                subtitle={data.aTraiter.length ? undefined : 'Rien en attente'}
+                subtitle={data.aVerifier.total ? `${data.aVerifier.total} transaction${data.aVerifier.total > 1 ? 's' : ''} à vérifier` : 'Rien en attente'}
                 flush
+                actions={data.aVerifier.total > data.aVerifier.operations.length ? <PanelLink label="Tout voir" onClick={() => navigate('transactions', { verifier: '1', accounts: 'tous' })} /> : undefined}
               >
-                {data.aTraiter.length ? (
+                {data.aVerifier.operations.length ? (
                   <ul className="dash-list">
-                    {data.aTraiter.map((a) => (
-                      <li key={a.kind}>
-                        <button type="button" className="dash-todo" onClick={() => navigate(a.ecran, a.kind === 'detectees' ? { voir: 'charges-detectees' } : a.kind === 'revenus_detectes' ? { voir: 'revenus-detectes' } : undefined)}>
-                          <span className={`dash-count dash-count-${a.tone}`}>{a.nombre}</span>
-                          <span className="dash-op-text">
-                            <b>{a.titre}</b>
-                            <span className="caption">{a.detail}</span>
-                          </span>
-                          <Icon name="next" className="muted" />
-                        </button>
-                      </li>
-                    ))}
+                    {data.aVerifier.operations.map((o) => {
+                      const cat = o.categorie_nom ? (o.categorie_parent_nom ? `${o.categorie_parent_nom} › ${o.categorie_nom}` : o.categorie_nom) : 'Sans catégorie';
+                      const where = o.carte_nom || (o.carte_last4 ? `Carte … ${o.carte_last4}` : o.compte_nom);
+                      return (
+                        <li key={o.id}>
+                          <button type="button" className="dash-op dash-op-btn" title="Ouvrir la transaction" onClick={() => setOuverte(o)}>
+                            <span className="caption dash-date">{formatDate(o.date_budget, true)}</span>
+                            <span className="dash-op-text">
+                              <b>{o.libelle_perso ?? o.libelle_suggere ?? o.libelle_brut}</b>
+                              <span className="caption">
+                                {cat} · {where}
+                              </span>
+                            </span>
+                            <span className={'bd-amount' + (o.montant > 0 ? ' bd-amount-credit' : '')}>{formatCents(o.montant, { signed: true })}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
-                  <p className="muted dash-empty">Anomalies, catégories et charges sont à jour.</p>
+                  <p className="muted dash-empty">Aucune transaction marquée « à vérifier ».</p>
                 )}
               </Panel>
 
@@ -435,6 +444,23 @@ export function Accueil({ params }: ScreenProps) {
             </div>
           </div>
         </>
+      ) : null}
+
+      {ouverte ? (
+        <TransactionDrawer
+          tx={ouverte}
+          meta={meta}
+          onClose={() => setOuverte(null)}
+          onSaved={() => {
+            setOuverte(null);
+            reload();
+            refreshMeta();
+          }}
+          onChanged={() => {
+            reload();
+            refreshMeta();
+          }}
+        />
       ) : null}
     </main>
   );

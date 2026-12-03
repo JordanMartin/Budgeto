@@ -2,8 +2,8 @@ import type { DB } from '../db.js';
 import { monthBalance } from './balance.js';
 import { budgetsForMonth } from './budgets.js';
 import { positionsValueAt, trackedAccountIds } from './placements.js';
-import { accounts360, anomalies, listTransactions, today } from './queries.js';
-import { detectRecurring, recurringOverview } from './recurring.js';
+import { accounts360, listTransactions, today } from './queries.js';
+import { recurringOverview } from './recurring.js';
 import { addMonths, monthEnd, REVENU_SQL, stats } from './stats.js';
 
 /**
@@ -33,81 +33,9 @@ export function monthProgress(mois: string, ref: string): number {
 
 const TOP_CATEGORIES = 5;
 const NB_OPERATIONS = 5;
-
-export interface TodoItem {
-  kind: 'anomalies' | 'charges' | 'detectees' | 'revenus_detectes';
-  nombre: number;
-  titre: string;
-  detail: string;
-  tone: 'warning' | 'brand' | 'danger';
-  ecran: 'anomalies' | 'budget' | 'categories';
-}
+const NB_A_VERIFIER = 6;
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
-
-function todo(db: DB, ref: string): TodoItem[] {
-  const items: TodoItem[] = [];
-  const list = anomalies(db, ref).filter((a) => a.tone !== 'success');
-
-  const autres = list.filter((a) => a.kind !== 'charge_absente' && a.kind !== 'charge_montant');
-  if (autres.length) {
-    const count = (k: string) => autres.filter((a) => a.kind === k).length;
-    const parts = [
-      [count('ecart_solde'), 'écart de solde', 'écarts de solde'],
-      [count('reglement_non_rapproche'), 'règlement carte non rapproché', 'règlements carte non rapprochés'],
-      [count('transfert_ambigu'), 'transfert à confirmer', 'transferts à confirmer'],
-      [count('releve_ancien'), 'relevé de plus de 3 mois', 'relevés de plus de 3 mois'],
-    ] as const;
-    items.push({
-      kind: 'anomalies',
-      nombre: autres.length,
-      titre: autres.length > 1 ? 'Anomalies' : 'Anomalie',
-      detail: parts.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many)).join(', '),
-      tone: autres.some((a) => a.tone === 'danger') ? 'danger' : 'warning',
-      ecran: 'anomalies',
-    });
-  }
-
-  const charges = list.filter((a) => a.kind === 'charge_absente' || a.kind === 'charge_montant');
-  if (charges.length) {
-    const noms = [...new Set(charges.map((a) => String(a.data.nom)))];
-    const absentes = charges.filter((a) => a.kind === 'charge_absente').length;
-    const revenus = charges.filter((a) => a.data.sens === 'credit').length;
-    const quoi = revenus === charges.length ? (charges.length > 1 ? 'Revenus' : 'Revenu') : revenus ? 'Charges et revenus' : charges.length > 1 ? 'Charges' : 'Charge';
-    const absent = revenus === charges.length ? (charges.length > 1 ? 'absents' : 'absent') : charges.length > 1 ? 'absentes' : 'absente';
-    items.push({
-      kind: 'charges',
-      nombre: charges.length,
-      titre: absentes === charges.length ? `${quoi} ${absent}` : `${quoi} à vérifier`,
-      detail: noms.slice(0, 3).join(', ') + (noms.length > 3 ? '…' : ''),
-      tone: 'warning',
-      ecran: 'anomalies',
-    });
-  }
-
-  const detectees = detectRecurring(db);
-  if (detectees.length)
-    items.push({
-      kind: 'detectees',
-      nombre: detectees.length,
-      titre: detectees.length > 1 ? 'Charges détectées' : 'Charge détectée',
-      detail: detectees.slice(0, 3).map((d) => d.nom).join(', ') + (detectees.length > 3 ? '…' : ''),
-      tone: 'brand',
-      ecran: 'budget',
-    });
-
-  const revenusDetectes = detectRecurring(db, 'credit');
-  if (revenusDetectes.length)
-    items.push({
-      kind: 'revenus_detectes',
-      nombre: revenusDetectes.length,
-      titre: revenusDetectes.length > 1 ? 'Revenus réguliers détectés' : 'Revenu régulier détecté',
-      detail: revenusDetectes.slice(0, 3).map((d) => d.nom).join(', ') + (revenusDetectes.length > 3 ? '…' : ''),
-      tone: 'brand',
-      ecran: 'budget',
-    });
-  return items;
-}
 
 /**
  * Patrimoine total à une date : dernier relevé connu de chaque compte actif à cette date. Un compte suivi
@@ -184,6 +112,8 @@ export function dashboard(db: DB, moisDemande?: string, ref = today()) {
   };
 
   const operations = listTransactions(db, { sort: 'date', dir: 'desc', page: 1, pageSize: NB_OPERATIONS }).rows;
+  // Opérations marquées « à vérifier », de tous types (un transfert peut l'être aussi).
+  const marquees = listTransactions(db, { aVerifier: true, types: ['normal', 'transfert_interne', 'reglement_carte'], sort: 'date', dir: 'desc', page: 1, pageSize: NB_A_VERIFIER });
 
   return {
     mois,
@@ -203,7 +133,7 @@ export function dashboard(db: DB, moisDemande?: string, ref = today()) {
     charges,
     /** Revenus fixes contre dépenses prévues (charges fixes + enveloppes), comme sur l'écran Budget. */
     balance: monthBalance(db, mois, ref),
-    aTraiter: todo(db, ref),
+    aVerifier: { total: marquees.total, operations: marquees.rows },
     patrimoine,
     operations,
   };
