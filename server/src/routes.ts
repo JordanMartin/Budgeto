@@ -464,6 +464,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       accounts: nums(req.query.accounts),
       categories: nums(req.query.categories),
       parent: req.query.parent ? Number(req.query.parent) : undefined,
+      q: req.query.q || undefined,
     });
   });
 

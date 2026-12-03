@@ -34,7 +34,7 @@ export interface TxFilters {
   serie?: boolean;
 }
 
-function ftsQuery(q: string): string {
+export function ftsQuery(q: string): string {
   // Chaque mot devient un préfixe ; les guillemets sont neutralisés.
   return q
     .split(/\s+/)

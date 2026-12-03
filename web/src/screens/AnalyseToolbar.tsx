@@ -261,7 +261,7 @@ function CategoryFilter({ meta, value, onChange }: { meta: Meta | null; value: n
   );
 }
 
-/** Recherche d'opérations : un bouton qui s'ouvre en champ ; « / » y amène depuis n'importe où sur la page. */
+/** Filtre texte des opérations comptées : un bouton qui s'ouvre en champ ; « / » y amène depuis n'importe où sur la page. */
 function SearchBox({ value, onChange }: { value: string; onChange: (q: string) => void }) {
   const [open, setOpen] = useState(!!value);
   const input = useRef<HTMLInputElement>(null);
@@ -281,8 +281,8 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
       <button
         type="button"
         className="an-search-btn"
-        title="Chercher une opération ( / )"
-        aria-label="Chercher une opération"
+        title="Filtrer les opérations par libellé ou note ( / )"
+        aria-label="Filtrer les opérations"
         onClick={() => {
           setOpen(true);
           setTimeout(() => input.current?.focus());
@@ -297,8 +297,8 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
       <input
         ref={input}
         value={value}
-        placeholder="Chercher une opération"
-        aria-label="Chercher une opération"
+        placeholder="Filtrer : libellé, note…"
+        aria-label="Filtrer les opérations"
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {

@@ -1,4 +1,5 @@
 import type { DB } from '../db.js';
+import { ftsQuery } from './queries.js';
 
 /**
  * Statistiques par période et par catégorie (V2), calculées sur la vue `ligne_budget` :
@@ -56,6 +57,8 @@ export interface StatsQuery {
   categories?: number[];
   /** Ancien paramètre : équivaut à categories = [parent]. */
   parent?: number;
+  /** Recherche plein texte (libellés, note) : seules les opérations qui correspondent sont comptées. */
+  q?: string;
 }
 
 export interface CategorySerie {
@@ -88,6 +91,11 @@ export function stats(db: DB, q: StatsQuery) {
     const marks = categories.map(() => '?').join(',');
     accountSql += ` AND (l.category_id IN (${marks}) OR c.parent_id IN (${marks}))`;
     params.push(...categories, ...categories);
+  }
+  const fts = q.q?.trim() ? ftsQuery(q.q) : '';
+  if (fts) {
+    accountSql += ' AND l.transaction_id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?)';
+    params.push(fts);
   }
   const base = `FROM ligne_budget l LEFT JOIN category c ON c.id = l.category_id
     WHERE l.date_budget BETWEEN ? AND ?${accountSql}`;
@@ -122,6 +130,10 @@ export function stats(db: DB, q: StatsQuery) {
     const marks = q.accounts.map(() => '?').join(',');
     linkAccounts = ` AND (o.account_id IN (${marks}) OR i.account_id IN (${marks}))`;
     linkParams.push(...q.accounts, ...q.accounts);
+  }
+  if (fts) {
+    linkAccounts += ' AND (o.id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?) OR i.id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?))';
+    linkParams.push(fts, fts);
   }
   for (const r of db
     .prepare(

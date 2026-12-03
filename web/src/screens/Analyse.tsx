@@ -1,7 +1,7 @@
 /**
  * Analyse : où part l'argent sur une période, mois par mois et poste par poste.
- * Une barre d'outils (période, sens, filtres, recherche), un récap avec la frise des mois,
- * une tuile par poste ; le détail (mois, poste, poste × mois, recherche) s'ouvre dans un panneau à droite.
+ * Une barre d'outils (période, sens, filtres, recherche qui filtre les opérations comptées), un récap avec la frise
+ * des mois, une tuile par poste ; le détail (mois, poste, poste × mois) s'ouvre dans un panneau à droite.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
@@ -45,7 +45,7 @@ function readVolet(p: URLSearchParams): Volet | null {
 }
 function writeVolet(v: Volet | null): string | undefined {
   const id = (x: number | null) => (x === null ? 'aucune' : String(x));
-  if (!v || v.kind === 'recherche') return undefined;
+  if (!v) return undefined;
   return v.kind === 'poste' ? `poste:${id(v.id)}` : v.kind === 'mois' ? `mois:${v.key}` : `case:${id(v.id)}:${v.key}`;
 }
 
@@ -84,7 +84,13 @@ export function Analyse({ meta, params }: ScreenProps) {
   const [version, setVersion] = useState(0);
 
   const { from, to } = periode;
-  const filters = { accounts: account, categories };
+  // La recherche filtre les opérations comptées partout (frise, totaux, tuiles, panneau), après la fin de la frappe.
+  const [search, setSearch] = useState(q.trim());
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  const filters = { accounts: account, categories, q: search };
   const raw = useApi<Stats>(`/api/stats?${qs({ from, to, ...filters })}&_v=${version}`);
   const { error, loading, reload } = raw;
   const prev = useApi<Stats>(reference === 'n1' ? `/api/stats?${qs({ from: minusYear(from), to: minusYear(to), ...filters })}&_v=${version}` : null);
@@ -98,15 +104,10 @@ export function Analyse({ meta, params }: ScreenProps) {
     [reference, prev.data, skipped],
   );
 
-  // La recherche ouvre son panneau ; l'effacer le referme.
-  useEffect(() => {
-    if (q.trim().length >= 2) setVolet({ kind: 'recherche' });
-    else setVolet((v) => (v?.kind === 'recherche' ? null : v));
-  }, [q]);
   // Le poste ouvert reste ouvert quand la période ou les filtres changent ; un mois précis n'a plus de sens sur une autre période.
   const keepPoste = () => setVolet((v) => (v?.kind === 'case' ? { kind: 'poste', id: v.id } : v?.kind === 'mois' ? null : v));
   // Changer de sens (dépenses / revenus) change de postes : le panneau se ferme.
-  const resetPanel = () => setVolet((v) => (v?.kind === 'recherche' ? v : null));
+  const resetPanel = () => setVolet(null);
 
   const keys = data?.mois ?? [];
   const focus = focusIndex(keys);
@@ -125,7 +126,7 @@ export function Analyse({ meta, params }: ScreenProps) {
   const totalList = list.reduce((s, c) => s + c.total, 0);
 
   const ctx: PanelContext | null = data
-    ? { meta, data, previous, reference, sens, list, from: skipped && data.mois[0] ? data.mois[0] : from, to, account, categories, q, version }
+    ? { meta, data, previous, reference, sens, list, from: skipped && data.mois[0] ? data.mois[0] : from, to, account, categories, q: search, version }
     : null;
   // Un mois venu d'un lien peut ne pas exister sur la période affichée : on retombe sur le poste.
   const shown: Volet | null =
@@ -164,7 +165,7 @@ export function Analyse({ meta, params }: ScreenProps) {
                   {categories.length ? 'Détail des catégories filtrées' : sens === 'depenses' ? 'Postes de dépense' : 'Sources de revenus'}
                 </h2>
                 <span className="caption an-section-hint">
-                  {focus >= 0 && unit === 'mois' ? `La colonne foncée est ${keyLabel(keys[focus], true).toLowerCase()}, le pointillé la moyenne.` : 'Le pointillé est la moyenne.'} Un clic ouvre le détail.
+                  {focus >= 0 && unit === 'mois' ? `La colonne foncée est ${keyLabel(keys[focus], true).toLowerCase()}, le pointillé la moyenne.` : 'Le pointillé est la moyenne.'}
                 </span>
                 <span className="an-spacer" />
                 <Segmented
@@ -259,7 +260,7 @@ export function Analyse({ meta, params }: ScreenProps) {
           {shown && ctx ? (
             <>
               <div className="an-panel-scrim" onClick={() => setVolet(null)} />
-              <AnalysePanel ctx={ctx} volet={shown} go={setVolet} onClose={() => (shown.kind === 'recherche' ? setQ('') : setVolet(null))} onOpen={setEditTx} />
+              <AnalysePanel ctx={ctx} volet={shown} go={setVolet} onClose={() => setVolet(null)} onOpen={setEditTx} />
             </>
           ) : null}
         </div>

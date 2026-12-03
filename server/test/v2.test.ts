@@ -138,6 +138,13 @@ describe('découpage', () => {
     setSplits(db, amazon, []);
     expect(listTransactions(db, { categories: [livres] }).total).toBe(1);
   });
+
+  it('la recherche ne compte que les opérations qui correspondent', () => {
+    const { db } = setup([carte('2026-07-02', 'AMAZON', -10000), carte('2026-07-05', 'FNAC', -2000)]);
+    expect(stats(db, { from: '2026-07', to: '2026-07' }).total.depenses).toBe(12000);
+    expect(stats(db, { from: '2026-07', to: '2026-07', q: 'amaz' }).total.depenses).toBe(10000);
+    expect(stats(db, { from: '2026-07', to: '2026-07', q: 'introuvable' }).total.depenses).toBe(0);
+  });
 });
 
 describe('statistiques et budgets', () => {

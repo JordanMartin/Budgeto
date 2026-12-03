@@ -1,5 +1,5 @@
 /**
- * Panneau latéral de l'Analyse : un mois, un poste, un poste sur un mois, ou une recherche.
+ * Panneau latéral de l'Analyse : un mois, un poste, ou un poste sur un mois.
  * On y lit les opérations sans quitter la page ; un clic sur une opération l'ouvre pour la corriger.
  */
 import { useEffect, useState, type ReactNode } from 'react';
@@ -17,8 +17,7 @@ import {
 export type Volet =
   | { kind: 'mois'; key: string }
   | { kind: 'poste'; id: number | null }
-  | { kind: 'case'; id: number | null; key: string }
-  | { kind: 'recherche' };
+  | { kind: 'case'; id: number | null; key: string };
 
 export interface PanelContext {
   meta: Meta | null;
@@ -49,6 +48,7 @@ function txParams(ctx: PanelContext, id: number | null | undefined, from: string
     from,
     to,
     accounts: ctx.account,
+    q: ctx.q.trim(),
     sens: ctx.sens === 'depenses' ? 'debit' : 'credit',
     ...(id === undefined ? { categories: ctx.categories } : id === null ? { sources: 'aucune', categories: ctx.categories } : { categories: [id] }),
     ...extra,
@@ -68,7 +68,7 @@ function clipRange(ctx: PanelContext, k: string): [string, string] {
  */
 function usePosteSerie(ctx: PanelContext, id: number | null): { serie: CategorySerie | undefined; loading: boolean } {
   const inList = ctx.list.find((c) => c.id === id);
-  const own = useApi<Stats>(!inList && id !== null ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, categories: [id] })}&_v=${ctx.version}` : null);
+  const own = useApi<Stats>(!inList && id !== null ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null);
   if (inList) return { serie: inList, loading: false };
   const parts = own.data ? own.data[ctx.sens] : [];
   // Les clés de la réponse peuvent commencer avant celles de l'écran (premiers mois vides retirés) : on aligne sur la fin.
@@ -245,7 +245,7 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
   const keys = ctx.data.mois;
   const hasChildren = id !== null && !!ctx.meta?.categories.some((c) => c.parent_id === id);
   const sub = useApi<Stats>(
-    hasChildren && serie ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, categories: [id] })}&_v=${ctx.version}` : null,
+    hasChildren && serie ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null,
   );
   if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">{loading ? 'Chargement…' : 'Ce poste n’a rien sur la période.'}</p></Shell>;
   const total = ctx.list.reduce((s, c) => s + c.total, 0);
@@ -433,43 +433,6 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
   );
 }
 
-// ---------------------------------------------------------------- Recherche sur la période
-function SearchPanel({ ctx, onClose, onOpen }: { ctx: PanelContext; onClose: () => void; onOpen: (t: Tx) => void }) {
-  const params = { from: firstDay(ctx.from), to: endDay(ctx.to), accounts: ctx.account, categories: ctx.categories, q: ctx.q.trim() };
-  const { data, error, loading } = useTx(ctx, { ...params, pageSize: 50 });
-  return (
-    <Shell
-      title={`Recherche « ${ctx.q.trim()} »`}
-      sub={
-        data ? (
-          <>
-            {data.total} opération{data.total > 1 ? 's' : ''} sur la période
-            {data.totaux.depenses ? ` · ${euros(data.totaux.depenses)} de dépenses` : ''}
-            {data.totaux.revenus ? ` · ${euros(data.totaux.revenus)} de revenus` : ''}
-          </>
-        ) : loading ? (
-          'Recherche…'
-        ) : null
-      }
-      onClose={onClose}
-    >
-      {error ? <Alert tone="danger" title="Recherche impossible">{error}</Alert> : null}
-      {data && !data.rows.length ? <p className="caption">Aucune opération ne correspond sur cette période.</p> : null}
-      {data && data.rows.length ? (
-        <>
-          <TxRows rows={data.rows} showCategory onOpen={onOpen} />
-          <div className="an-more">
-            <span className="caption">{data.rows.length < data.total ? `${data.rows.length} premières sur ${data.total}` : ''}</span>
-            <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm" onClick={() => openTransactions(params)}>
-              <ExternalLink size={14} aria-hidden="true" /> Transactions
-            </button>
-          </div>
-        </>
-      ) : null}
-    </Shell>
-  );
-}
-
 export function AnalysePanel({ ctx, volet, go, onClose, onOpen }: { ctx: PanelContext; volet: Volet; go: (v: Volet) => void; onClose: () => void; onOpen: (t: Tx) => void }) {
   switch (volet.kind) {
     case 'mois':
@@ -478,7 +441,5 @@ export function AnalysePanel({ ctx, volet, go, onClose, onOpen }: { ctx: PanelCo
       return <PostePanel key={String(volet.id)} ctx={ctx} id={volet.id} go={go} onClose={onClose} onOpen={onOpen} />;
     case 'case':
       return <CasePanel key={`${volet.id}-${volet.key}`} ctx={ctx} id={volet.id} k={volet.key} go={go} onClose={onClose} onOpen={onOpen} />;
-    case 'recherche':
-      return <SearchPanel ctx={ctx} onClose={onClose} onOpen={onOpen} />;
   }
 }
