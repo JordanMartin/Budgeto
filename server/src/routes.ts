@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { DB } from './db.js';
 import { cancelImport, commitImport, ImportError, previewImport, type UploadedFile } from './domain/importer.js';
 import { reconcile } from './domain/reconcile.js';
+import { recomputeBalances } from './domain/soldes.js';
 import { buildDiagnostic } from './domain/diagnostic.js';
 import { accounts360, anomalies, exportTransactionsCsv, groupTransactions, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
@@ -182,10 +183,12 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(req.body.date ?? '')) return reply.code(400).send({ error: 'Date invalide.' });
     db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, ?, ?, 'manual')
       ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`).run(Number(req.params.id), req.body.date, montant);
+    recomputeBalances(db);
     return { ok: true };
   });
   app.delete<{ Params: { id: string; sid: string } }>('/api/accounts/:id/balances/:sid', async (req) => {
     db.prepare("DELETE FROM balance_snapshot WHERE id = ? AND account_id = ? AND source = 'manual'").run(Number(req.params.sid), Number(req.params.id));
+    recomputeBalances(db);
     return { ok: true };
   });
   app.get('/api/overview', async () => accounts360(db));

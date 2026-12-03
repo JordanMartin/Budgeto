@@ -4,6 +4,7 @@ import { detectFormat } from './formats.js';
 import { categorize } from './rules.js';
 import { ensureCategory } from './categories.js';
 import { reconcile } from './reconcile.js';
+import { recomputeBalances } from './soldes.js';
 
 export interface UploadedFile {
   name: string;
@@ -254,6 +255,7 @@ export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]
       });
     }
     reconcile(db);
+    recomputeBalances(db);
     // Catégories : règles, puis catégorie d'import.
     categorize(db);
     return { batches, preview };
@@ -275,5 +277,6 @@ export function cancelImport(db: DB, batchId: number): void {
     db.prepare('DELETE FROM balance_snapshot WHERE import_batch_id = ?').run(batchId);
     db.prepare("UPDATE import_batch SET statut = 'cancelled' WHERE id = ?").run(batchId);
     reconcile(db);
+    recomputeBalances(db);
   })();
 }

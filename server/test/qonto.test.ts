@@ -128,3 +128,25 @@ describe('import Qonto', () => {
     expect(types.every((t) => t === 'normal')).toBe(true);
   });
 });
+
+describe('solde d’un compte sans solde dans ses fichiers', () => {
+  it('part du solde saisi à la main et suit les imports', async () => {
+    const { recomputeBalances } = await import('../src/domain/soldes.js');
+    const { accounts360 } = await import('../src/domain/queries.js');
+    const db = memoryDb();
+    const acc = createAccount(db, { nom: 'Pro' });
+    commitImport(db, [{ name: 'q.csv', content: EN, accountId: acc }]);
+    // Saisie du solde au 02/12 (fin de journée) : 1 000 €.
+    db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-12-02', 100000, 'manual')").run(acc);
+    recomputeBalances(db);
+    const snaps = db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date').all(acc);
+    expect(snaps).toEqual([
+      { date: '2026-12-01', montant: 100000 + 4290, source: 'computed' },
+      { date: '2026-12-02', montant: 100000, source: 'manual' },
+      { date: '2026-12-03', montant: 100000 - 6120, source: 'computed' },
+      { date: '2026-12-04', montant: 100000 - 6120 - 900, source: 'computed' },
+    ]);
+    const item = accounts360(db, '2026-12-05').groupes.flatMap((g) => g.comptes).find((c) => c.id === acc)!;
+    expect(item.solde).toBe(100000 - 6120 - 900);
+  });
+});
