@@ -7,6 +7,7 @@ import { CategoryField, CategoryPicker } from '../CategoryPicker';
 import { Alert, Amount, Badge, Button, CategoryTag, Field, Panel, SelectField, Stat } from '../ds';
 import { formatCents, formatDate, parseCents } from '../format';
 import { useApi } from '../hooks';
+import { Modal, OptionalLinks } from '../Modal';
 
 type Op = 'contient' | 'commence' | 'egal';
 interface Rule {
@@ -310,7 +311,16 @@ function LabelRow({ g, meta, action, onDone, suggested }: { g: LabelGroup; meta:
   );
 }
 
-/** Formulaire d'une règle, avec le nombre de transactions concernées avant d'enregistrer. */
+type RuleOption = 'sens' | 'montant' | 'compte' | 'priorite' | 'nom';
+const RULE_OPTIONS: { key: RuleOption; label: string }[] = [
+  { key: 'sens', label: 'Sens' },
+  { key: 'montant', label: 'Montant' },
+  { key: 'compte', label: 'Compte' },
+  { key: 'priorite', label: 'Priorité' },
+  { key: 'nom', label: 'Nom' },
+];
+
+/** Formulaire d'une règle (fenêtre modale), avec le nombre de transactions concernées avant d'enregistrer. */
 function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; meta: ScreenProps['meta']; onCancel: () => void; onSaved: () => void }) {
   const c = rule.conditions ?? {};
   const [nom, setNom] = useState(rule.nom ?? '');
@@ -325,6 +335,14 @@ function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; me
   const [actif, setActif] = useState(rule.actif ?? true);
   const [preview, setPreview] = useState<{ total: number; manuelles: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Critères facultatifs : repliés derrière un lien « + … » tant qu'ils sont vides.
+  const [opened, setOpened] = useState<Set<RuleOption>>(() => {
+    const v: Record<RuleOption, boolean> = {
+      sens: !!c.sens, montant: c.montantMin != null || c.montantMax != null, compte: c.accountId != null, priorite: !!rule.priorite, nom: !!rule.nom,
+    };
+    return new Set((Object.keys(v) as RuleOption[]).filter((k) => v[k]));
+  });
+  const shown = (k: RuleOption) => opened.has(k);
 
   const conditions = () => {
     const out: Rule['conditions'] = {};
@@ -362,40 +380,53 @@ function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; me
 
   const accounts = meta?.accounts.filter((a) => a.nature === 'imported') ?? [];
   return (
-    <Panel title={rule.id ? 'Modifier la règle' : 'Nouvelle règle'}>
+    <Modal title={rule.id ? 'Modifier la règle' : 'Nouvelle règle'} subtitle={rule.id ? undefined : 'Reconnaît des transactions par leur libellé brut et leur donne une catégorie.'} onClose={onCancel}>
       <div className="stack">
         <div className="form-grid">
           <SelectField label="Libellé brut" options={LABEL_OPS} value={op} onChange={(e) => setOp(e.target.value as Op)} />
-          <Field label="Motif" className="span-2" value={valeur} onChange={(e) => setValeur(e.target.value)} placeholder="CARREFOUR" hint="Sans casse ni accents." />
+          <Field label="Motif" value={valeur} onChange={(e) => setValeur(e.target.value)} placeholder="CARREFOUR" hint="Sans casse ni accents." />
           <CategoryField label="Catégorie" meta={meta} emptyLabel={null} placeholder="Choisir…" value={category} onChange={setCategory} />
         </div>
-        <div className="form-grid">
-          <SelectField label="Sens" options={[{ value: '', label: 'Débit ou crédit' }, { value: 'debit', label: 'Débit' }, { value: 'credit', label: 'Crédit' }]} value={sens} onChange={(e) => setSens(e.target.value)} />
-          <Field label="Montant minimum" amount inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} placeholder="—" />
-          <Field label="Montant maximum" amount inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} placeholder="—" />
-          <SelectField label="Compte" options={[{ value: '', label: 'Tous les comptes' }, ...accounts.map((a) => ({ value: String(a.id), label: a.nom }))]} value={accountId} onChange={(e) => setAccountId(e.target.value)} />
-          <Field label="Priorité" type="number" value={priorite} onChange={(e) => setPriorite(e.target.value)} hint="La plus haute passe d'abord." />
-          <Field label="Nom (facultatif)" value={nom} onChange={(e) => setNom(e.target.value)} />
-        </div>
-        <label className="row">
-          <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} /> Règle active
-        </label>
+        {RULE_OPTIONS.some((o) => shown(o.key)) ? (
+          <div className="form-grid">
+            {shown('sens') ? (
+              <SelectField label="Sens" options={[{ value: '', label: 'Débit ou crédit' }, { value: 'debit', label: 'Débit' }, { value: 'credit', label: 'Crédit' }]} value={sens} onChange={(e) => setSens(e.target.value)} />
+            ) : null}
+            {shown('montant') ? (
+              <>
+                <Field label="Montant minimum" amount inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} placeholder="—" />
+                <Field label="Montant maximum" amount inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} placeholder="—" />
+              </>
+            ) : null}
+            {shown('compte') ? (
+              <SelectField label="Compte" options={[{ value: '', label: 'Tous les comptes' }, ...accounts.map((a) => ({ value: String(a.id), label: a.nom }))]} value={accountId} onChange={(e) => setAccountId(e.target.value)} />
+            ) : null}
+            {shown('priorite') ? <Field label="Priorité" type="number" value={priorite} onChange={(e) => setPriorite(e.target.value)} hint="La plus haute passe d'abord." /> : null}
+            {shown('nom') ? <Field label="Nom" value={nom} onChange={(e) => setNom(e.target.value)} hint="Affiché au-dessus du motif." /> : null}
+          </div>
+        ) : null}
+        <OptionalLinks options={RULE_OPTIONS.filter((o) => !shown(o.key))} onReveal={(k) => setOpened((o) => new Set([...o, k]))} />
+        {rule.id ? (
+          <label className="row">
+            <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} /> Règle active
+          </label>
+        ) : null}
         {preview ? (
-          <p className="muted">
+          <p className="muted" style={{ margin: 0 }}>
             S'applique à {preview.total} transaction{preview.total > 1 ? 's' : ''}
             {preview.manuelles ? `, dont ${preview.manuelles} catégorisée${preview.manuelles > 1 ? 's' : ''} à la main qui ne changeront pas` : ''}.
           </p>
         ) : null}
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <Alert tone="danger" title="Règle non enregistrée">{error}</Alert> : null}
         <div className="row row-end">
           <Button variant="quiet" onClick={onCancel}>
             Annuler
           </Button>
           <Button variant="primary" disabled={!category} onClick={save}>
-            Enregistrer la règle
+            {rule.id ? 'Enregistrer la règle' : 'Créer la règle'}
           </Button>
         </div>
       </div>
-    </Panel>
+    </Modal>
   );
 }
