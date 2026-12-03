@@ -9,12 +9,13 @@ import { ChevronRight, ZoomIn } from 'lucide-react';
 import { qs, type Tx } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
-import { Alert, Segmented } from '../ds';
+import { Alert, PersonTag, Segmented } from '../ds';
 import { useApi } from '../hooks';
+import { foyerOf } from '../personnes';
 import { AnalysePanel, type PanelContext, type Volet } from './AnalysePanel';
 import {
   avg, Delta, endDay, firstDay, minusYear, trimLeading, euros, focusIndex, isPartial, keyLabel, MiniBars, referenceAt, tickLabels,
-  type CategorySerie, type Reference, type Sens, type Stats,
+  type Alimentation, type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
 import { AnalyseToolbar, presetPeriode, type Periode, type Preset } from './AnalyseToolbar';
 import { TransactionDrawer } from './TransactionDrawer';
@@ -25,7 +26,7 @@ export type { CategorySerie } from './AnalyseParts';
 type Tri = 'montant' | 'ecart' | 'nom';
 
 // ---------------------------------------------------------------- État dans l'URL
-// #/analyse?periode=12m (ou du=AAAA-MM&au=AAAA-MM)&sens=revenus&ref=n1&comptes=1,2&categories=3&tri=nom&q=…&volet=poste:12
+// #/analyse?periode=12m (ou du=AAAA-MM&au=AAAA-MM)&sens=revenus&ref=n1&comptes=1,2&personnes=4,aucune&categories=3&tri=nom&q=…&volet=poste:12
 const PRESETS: Preset[] = ['mois', 'mois-1', '6m', '12m', 'annee', 'annee-1', 'tout'];
 const MONTH = /^\d{4}-\d{2}$/;
 const idOf = (s: string) => (s === 'aucune' ? null : Number(s));
@@ -55,6 +56,7 @@ export function Analyse({ meta, params }: ScreenProps) {
   const [reference, setReference] = useState<Reference>(() => (params.get('ref') === 'n1' ? 'n1' : 'moy'));
   const [sens, setSens] = useState<Sens>(() => (params.get('sens') === 'revenus' ? 'revenus' : 'depenses'));
   const [account, setAccount] = useState(() => params.get('comptes') ?? '');
+  const [personnes, setPersonnes] = useState<string[]>(() => (params.get('personnes') ?? '').split(',').filter(Boolean));
   const [categories, setCategories] = useState<number[]>(() => (params.get('categories') ?? '').split(',').filter(Boolean).map(Number));
   const [q, setQ] = useState(() => params.get('q') ?? '');
   const [tri, setTri] = useState<Tri>(() => (['ecart', 'nom'].includes(params.get('tri') ?? '') ? (params.get('tri') as Tri) : 'montant'));
@@ -72,6 +74,7 @@ export function Analyse({ meta, params }: ScreenProps) {
     if (sens !== 'depenses') p.set('sens', sens);
     if (reference !== 'moy') p.set('ref', reference);
     if (account) p.set('comptes', account);
+    if (personnes.length) p.set('personnes', personnes.join(','));
     if (categories.length) p.set('categories', categories.join(','));
     if (tri !== 'montant') p.set('tri', tri);
     if (q.trim()) p.set('q', q);
@@ -80,7 +83,7 @@ export function Analyse({ meta, params }: ScreenProps) {
     const query = p.toString();
     const hash = `#/analyse${query ? '?' + query : ''}`;
     if (window.location.hash !== hash) history.replaceState(null, '', hash);
-  }, [periode, sens, reference, account, categories, tri, q, volet]);
+  }, [periode, sens, reference, account, personnes, categories, tri, q, volet]);
   const [editTx, setEditTx] = useState<Tx | null>(null);
   const [version, setVersion] = useState(0);
 
@@ -91,7 +94,7 @@ export function Analyse({ meta, params }: ScreenProps) {
     const t = setTimeout(() => setSearch(q.trim()), 300);
     return () => clearTimeout(t);
   }, [q]);
-  const filters = { accounts: account, categories, q: search };
+  const filters = { accounts: account, personnes, categories, q: search };
   // Une nouvelle recherche ouvre à droite la liste des opérations trouvées ; l'effacer la referme.
   useEffect(() => {
     if (search.length >= 2) setVolet({ kind: 'recherche' });
@@ -99,6 +102,9 @@ export function Analyse({ meta, params }: ScreenProps) {
   }, [search]);
   const raw = useApi<Stats>(`/api/stats?${qs({ from, to, ...filters })}&_v=${version}`);
   const { error, loading, reload } = raw;
+  // Qui alimente les comptes partagés : en revenus, sans filtre de personne (il répartit justement par personne).
+  const foyer = foyerOf(meta);
+  const alim = useApi<Alimentation[]>(sens === 'revenus' && foyer.length > 1 && !personnes.length ? `/api/alimentation?${qs({ from, to, accounts: account })}&_v=${version}` : null);
   const prev = useApi<Stats>(reference === 'n1' ? `/api/stats?${qs({ from: minusYear(from), to: minusYear(to), ...filters })}&_v=${version}` : null);
   // Les mois d'avant le premier relevé importé ne comptent pas (ni dans la frise, ni dans les moyennes).
   const trimmed = useMemo(() => (raw.data ? trimLeading(raw.data) : null), [raw.data]);
@@ -132,7 +138,7 @@ export function Analyse({ meta, params }: ScreenProps) {
   const totalList = list.reduce((s, c) => s + c.total, 0);
 
   const ctx: PanelContext | null = data
-    ? { meta, data, previous, reference, sens, list, from: skipped && data.mois[0] ? data.mois[0] : from, to, account, categories, q: search, version }
+    ? { meta, data, previous, reference, sens, list, from: skipped && data.mois[0] ? data.mois[0] : from, to, account, personnes, categories, q: search, version }
     : null;
   // Un mois venu d'un lien peut ne pas exister sur la période affichée : on retombe sur le poste.
   const shown: Volet | null =
@@ -152,6 +158,8 @@ export function Analyse({ meta, params }: ScreenProps) {
         onSens={(s) => (setSens(s), resetPanel())}
         account={account}
         onAccount={(a) => (setAccount(a), keepPoste())}
+        personnes={personnes}
+        onPersonnes={(p) => (setPersonnes(p), keepPoste())}
         categories={categories}
         onCategories={(c) => setCategories(c)}
         q={q}
@@ -168,6 +176,10 @@ export function Analyse({ meta, params }: ScreenProps) {
               <button type="button" className="link-btn caption an-matches-open" onClick={() => setVolet({ kind: 'recherche' })}>
                 Voir les opérations trouvées pour « {search} »
               </button>
+            ) : null}
+
+            {!personnes.length && foyer.length > 1 ? (
+              <PersonTiles data={data} sens={sens} keys={keys} focus={unit === 'mois' ? focus : undefined} unit={unit} onPick={(id) => (setPersonnes([id === null ? 'aucune' : String(id)]), keepPoste())} />
             ) : null}
 
             <section className="an-section" aria-labelledby="an-postes">
@@ -248,37 +260,8 @@ export function Analyse({ meta, params }: ScreenProps) {
               )}
             </section>
 
-            {sens === 'revenus' && data.contributions.length ? (
-              <section className="an-section" aria-labelledby="an-contrib">
-                <div className="an-section-head">
-                  <h2 className="an-section-title" id="an-contrib">
-                    Contributions au compte joint
-                  </h2>
-                  <span className="caption an-section-hint">Par contributeur. Un clic ouvre ses virements.</span>
-                </div>
-                <div className="an-tiles">
-                  {data.contributions.map((c) => (
-                    <Tile
-                      key={c.contributeur}
-                      title={c.contributeur}
-                      total={c.total}
-                      perUnit={`${euros(avg(c.mois))} / ${unit}`}
-                      values={c.mois}
-                      keys={keys}
-                      focus={unit === 'mois' ? focus : undefined}
-                      onOpen={() =>
-                        navigate('transactions', {
-                          types: 'contribution',
-                          contributeur: c.contributeur,
-                          from: firstDay(from),
-                          to: endDay(to),
-                          ...(account ? { accounts: account } : {}),
-                        })
-                      }
-                    />
-                  ))}
-                </div>
-              </section>
+            {sens === 'revenus' && alim.data?.length ? (
+              <AlimentationSection comptes={alim.data} foyer={foyer} onPick={(id) => (setPersonnes([id === null ? 'aucune' : String(id)]), keepPoste())} />
             ) : null}
           </div>
 
@@ -306,6 +289,90 @@ export function Analyse({ meta, params }: ScreenProps) {
         />
       ) : null}
     </main>
+  );
+}
+
+/** Une tuile par personne (et une pour les opérations partagées) : un clic filtre l'écran sur elle. */
+function PersonTiles({ data, sens, keys, focus, unit, onPick }: { data: Stats; sens: Sens; keys: string[]; focus?: number; unit: string; onPick: (id: number | null) => void }) {
+  const rows = data.personnes.filter((p) => p[sens].total > 0);
+  if (rows.length < 2) return null;
+  const total = rows.reduce((s, p) => s + p[sens].total, 0);
+  const order = data.personnes.filter((p) => p.id !== null).map((p) => p.id);
+  return (
+    <section className="an-section" aria-labelledby="an-personnes">
+      <div className="an-section-head">
+        <h2 className="an-section-title" id="an-personnes">Par personne</h2>
+        <span className="caption an-section-hint">Un clic filtre l’écran sur la personne.</span>
+      </div>
+      <div className="an-tiles">
+        {rows.map((p) => {
+          const serie = p[sens];
+          const complete = serie.mois.filter((_, i) => !isPartial(keys[i]));
+          return (
+            <Tile
+              key={String(p.id)}
+              title={p.id === null ? 'Partagées' : p.nom}
+              icon={<PersonTag name={p.id === null ? null : p.nom} index={Math.max(0, order.indexOf(p.id))} label="" />}
+              none={p.id === null}
+              share={total ? Math.round((serie.total / total) * 100) : 0}
+              total={serie.total}
+              perUnit={`${euros(avg(complete.length ? complete : serie.mois))} / ${unit}`}
+              values={serie.mois}
+              keys={keys}
+              focus={focus}
+              onOpen={() => onPick(p.id)}
+            />
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** Pour chaque compte partagé, ce que chaque personne y a versé sur la période (virements et autres entrées). */
+function AlimentationSection({ comptes, foyer, onPick }: { comptes: Alimentation[]; foyer: { id: number; nom: string }[]; onPick: (id: number | null) => void }) {
+  return (
+    <section className="an-section" aria-labelledby="an-alim">
+      <div className="an-section-head">
+        <h2 className="an-section-title" id="an-alim">Qui alimente les comptes partagés</h2>
+        <span className="caption an-section-hint">Entrées d’argent par personne, d’après le compte d’origine des virements.</span>
+      </div>
+      <div className="an-tiles">
+        {comptes.map((c) => (
+          <article key={c.compte.id} className="an-tile an-tile-static">
+            <header className="an-tile-head">
+              <span className="an-tile-title"><span className="an-tile-name">{c.compte.nom}</span></span>
+              <span className="caption">{c.titulaires.join(' et ')}</span>
+            </header>
+            <div className="an-tile-amount">
+              <span className="an-tile-total">{euros(c.total)}</span>
+              <span className="caption">reçus sur la période</span>
+            </div>
+            <div className="alim-rows">
+              {c.entrees.map((e) => {
+                const i = foyer.findIndex((p) => p.id === e.personne);
+                const share = c.total ? Math.round((e.total / c.total) * 100) : 0;
+                return (
+                  <div key={String(e.personne)} className="alim-row">
+                    <button type="button" className="link-btn" onClick={() => onPick(e.personne)} aria-label={`Filtrer sur ${e.nom}`}>
+                      <PersonTag name={e.personne === null ? null : e.nom} index={Math.max(0, i)} label={e.personne === null ? e.nom : undefined} />
+                    </button>
+                    <span className="bd-amount">{euros(e.total)} <span className="caption">{share} %</span></span>
+                    <span className="alim-bar" aria-hidden="true">
+                      <span style={{ width: `${share}%`, ['--p' as string]: e.personne === null ? 'var(--ink-faint)' : `var(--chart-${[2, 3, 4, 6][Math.max(0, i) % 4]})` }} />
+                    </span>
+                    <span className="caption" style={{ gridColumn: '1 / -1' }}>
+                      {e.nb} entrée{e.nb > 1 ? 's' : ''}
+                      {e.internes && e.externes ? ` · ${euros(e.internes)} depuis un compte suivi, ${euros(e.externes)} d’ailleurs` : e.internes ? ' · depuis un compte suivi' : ''}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 

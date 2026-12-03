@@ -63,7 +63,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             key={a.id}
             tone="danger"
             title={`Écart de solde sur le ${d.compte.toLowerCase().replace(/^compte /, 'compte ')} au ${formatDate(d.date)}`}
-            action={<Button size="sm" onClick={() => navigate('transactions', { accounts: String(d.accountId), from: addDays(d.date, -10), to: d.date, types: 'normal,contribution,transfert_interne,reglement_carte' })}>Voir les opérations</Button>}
+            action={<Button size="sm" onClick={() => navigate('transactions', { accounts: String(d.accountId), from: addDays(d.date, -10), to: d.date, types: 'normal,transfert_interne,reglement_carte' })}>Voir les opérations</Button>}
           >
             Solde recalculé : {formatCents(d.calcule)}. Bourso indique {formatCents(d.attendu)}, soit {formatCents(Math.abs(d.ecart))} d’écart. Une opération manque peut-être dans l’export.
           </Alert>

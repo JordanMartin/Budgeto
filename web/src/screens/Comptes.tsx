@@ -4,7 +4,6 @@ import type { ScreenProps } from '../App';
 import { AccountGroup, Alert, Amount, Button, Field, Panel, SelectField, type AccountItem, type RowMenuItem } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
-import { personnesOf } from '../personnes';
 import { AccountDialog, ComptesReglages, NEW_EXTERNAL, type Account } from './ComptesReglages';
 import { ActifDialog, ActifsDialog, CoursDialog, LigneDialog, LiquiditesDialog, PositionsDialog, type InstrumentRow, type Ligne, type PlacementsOverview } from './Positions';
 
@@ -24,7 +23,7 @@ interface Overview {
     groupe: 'courant' | 'epargne' | 'placement';
     total: number;
     comptes: {
-      id: number; nom: string; nature: string; institution: string | null; proprietaire: string | null; solde: number; date: string | null; manuel: boolean;
+      id: number; nom: string; nature: string; institution: string | null; titulaires: string[]; solde: number; date: string | null; manuel: boolean;
       ancien: boolean; enCours: number; positions: number | null; cartes: { id: number; nom: string; last4: string; enCours: number }[];
     }[];
   }[];
@@ -115,7 +114,7 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
           : [c.institution || 'BoursoBank', c.cartes.length ? 'carte' + (c.cartes.length > 1 ? 's ' : ' ') + c.cartes.map((k) => '… ' + k.last4).join(' et ') : null]
               .filter(Boolean)
               .join(' · '),
-        c.proprietaire,
+        c.titulaires.join(' et '),
       ]
         .filter(Boolean)
         .join(' · '),

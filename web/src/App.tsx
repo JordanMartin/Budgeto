@@ -134,7 +134,7 @@ export function App() {
       { label: 'Catégories et icônes', href: '#/categories?voir=categories' },
     ] },
     { id: 'configuration', label: 'Configuration', icon: 'settings', subs: [
-      { label: 'Foyer et contributions', href: '#/configuration?voir=foyer' },
+      { label: 'Foyer', href: '#/configuration?voir=foyer' },
       { label: 'Sécurité', href: '#/configuration?voir=securite' },
     ] },
   ];

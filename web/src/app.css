@@ -791,3 +791,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 /* Liste longue dépliée dans un panneau : défile sur place, l'en-tête du tableau reste visible. */
 .scroll-panel { max-height: 440px; overflow: auto; }
 .scroll-panel thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+/* Tuile d'information (compte partagé) : pas de clic sur la tuile elle-même. */
+.an-tile.an-tile-static { cursor: default; }
+.an-tile.an-tile-static:hover { border-color: var(--line); box-shadow: none; }
+.alim-row .link-btn { padding: 0; text-align: left; }

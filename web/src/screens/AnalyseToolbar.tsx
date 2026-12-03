@@ -5,6 +5,7 @@ import type { Meta } from '../api';
 import { CategoryChecklist } from '../CategoryPicker';
 import { Segmented } from '../ds';
 import { useDismiss } from '../hooks';
+import { foyerOf } from '../personnes';
 import { addMonths, monthsBetween, monthShort, ym, type Reference, type Sens } from './AnalyseParts';
 
 export type Preset = 'mois' | 'mois-1' | '6m' | '12m' | 'annee' | 'annee-1' | 'tout' | 'perso';
@@ -229,6 +230,54 @@ function AccountFilter({ meta, value, onChange }: { meta: Meta | null; value: st
   );
 }
 
+/** Personnes retenues : identifiants, « aucune » = opérations partagées. Masqué tant que le foyer compte moins de 2 personnes. */
+function PersonFilter({ meta, value, onChange }: { meta: Meta | null; value: string[]; onChange: (v: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useDismiss(open, () => setOpen(false));
+  const foyer = foyerOf(meta);
+  if (foyer.length < 2 && !value.length) return null;
+  const options = [...foyer.map((p) => ({ value: String(p.id), label: p.nom })), { value: 'aucune', label: 'Partagées' }];
+  const chosen = options.filter((o) => value.includes(o.value));
+  const toggle = (v: string) => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
+  const label = chosen.length === 0 ? null : chosen.map((o) => o.label).join(', ');
+  return (
+    <div className="pop-anchor" ref={ref}>
+      <button type="button" className={label ? 'bd-chip bd-chip-active' : 'bd-chip'} aria-expanded={open} onClick={() => setOpen(!open)}>
+        {label ? (
+          <>
+            Personne : <b>{label}</b>
+          </>
+        ) : (
+          'Toutes les personnes'
+        )}
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {label ? (
+        <button type="button" className="an-chip-x" aria-label="Retirer le filtre de personnes" onClick={() => onChange([])}>
+          <X size={12} />
+        </button>
+      ) : null}
+      {open ? (
+        <div className="popover popover-right" role="dialog" aria-label="Personnes">
+          <div className="check-list">
+            <label>
+              <input type="checkbox" checked={value.length === 0} onChange={() => onChange([])} />
+              Toutes les personnes
+            </label>
+            {options.map((o) => (
+              <label key={o.value}>
+                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} />
+                {o.label}
+              </label>
+            ))}
+          </div>
+          <p className="caption">Carte : son porteur. Virement reçu : le titulaire du compte d’origine. Sinon le titulaire du compte, ou partagée.</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function CategoryFilter({ meta, value, onChange }: { meta: Meta | null; value: number[]; onChange: (v: number[]) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
@@ -327,6 +376,8 @@ export function AnalyseToolbar(props: {
   onSens: (s: Sens) => void;
   account: string;
   onAccount: (a: string) => void;
+  personnes: string[];
+  onPersonnes: (p: string[]) => void;
   categories: number[];
   onCategories: (c: number[]) => void;
   q: string;
@@ -348,6 +399,7 @@ export function AnalyseToolbar(props: {
         />
         <span className="an-spacer" />
         <AccountFilter meta={props.meta} value={props.account} onChange={props.onAccount} />
+        <PersonFilter meta={props.meta} value={props.personnes} onChange={props.onPersonnes} />
         <CategoryFilter meta={props.meta} value={props.categories} onChange={props.onCategories} />
         <SearchBox value={props.q} onChange={props.onQ} />
       </div>
