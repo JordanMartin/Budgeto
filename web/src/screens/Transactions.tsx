@@ -193,7 +193,8 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
   const overview = useApi<{ groupes: { comptes: { id: number; nom: string; nature: string; solde: number; date: string | null; enCours: number }[] }[] }>('/api/overview');
 
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setF((x) => ({ ...x, [k]: v }));
-  const accounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif) ?? [];
+  // Comptes d'un autre membre qui ne partagent que leurs totaux : pas d'opérations à lister.
+  const accounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif && a.acces !== 1) ?? [];
   const balances = new Map((overview.data?.groupes.flatMap((g) => g.comptes) ?? []).map((c) => [c.id, c]));
   // Sélection : un clic ajoute ou retire le compte ; « Tous les comptes » vide la sélection.
   const toggleAccount = (id: number) => set('accounts', f.accounts.includes(id) ? f.accounts.filter((x) => x !== id) : [...f.accounts, id]);
@@ -267,11 +268,17 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [page, pages, selected]);
 
+  const totauxSeuls = (meta?.accounts ?? []).filter((x) => x.acces === 1 && !x.non_suivi).length;
   return (
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Transactions</h1>
+          {totauxSeuls ? (
+            <p className="page-sub">
+              {totauxSeuls} compte{totauxSeuls > 1 ? 's' : ''} d’un autre membre ne partage{totauxSeuls > 1 ? 'nt' : ''} que ses totaux : leurs opérations ne sont pas listées.
+            </p>
+          ) : null}
         </div>
       </header>
 

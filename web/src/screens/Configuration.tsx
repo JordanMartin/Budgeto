@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import { api, type Moi } from '../api';
 import type { ScreenProps } from '../App';
-import { Alert, Badge, Button, Field, Icon, Panel, PersonTag, SelectField } from '../ds';
+import { Alert, Badge, Button, Field, Icon, Panel, PersonTag, Segmented, SelectField } from '../ds';
 import { ChevronRight } from 'lucide-react';
 import { formatDate, todayIso } from '../format';
 import { useApi } from '../hooks';
@@ -60,7 +60,7 @@ export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: Sc
             <p className="muted" style={{ margin: 0 }}>Chaque personne du foyer peut avoir sa propre connexion. Elle voit ses opérations en vue Moi, et tout le foyer en vue Foyer.</p>
           </div>
         </header>
-        <Membres moi={moi} personnes={personnes.data ?? []} onChange={() => (refresh(), refreshMoi())} />
+        <Membres moi={moi} personnes={personnes.data ?? []} organisation={meta?.organisation ?? 'commun'} onChange={() => (refresh(), refreshMoi())} />
       </section>
 
       <section id="categories" className="stack-lg" aria-labelledby="titre-categories">
@@ -92,7 +92,7 @@ function restant(utc: string) {
   return h >= 1 ? `${h} h` : `${Math.max(1, Math.round(ms / 60000))} min`;
 }
 
-function Membres({ moi, personnes, onChange }: { moi: Moi | null; personnes: Personne[]; onChange: () => void }) {
+function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; personnes: Personne[]; organisation: 'commun' | 'separe'; onChange: () => void }) {
   const membres = useApi<{ moi: number; gestion: number; membres: Membre[] }>(`/api/foyer/membres?n=${personnes.length}`);
   const [lien, setLien] = useState<{ nom: string; lien: string; expires_at: string } | null>(null);
   const [copie, setCopie] = useState(false);
@@ -188,6 +188,31 @@ function Membres({ moi, personnes, onChange }: { moi: Moi | null; personnes: Per
           );
         })}
         {!membres.data?.membres.length ? <span className="muted">Ajoutez d’abord les personnes du foyer ci-dessus.</span> : null}
+        {(membres.data?.membres.length ?? 0) > 1 ? (
+          <div className="foyer-orga" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+            <div className="stack" style={{ gap: 2, minWidth: 0, flex: '1 1 260px' }}>
+              <b>Organisation du foyer</b>
+              <span className="caption">
+                {organisation === 'separe'
+                  ? 'Un nouveau compte personnel ne partage que ses totaux (solde et montants par catégorie). Chaque titulaire peut le changer compte par compte.'
+                  : 'Un nouveau compte est visible en entier par tout le foyer. Chaque titulaire peut le changer compte par compte.'}
+              </span>
+            </div>
+            {gestion ? (
+              <Segmented
+                label="Organisation du foyer"
+                value={organisation}
+                onChange={(o) => run(() => api('/api/foyer/organisation', { method: 'PUT', body: { organisation: o } }))}
+                options={[
+                  { value: 'commun', label: 'Tout en commun' },
+                  { value: 'separe', label: 'Chacun ses comptes' },
+                ]}
+              />
+            ) : (
+              <Badge>{organisation === 'separe' ? 'Chacun ses comptes' : 'Tout en commun'}</Badge>
+            )}
+          </div>
+        ) : null}
         {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
       </div>
       {lien ? (

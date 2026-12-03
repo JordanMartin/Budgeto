@@ -835,3 +835,10 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .membre-line { flex-wrap: wrap; gap: 8px; }
 .dash-shared { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
 .dash-shared .dash-wealth-foot { border-top: 0; padding-top: 0; }
+.vis-pick { display: grid; gap: 6px; }
+.vis-opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); cursor: pointer; }
+.vis-opt.is-on { border-color: var(--brand); background: var(--brand-soft); }
+.vis-opt[aria-disabled="true"] { cursor: default; opacity: 0.7; }
+.vis-opt input { margin-top: 3px; accent-color: var(--brand); }
+.vis-opt > span { display: flex; flex-direction: column; }
+.foyer-orga { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }

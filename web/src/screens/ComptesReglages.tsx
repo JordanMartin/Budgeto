@@ -16,7 +16,17 @@ export interface Account {
   titulaires: number[];
   /** Compte non suivi : compte d'un proche, seulement reconnu dans les libellés de virement. */
   non_suivi: number;
+  /** Ce que voient les membres du foyer qui n'en sont pas titulaires. */
+  visibilite?: 'tout' | 'totaux' | 'prive';
+  /** Accès de l'utilisateur connecté : 2 = tout, 1 = totaux seulement. */
+  acces?: number;
 }
+
+export const VISIBILITES = [
+  { value: 'tout', label: 'Tout', hint: 'Solde, totaux et chaque opération' },
+  { value: 'totaux', label: 'Totaux seulement', hint: 'Solde et montants par catégorie, sans le détail des opérations' },
+  { value: 'prive', label: 'Privé', hint: 'Absent de la vue Foyer des autres membres' },
+] as const;
 interface Card { id: number; nom: string; last4: string; porteur_id: number | null; numero_masque: string; account_id: number; compte_nom: string; motif_reglement: string | null; date_fin: string | null; derniere_operation: string | null; modes: { id: number; mode: string; date_effet: string }[] }
 
 const TYPES = [
@@ -115,7 +125,7 @@ export function ComptesReglages({ accounts, meta, onEditAccount, onChange, versi
   );
 }
 
-export function AccountDialog({ account, meta, onClose, onSaved }: { account: Partial<Account>; meta: Meta | null; onClose: () => void; onSaved: () => void }) {
+export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: { account: Partial<Account>; meta: Meta | null; onClose: () => void; onSaved: () => void; moiPersonne?: number | null }) {
   const [a, setA] = useState(account);
   const { error, run } = useSave(onSaved);
   const set = (k: keyof Account, v: unknown) => setA((x) => ({ ...x, [k]: v }));
@@ -124,6 +134,11 @@ export function AccountDialog({ account, meta, onClose, onSaved }: { account: Pa
   const nonSuivi = !!a.non_suivi;
   const foyer = foyerOf(meta);
   const titulaires = a.titulaires ?? [];
+  // Visibilité : réglée par les titulaires (par tous tant que le compte n'en a pas), utile dès deux personnes.
+  const initiaux = account.titulaires ?? [];
+  const peutRegler = !initiaux.length || (moiPersonne != null && initiaux.includes(moiPersonne));
+  const defautVisibilite = meta?.organisation === 'separe' ? 'totaux' : 'tout';
+  const visibilite = a.visibilite ?? (isNew ? defautVisibilite : 'tout');
   // Porteurs des cartes de ce compte (compte importé) : modifiables ici.
   const cards = (meta?.cards ?? []).filter((c) => c.account_id === a.id && !c.date_fin);
   const [porteurs, setPorteurs] = useState<Record<number, string>>(() => Object.fromEntries(cards.map((c) => [c.id, c.porteur_id != null ? String(c.porteur_id) : ''])));
@@ -135,8 +150,9 @@ export function AccountDialog({ account, meta, onClose, onSaved }: { account: Pa
             nom: a.nom, type: a.type, institution: a.institution, iban: a.iban, motif_libelle: a.motif_libelle, titulaires,
             groupe_360: a.groupe_360, actif: a.actif ?? 1, icone: a.icone || null,
           };
-      if (isNew) await api('/api/accounts', { body: { ...body, nature: 'external', non_suivi: nonSuivi } });
-      else await api(`/api/accounts/${a.id}`, { method: 'PATCH', body });
+      const withVis = !nonSuivi && foyer.length > 1 && peutRegler ? { ...body, visibilite } : body;
+      if (isNew) await api('/api/accounts', { body: { ...withVis, nature: 'external', non_suivi: nonSuivi } });
+      else await api(`/api/accounts/${a.id}`, { method: 'PATCH', body: withVis });
       for (const c of cards) {
         const v = porteurs[c.id] ?? '';
         if (v !== (c.porteur_id != null ? String(c.porteur_id) : '')) await api(`/api/cards/${c.id}`, { method: 'PATCH', body: { porteur_id: v ? Number(v) : null } });
@@ -174,6 +190,29 @@ export function AccountDialog({ account, meta, onClose, onSaved }: { account: Pa
           ) : null}
         </div>
         <TitulairesField foyer={foyer} value={titulaires} onChange={(v) => set('titulaires', v)} nonSuivi={nonSuivi} />
+        {!nonSuivi && foyer.length > 1 ? (
+          <div className="stack" style={{ gap: 6 }}>
+            <span className="bd-field-label">Ce que voient les autres membres du foyer</span>
+            <div className="vis-pick" role="radiogroup" aria-label="Visibilité du compte">
+              {VISIBILITES.map((v) => (
+                <label key={v.value} className={'vis-opt' + (visibilite === v.value ? ' is-on' : '')} aria-disabled={!peutRegler}>
+                  <input type="radio" name="visibilite" value={v.value} checked={visibilite === v.value} disabled={!peutRegler} onChange={() => set('visibilite', v.value)} />
+                  <span>
+                    <b>{v.label}</b>
+                    <span className="caption">{v.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <span className="caption">
+              {peutRegler
+                ? titulaires.length > 1
+                  ? 'Les titulaires voient toujours tout ; ce réglage vaut pour les autres membres.'
+                  : 'Les titulaires du compte le voient toujours en entier.'
+                : 'Seuls les titulaires du compte règlent sa visibilité.'}
+            </span>
+          </div>
+        ) : null}
         {cards.length && foyer.length ? (
           <div className="stack" style={{ gap: 6 }}>
             <span className="bd-field-label">Cartes de ce compte</span>

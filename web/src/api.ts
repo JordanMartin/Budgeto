@@ -49,6 +49,10 @@ export interface Meta {
     titulaires: number[];
     /** Compte non suivi : compte d'un proche, reconnu seulement dans les libellés de virement. */
     non_suivi: number;
+    /** Ce que voient les membres non titulaires : tout, totaux ou prive. */
+    visibilite: 'tout' | 'totaux' | 'prive';
+    /** Accès de l'utilisateur connecté : 2 = tout, 1 = totaux seulement. */
+    acces: number;
   }[];
   cards: { id: number; nom: string; last4: string; account_id: number; date_fin: string | null; porteur_id: number | null }[];
   categories: { id: number; parent_id: number | null; nom: string; couleur: string | null; icone: string | null }[];
@@ -61,6 +65,8 @@ export interface Meta {
   charges: { id: number; nom: string; actif: number; sens?: 'debit' | 'credit' }[];
   /** Dernier import (« AAAA-MM-JJ HH:MM:SS », UTC), null avant le premier. */
   dernierImport: string | null;
+  /** Organisation du foyer : « commun » (tout en commun) ou « separe » (chacun ses comptes). */
+  organisation: 'commun' | 'separe';
 }
 
 export interface Tx {

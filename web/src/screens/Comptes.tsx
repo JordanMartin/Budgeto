@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useUrlState } from '../history';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
-import { AccountGroup, Alert, Amount, Button, Field, Panel, SelectField, type AccountItem, type RowMenuItem } from '../ds';
+import { AccountGroup, Alert, Amount, Badge, Button, Field, Panel, SelectField, type AccountItem, type RowMenuItem } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { AccountDialog, ComptesReglages, NEW_EXTERNAL, type Account } from './ComptesReglages';
@@ -32,7 +32,7 @@ interface Overview {
 
 const TITLES = { courant: 'Disponible', epargne: 'Épargne réglementée', placement: 'Placements' };
 
-export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
+export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
   const { data, reload } = useApi<Overview>('/api/overview');
   const accounts = useApi<Account[]>('/api/accounts');
   // Compte en cours de modification (ou nouveau compte externe) : une seule fenêtre à la fois.
@@ -105,6 +105,17 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
           modifier(c.id),
         ]
       : [modifier(c.id)];
+  const info = (id: number) => accounts.data?.find((x) => x.id === id);
+  const multi = (meta?.personnes.length ?? 0) > 1;
+  // Visibilité : « totaux seulement » pour le compte d'un autre membre ; ce que les autres voient de ses propres comptes.
+  const visBadge = (id: number) => {
+    const a = info(id);
+    if (!multi || !a) return null;
+    if (a.acces === 1) return <Badge tone="warning">Totaux seulement</Badge>;
+    if (a.visibilite === 'totaux') return <Badge>Totaux partagés</Badge>;
+    if (a.visibilite === 'prive') return <Badge>Privé</Badge>;
+    return null;
+  };
   const items = (g: (typeof groups)[number]): AccountItem[] =>
     g.comptes.map((c) => ({
       id: c.id,
@@ -128,7 +139,9 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
       stale: c.ancien,
       staleLabel: c.positions != null ? (c.date ? 'Cours du ' + formatDate(c.date) : 'Cours à saisir') : undefined,
       pendingCents: c.enCours,
-      menu: menuOf(c),
+      action: visBadge(c.id),
+      // Compte d'un autre membre vu en totaux : ni modification ni saisie.
+      menu: info(c.id)?.acces === 1 ? [] : menuOf(c),
     }));
 
   const empty = groups.every((g) => g.comptes.length === 0);
@@ -267,6 +280,7 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
           key={editAccount.id ?? 'nouveau'}
           account={editAccount}
           meta={meta}
+          moiPersonne={moi?.personne_id}
           onClose={() => setEditAccount(null)}
           onSaved={() => {
             setEditAccount(null);
