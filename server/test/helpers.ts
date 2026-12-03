@@ -49,16 +49,32 @@ export function memoryDb(): DB {
   return openDb(':memory:');
 }
 
-export function createAccount(db: DB, a: { numero?: string; nom: string; nature?: 'imported' | 'external'; groupe?: string; proprietaire?: string; iban?: string; motif?: string; type?: string }): number {
-  return Number(
-    db
-      .prepare('INSERT INTO account (nature, type, nom, numero, groupe_360, proprietaire, iban, motif_libelle, institution) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(a.nature ?? 'imported', a.type ?? 'courant', a.nom, a.numero ?? null, a.groupe ?? 'courant', a.proprietaire ?? null, a.iban ?? null, a.motif ?? null, 'BoursoBank').lastInsertRowid,
-  );
+/** Personne du foyer (créée si besoin) : son identifiant. */
+export function personneId(db: DB, nom: string): number {
+  const id = db.prepare('SELECT id FROM personne WHERE nom = ?').pluck().get(nom) as number | undefined;
+  return id ?? Number(db.prepare('INSERT INTO personne (nom, ordre) VALUES (?, (SELECT COALESCE(MAX(ordre), 0) + 1 FROM personne))').run(nom).lastInsertRowid);
 }
 
-export function createCard(db: DB, accountId: number, numero: string, mode: 'deferred' | 'immediate' = 'deferred'): number {
-  const id = Number(db.prepare('INSERT INTO card (account_id, last4, numero_masque, nom) VALUES (?, ?, ?, ?)').run(accountId, numero.slice(-4), numero, 'Carte ' + numero.slice(-4)).lastInsertRowid);
+export function createAccount(
+  db: DB,
+  a: { numero?: string; nom: string; nature?: 'imported' | 'external'; groupe?: string; titulaires?: string[]; iban?: string; motif?: string; type?: string; nonSuivi?: boolean },
+): number {
+  const id = Number(
+    db
+      .prepare('INSERT INTO account (nature, type, nom, numero, groupe_360, iban, motif_libelle, institution, non_suivi, actif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(a.nature ?? 'imported', a.type ?? 'courant', a.nom, a.numero ?? null, a.groupe ?? 'courant', a.iban ?? null, a.motif ?? null, 'BoursoBank', a.nonSuivi ? 1 : 0, a.nonSuivi ? 0 : 1)
+      .lastInsertRowid,
+  );
+  for (const t of a.titulaires ?? []) db.prepare('INSERT INTO account_titulaire (account_id, personne_id) VALUES (?, ?)').run(id, personneId(db, t));
+  return id;
+}
+
+export function createCard(db: DB, accountId: number, numero: string, mode: 'deferred' | 'immediate' = 'deferred', porteur?: string): number {
+  const id = Number(
+    db
+      .prepare('INSERT INTO card (account_id, last4, numero_masque, nom, porteur_id) VALUES (?, ?, ?, ?, ?)')
+      .run(accountId, numero.slice(-4), numero, 'Carte ' + numero.slice(-4), porteur ? personneId(db, porteur) : null).lastInsertRowid,
+  );
   db.prepare('INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(id, mode, '1900-01-01');
   return id;
 }

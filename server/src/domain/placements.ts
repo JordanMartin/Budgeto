@@ -1,5 +1,6 @@
 import type { DB } from '../db.js';
 import { addDays, today } from './queries.js';
+import { titulaireNames } from './personnes.js';
 
 /**
  * Placements : quantité détenue de chaque actif (action, ETF, fonds, crypto, obligation…) sur un compte,
@@ -54,7 +55,7 @@ export interface AccountPositions {
   nom: string;
   type: string;
   institution: string | null;
-  proprietaire: string | null;
+  titulaires: string[];
   groupe: string;
   lignes: PositionLine[];
   liquidites: number;
@@ -71,7 +72,7 @@ function instrumentsById(db: DB): Map<number, Instrument> {
 }
 
 export function accountPositions(db: DB, accountId: number, ref = today()): AccountPositions | null {
-  const a = db.prepare('SELECT id, nom, type, institution, proprietaire, groupe_360, liquidites, liquidites_date FROM account WHERE id = ?').get(accountId) as
+  const a = db.prepare('SELECT id, nom, type, institution, groupe_360, liquidites, liquidites_date FROM account WHERE id = ?').get(accountId) as
     | Record<string, any>
     | undefined;
   if (!a) return null;
@@ -104,7 +105,7 @@ export function accountPositions(db: DB, accountId: number, ref = today()): Acco
     nom: a.nom,
     type: a.type,
     institution: a.institution,
-    proprietaire: a.proprietaire,
+    titulaires: titulaireNames(db).get(a.id) ?? [],
     groupe: a.groupe_360,
     lignes,
     liquidites,

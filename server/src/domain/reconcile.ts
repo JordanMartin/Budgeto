@@ -2,7 +2,7 @@ import type { DB } from '../db.js';
 import { addDays } from './queries.js';
 import { matchRecurring } from './recurring.js';
 import { matchSettlements, pairTransfers, settlementLast4, type CardOp } from './matching.js';
-import { COMMUN, contributionAuto } from './personnes.js';
+import { personneOf, titulairesByAccount } from './personnes.js';
 
 interface TxRow {
   id: number;
@@ -17,20 +17,23 @@ interface TxRow {
 /**
  * Recalcule les types automatiques de toutes les transactions (idempotent) :
  * règlements carte et leur rapprochement, intérêts, transferts internes (comptes suivis
- * puis comptes externes), contributions. Les types fixés à la main et les paires
- * confirmées par l'utilisateur sont conservés.
+ * puis comptes externes), virements venant d'un compte non suivi, puis la personne de chaque opération.
+ * Les types et personnes fixés à la main et les paires confirmées par l'utilisateur sont conservés.
  */
 export function reconcile(db: DB): void {
   db.transaction(() => {
     db.exec(`DELETE FROM settlement; UPDATE "transaction" SET settlement_id = NULL;
       DELETE FROM transfer_link WHERE confirme = 0;
-      UPDATE "transaction" SET type = 'normal', sous_type = NULL, contributeur = NULL WHERE type_manuel = 0;`);
+      UPDATE "transaction" SET type = 'normal', sous_type = NULL WHERE type_manuel = 0;`);
 
     const all = db.prepare('SELECT id, account_id, card_id, date_op, montant, libelle_brut, type_manuel FROM "transaction"').all() as TxRow[];
-    const setType = db.prepare('UPDATE "transaction" SET type = ?, sous_type = ?, contributeur = ? WHERE id = ? AND type_manuel = 0');
+    const setTypeStmt = db.prepare('UPDATE "transaction" SET type = ?, sous_type = ? WHERE id = ? AND type_manuel = 0');
+    const setType = (type: string, sousType: string | null, id: number) => setTypeStmt.run(type, sousType, id);
+    // Compte d'où vient l'argent d'un virement reçu : sert à rattacher l'opération à une personne.
+    const origine = new Map<number, number>();
 
     // 1. Intérêts des livrets : revenu d'épargne.
-    for (const t of all) if (!t.card_id && /INTER\.?\s*BRUTS/i.test(t.libelle_brut)) setType.run('normal', 'interet', null, t.id);
+    for (const t of all) if (!t.card_id && /INTER\.?\s*BRUTS/i.test(t.libelle_brut)) setType('normal', 'interet', t.id);
 
     // 2. Règlements carte.
     // Les cartes en service passent avant les cartes expirées : une carte renouvelée garde souvent
@@ -60,7 +63,7 @@ export function reconcile(db: DB): void {
               .find(Boolean)
           : undefined);
       if (!card) continue;
-      if (t.type_manuel === 0) setType.run('reglement_carte', null, null, t.id);
+      if (t.type_manuel === 0) setType('reglement_carte', null, t.id);
       neutral.add(t.id);
       settlementLines.set(card.id, [...(settlementLines.get(card.id) ?? []), { id: t.id, dateOp: t.date_op, montant: t.montant }]);
     }
@@ -78,22 +81,14 @@ export function reconcile(db: DB): void {
     }
 
     // 3. Transferts confirmés à la main.
-    const accounts = db.prepare('SELECT id, nature, iban, motif_libelle, proprietaire FROM account').all() as {
-      id: number; nature: string; iban: string | null; motif_libelle: string | null; proprietaire: string | null;
+    const accounts = db.prepare('SELECT id, nature, iban, motif_libelle, non_suivi FROM account').all() as {
+      id: number; nature: string; iban: string | null; motif_libelle: string | null; non_suivi: number;
     }[];
-    const owner = new Map(accounts.map((a) => [a.id, a.proprietaire]));
-    const auto = contributionAuto(db);
     const byId = new Map(all.map((t) => [t.id, t]));
     const applyPair = (outId: number, inId: number) => {
-      const o = byId.get(outId)!;
-      const i = byId.get(inId)!;
-      setType.run('transfert_interne', null, null, outId);
-      // Règle automatique (désactivable dans la configuration) : un virement d'un compte personnel vers
-      // un compte commun est aussi une contribution du propriétaire du compte source. L'inverse n'en est pas une.
-      const from = owner.get(o.account_id);
-      const to = owner.get(i.account_id);
-      if (auto && from && from !== COMMUN && to === COMMUN) setType.run('contribution', null, from, inId);
-      else setType.run('transfert_interne', null, null, inId);
+      setType('transfert_interne', null, outId);
+      setType('transfert_interne', null, inId);
+      origine.set(inId, byId.get(outId)!.account_id);
       neutral.add(outId);
       neutral.add(inId);
     };
@@ -101,10 +96,10 @@ export function reconcile(db: DB): void {
       tx_out_id: number; tx_in_id: number | null; external_account_id: number | null;
     }[];
     for (const l of confirmed) {
-      if (l.tx_in_id) applyPair(l.tx_out_id, l.tx_in_id);
+      if (l.tx_in_id && byId.has(l.tx_out_id) && byId.has(l.tx_in_id)) applyPair(l.tx_out_id, l.tx_in_id);
       else {
         const t = byId.get(l.tx_out_id);
-        if (t) setType.run('transfert_interne', t.montant < 0 ? 'epargne' : 'rachat', null, t.id);
+        if (t) setType('transfert_interne', t.montant < 0 ? 'epargne' : 'rachat', t.id);
         neutral.add(l.tx_out_id);
       }
     }
@@ -120,35 +115,31 @@ export function reconcile(db: DB): void {
     }
 
     // 5. Vers ou depuis un compte externe : IBAN ou motif de libellé.
+    //    Compte externe suivi (placement, épargne) : mouvement neutre.
+    //    Compte non suivi (celui d'un proche, par exemple) : opération normale (revenu à l'arrivée),
+    //    rattachée au titulaire de ce compte.
     const externals = accounts.filter((a) => a.nature === 'external' && (a.iban || a.motif_libelle));
+    const norm = (x: string) => x.toUpperCase().replace(/\s/g, '');
     for (const t of all) {
-      if (t.card_id || neutral.has(t.id) || t.type_manuel) continue;
-      const lib = t.libelle_brut.toUpperCase().replace(/\s/g, '');
-      const ext = externals.find(
-        (a) =>
-          (a.iban && lib.includes(a.iban.toUpperCase().replace(/\s/g, ''))) ||
-          (a.motif_libelle && lib.includes(a.motif_libelle.toUpperCase().replace(/\s/g, ''))),
-      );
+      if (t.card_id || neutral.has(t.id)) continue;
+      const lib = norm(t.libelle_brut);
+      const ext = externals.find((a) => (a.iban && lib.includes(norm(a.iban))) || (a.motif_libelle && lib.includes(norm(a.motif_libelle))));
       if (!ext) continue;
-      setType.run('transfert_interne', t.montant < 0 ? 'epargne' : 'rachat', null, t.id);
+      if (ext.non_suivi) {
+        if (t.montant > 0) origine.set(t.id, ext.id);
+        continue;
+      }
+      if (t.type_manuel) continue;
+      setType('transfert_interne', t.montant < 0 ? 'epargne' : 'rachat', t.id);
       insertLink.run(t.id, null, ext.id);
       neutral.add(t.id);
     }
 
-    // 6. Contributions par règles (virements reçus d'un compte non suivi, ex. celui d'une autre personne du foyer).
-    const rules = db.prepare('SELECT account_id, motif, montant, contributeur FROM contribution_rule').all() as {
-      account_id: number | null; motif: string; montant: number | null; contributeur: string;
-    }[];
-    for (const t of all) {
-      if (t.card_id || neutral.has(t.id) || t.type_manuel || t.montant <= 0) continue;
-      const rule = rules.find(
-        (r) =>
-          (r.account_id === null || r.account_id === t.account_id) &&
-          t.libelle_brut.toUpperCase().startsWith(r.motif.toUpperCase()) &&
-          (r.montant === null || r.montant === t.montant),
-      );
-      if (rule) setType.run('contribution', null, rule.contributeur, t.id);
-    }
+    // 6. Personne de chaque opération (sauf choix à la main).
+    const porteurs = new Map((db.prepare('SELECT id, porteur_id FROM card').all() as { id: number; porteur_id: number | null }[]).map((c) => [c.id, c.porteur_id]));
+    const titulaires = titulairesByAccount(db);
+    const setPersonne = db.prepare('UPDATE "transaction" SET personne_id = ? WHERE id = ? AND personne_manuelle = 0');
+    for (const t of all) setPersonne.run(personneOf({ account_id: t.account_id, card_id: t.card_id, origine: origine.get(t.id) }, porteurs, titulaires), t.id);
   })();
   // Charges fixes : leurs transactions dépendent des types (les mouvements neutres en sont exclus).
   matchRecurring(db);

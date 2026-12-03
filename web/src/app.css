@@ -760,6 +760,39 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .bd-nav-sheet-item[aria-current="page"] { background: var(--brand-soft); color: var(--brand); }
 .empty-actions { justify-content: center; margin-top: 8px; }
 
+/* Personne d'une opération (porteur de carte, titulaire…) : pastille à l'initiale, teinte stable par personne. */
+.person-tag { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; }
+.person-dot {
+  --p: var(--chart-2);
+  width: 20px; height: 20px; flex: none; border-radius: 999px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600;
+  color: var(--p); background: color-mix(in srgb, var(--p) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--p) 35%, transparent);
+}
+.person-dot[data-p='1'] { --p: var(--chart-3); }
+.person-dot[data-p='2'] { --p: var(--chart-4); }
+.person-dot[data-p='3'] { --p: var(--chart-6); }
+.person-none { color: var(--ink-faint); }
+.person-none .person-dot { --p: var(--ink-faint); }
+/* Choix de personnes (titulaires d'un compte) : pastilles cochables. */
+.person-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.person-pick label {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); cursor: pointer; font-size: 14px;
+}
+.person-pick label.on { border-color: var(--brand); background: var(--brand-soft); }
+.person-pick label:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.person-pick input { position: absolute; opacity: 0; pointer-events: none; }
+/* Qui alimente un compte partagé : une ligne par personne, barre de part. */
+.alim-rows { display: grid; }
+.alim-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.alim-row:first-child { border-top: 0; }
+.alim-row .caption { white-space: normal; }
+.alim-bar { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--surface-sunken); overflow: hidden; }
+.alim-bar > span { display: block; height: 100%; background: var(--p, var(--chart-2)); }
+
 /* Liste longue dépliée dans un panneau : défile sur place, l'en-tête du tableau reste visible. */
 .scroll-panel { max-height: 440px; overflow: auto; }
 .scroll-panel thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+/* Tuile d'information (compte partagé) : pas de clic sur la tuile elle-même. */
+.an-tile.an-tile-static { cursor: default; }
+.an-tile.an-tile-static:hover { border-color: var(--line); box-shadow: none; }
+.alim-row .link-btn { padding: 0; text-align: left; }

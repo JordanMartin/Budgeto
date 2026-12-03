@@ -6,15 +6,14 @@ import { ftsQuery } from './queries.js';
  * une ligne par transaction, ou une ligne par part quand elle est découpée.
  *
  * Conventions :
- *  - neutre : règlement carte, transfert interne, et contribution qui est l'arrivée d'un transfert
- *    entre comptes suivis (perso → joint) ; jamais compté comme dépense ni revenu ;
+ *  - neutre : règlement carte, transfert interne (entre comptes suivis, ou vers un placement) ;
+ *    jamais compté comme dépense ni revenu ;
  *  - dépense : ligne non neutre au débit, ou opération carte (un avoir carte réduit la dépense
  *    de sa catégorie au lieu de compter comme revenu) ;
- *  - revenu : ligne non neutre au crédit, hors opérations carte (salaire, intérêts, contribution externe…).
+ *  - revenu : ligne non neutre au crédit, hors opérations carte (salaire, intérêts, virement d'un compte non suivi…).
  */
 
-export const NEUTRAL_SQL = `(l.type IN ('transfert_interne', 'reglement_carte')
-  OR (l.type = 'contribution' AND EXISTS (SELECT 1 FROM transfer_link tl WHERE tl.tx_in_id = l.transaction_id)))`;
+export const NEUTRAL_SQL = `(l.type IN ('transfert_interne', 'reglement_carte'))`;
 export const DEPENSE_SQL = `(NOT ${NEUTRAL_SQL} AND (l.montant < 0 OR l.card_id IS NOT NULL))`;
 export const REVENU_SQL = `(NOT ${NEUTRAL_SQL} AND l.montant > 0 AND l.card_id IS NULL)`;
 
@@ -59,6 +58,29 @@ export interface StatsQuery {
   parent?: number;
   /** Recherche plein texte (libellés, note) : seules les opérations qui correspondent sont comptées. */
   q?: string;
+  /** Personnes retenues (identifiants) ; null = opérations partagées, sans personne. */
+  personnes?: (number | null)[];
+}
+
+/** Filtre SQL sur la personne d'une opération (colonne `col`), ou chaîne vide. */
+export function personneSql(col: string, personnes: (number | null)[] | undefined, params: unknown[]): string {
+  if (!personnes?.length) return '';
+  const ids = personnes.filter((p): p is number => p != null);
+  const parts: string[] = [];
+  if (ids.length) {
+    parts.push(`${col} IN (${ids.map(() => '?').join(',')})`);
+    params.push(...ids);
+  }
+  if (personnes.includes(null)) parts.push(`${col} IS NULL`);
+  return ` AND (${parts.join(' OR ')})`;
+}
+
+export interface PersonneSerie {
+  /** null : opérations partagées (aucune personne). */
+  id: number | null;
+  nom: string;
+  depenses: { total: number; mois: number[] };
+  revenus: { total: number; mois: number[] };
 }
 
 export interface CategorySerie {
@@ -92,6 +114,7 @@ export function stats(db: DB, q: StatsQuery) {
     accountSql += ` AND (l.category_id IN (${marks}) OR c.parent_id IN (${marks}))`;
     params.push(...categories, ...categories);
   }
+  accountSql += personneSql('l.personne_id', q.personnes, params);
   const fts = q.q?.trim() ? ftsQuery(q.q) : '';
   if (fts) {
     accountSql += ' AND l.transaction_id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?)';
@@ -131,6 +154,7 @@ export function stats(db: DB, q: StatsQuery) {
     linkAccounts = ` AND (o.account_id IN (${marks}) OR i.account_id IN (${marks}))`;
     linkParams.push(...q.accounts, ...q.accounts);
   }
+  linkAccounts += personneSql('o.personne_id', q.personnes, linkParams);
   if (fts) {
     linkAccounts += ' AND (o.id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?) OR i.id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?))';
     linkParams.push(fts, fts);
@@ -197,18 +221,32 @@ export function stats(db: DB, q: StatsQuery) {
       .sort((a, b) => b.total - a.total);
   };
 
-  // Contributions au compte joint, par contributeur.
-  const contributions = new Map<string, { contributeur: string; total: number; mois: number[] }>();
+  // Dépenses et revenus par personne (porteur de carte, titulaire du compte…).
+  const noms = new Map((db.prepare('SELECT id, nom FROM personne').all() as { id: number; nom: string }[]).map((p) => [p.id, p.nom]));
+  const ordre = (db.prepare('SELECT id FROM personne ORDER BY ordre, id').pluck().all() as number[]);
+  const parPersonne = new Map<number | null, PersonneSerie>();
   for (const r of db
-    .prepare(`SELECT l.contributeur AS who, substr(l.date_budget, 1, ${keyLen}) AS m, SUM(l.montant) AS s ${base} AND l.type = 'contribution' AND l.contributeur IS NOT NULL GROUP BY who, m`)
-    .all(...params) as { who: string; m: string; s: number }[]) {
+    .prepare(
+      `SELECT l.personne_id AS p, substr(l.date_budget, 1, ${keyLen}) AS m,
+        COALESCE(-SUM(CASE WHEN ${DEPENSE_SQL} THEN l.montant END), 0) AS d,
+        COALESCE(SUM(CASE WHEN ${REVENU_SQL} THEN l.montant END), 0) AS r
+       ${base} GROUP BY p, m`,
+    )
+    .all(...params) as { p: number | null; m: string; d: number; r: number }[]) {
     const i = idx.get(r.m);
-    if (i === undefined) continue;
-    let c = contributions.get(r.who);
-    if (!c) contributions.set(r.who, (c = { contributeur: r.who, total: 0, mois: mois.map(() => 0) }));
-    c.mois[i] += r.s;
-    c.total += r.s;
+    if (i === undefined || (!r.d && !r.r)) continue;
+    let s = parPersonne.get(r.p);
+    if (!s)
+      parPersonne.set(
+        r.p,
+        (s = { id: r.p, nom: r.p == null ? 'Partagées' : (noms.get(r.p) ?? '?'), depenses: { total: 0, mois: mois.map(() => 0) }, revenus: { total: 0, mois: mois.map(() => 0) } }),
+      );
+    s.depenses.mois[i] += r.d;
+    s.depenses.total += r.d;
+    s.revenus.mois[i] += r.r;
+    s.revenus.total += r.r;
   }
+  const rang = (id: number | null) => (id == null ? Infinity : ordre.indexOf(id));
 
   const sum = (k: 'depenses' | 'revenus' | 'epargne') => totaux.reduce((s, t) => s + t[k], 0);
   return {
@@ -220,6 +258,51 @@ export function stats(db: DB, q: StatsQuery) {
     total: { depenses: sum('depenses'), revenus: sum('revenus'), epargne: sum('epargne'), fixes },
     depenses: byCat(DEPENSE_SQL),
     revenus: byCat(REVENU_SQL),
-    contributions: [...contributions.values()].sort((a, b) => b.total - a.total),
+    personnes: [...parPersonne.values()].sort((a, b) => rang(a.id) - rang(b.id)),
   };
+}
+
+export interface Alimentation {
+  compte: { id: number; nom: string };
+  titulaires: string[];
+  /** Entrées d'argent par personne ; personne null = entrées sans personne (ex. remboursement, salaire commun). */
+  entrees: { personne: number | null; nom: string; total: number; internes: number; externes: number; nb: number }[];
+  total: number;
+}
+
+/**
+ * Qui alimente les comptes partagés (plusieurs titulaires) : leurs entrées d'argent hors opérations carte,
+ * par personne. Les virements depuis un compte suivi (transferts internes) comptent comme les virements
+ * reçus d'un compte non suivi.
+ */
+export function alimentation(db: DB, from: string, to: string, accounts?: number[]): Alimentation[] {
+  const du = from.length === 7 ? `${from}-01` : from;
+  const au = to.length === 7 ? monthEnd(to) : to;
+  const partages = db
+    .prepare(
+      `SELECT a.id, a.nom FROM account a WHERE a.nature = 'imported'
+       AND (SELECT COUNT(*) FROM account_titulaire t WHERE t.account_id = a.id) > 1 ORDER BY a.nom`,
+    )
+    .all() as { id: number; nom: string }[];
+  return partages
+    .filter((a) => !accounts?.length || accounts.includes(a.id))
+    .map((a) => {
+      const titulaires = db
+        .prepare('SELECT p.nom FROM account_titulaire t JOIN personne p ON p.id = t.personne_id WHERE t.account_id = ? ORDER BY p.ordre, p.id')
+        .pluck()
+        .all(a.id) as string[];
+      const entrees = (
+        db
+          .prepare(
+            `SELECT t.personne_id AS personne, p.nom AS nom, SUM(t.montant) AS total, COUNT(*) AS nb,
+              COALESCE(SUM(CASE WHEN t.type = 'transfert_interne' THEN t.montant END), 0) AS internes
+             FROM "transaction" t LEFT JOIN personne p ON p.id = t.personne_id
+             WHERE t.account_id = ? AND t.montant > 0 AND t.card_id IS NULL AND t.type <> 'reglement_carte'
+               AND t.date_budget BETWEEN ? AND ?
+             GROUP BY t.personne_id ORDER BY t.personne_id IS NULL, total DESC`,
+          )
+          .all(a.id, du, au) as { personne: number | null; nom: string | null; total: number; nb: number; internes: number }[]
+      ).map((r) => ({ ...r, nom: r.nom ?? 'Sans personne', externes: r.total - r.internes }));
+      return { compte: a, titulaires, entrees, total: entrees.reduce((s, e) => s + e.total, 0) };
+    });
 }

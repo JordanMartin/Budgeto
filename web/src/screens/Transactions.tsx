@@ -8,15 +8,15 @@ import { useApi, useDismiss } from '../hooks';
 import { TransactionDrawer } from './TransactionDrawer';
 import { CategoryChecklist } from '../CategoryPicker';
 import { TxMinimap, TxMinimapShow, type SeriePoint } from './TxMinimap';
+import { foyerOf } from '../personnes';
 
 type TypeKey = Tx['type'];
 const TYPE_LABELS: Record<TypeKey, string> = {
   normal: 'Normal',
-  contribution: 'Contribution',
   transfert_interne: 'Transfert interne',
   reglement_carte: 'Règlement carte',
 };
-const DEFAULT_TYPES: TypeKey[] = ['normal', 'contribution'];
+const DEFAULT_TYPES: TypeKey[] = ['normal'];
 const SOURCE_LABELS: Record<string, string> = {
   aucune: 'Sans catégorie',
   llm: 'Suggérée par l’IA',
@@ -36,7 +36,8 @@ interface Filters {
   sens: '' | 'debit' | 'credit';
   categories: number[];
   types: TypeKey[];
-  contributeur: string;
+  /** Personnes retenues : identifiants, « aucune » = opérations partagées. */
+  personnes: string[];
   /** Origine de la catégorie (V2) : rule, bourso, manual, llm, aucune. */
   sources: string[];
   /** Charges fixes (V3) : transactions rattachées. */
@@ -70,6 +71,15 @@ const save = (key: string, value: unknown) => {
   }
 };
 const savedAccounts = (): number[] => load<number[]>(ACCOUNTS_KEY, []);
+/** Colonnes mémorisées ; la colonne Personne, arrivée après coup, est ajoutée une fois aux choix existants. */
+const PERSON_COLUMN_KEY = 'budgeto.transactions.colonne-personne';
+function savedColumns(): TxColumn[] {
+  const cols = load<TxColumn[]>(COLUMNS_KEY, DEFAULT_TX_COLUMNS);
+  if (load(PERSON_COLUMN_KEY, false) || cols.includes('personne')) return cols;
+  save(PERSON_COLUMN_KEY, true);
+  const i = cols.indexOf('compte');
+  return i < 0 ? [...cols, 'personne'] : [...cols.slice(0, i), 'personne', ...cols.slice(i)];
+}
 // Sens de tri par défaut quand on clique une nouvelle colonne.
 const FIRST_DIR: Record<TxSortKey, 'asc' | 'desc'> = { date: 'desc', montant: 'asc', libelle: 'asc', categorie: 'asc', compte: 'asc' };
 
@@ -87,7 +97,7 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
     sens: (p.get('sens') ?? '') as Filters['sens'],
     categories: ids('categories'),
     types: p.get('types') ? (p.get('types')!.split(',') as TypeKey[]) : DEFAULT_TYPES,
-    contributeur: p.get('contributeur') ?? '',
+    personnes: p.get('personnes') ? p.get('personnes')!.split(',') : [],
     sources: p.get('sources') ? p.get('sources')!.split(',') : [],
     charges: ids('recurring'),
   };
@@ -97,7 +107,7 @@ export function Transactions({ meta, params }: ScreenProps) {
   const [f, setF] = useState<Filters>(() => initialFilters(params));
   const [q, setQ] = useState(f.q);
   const [sort, setSort] = useState<TxSortKey>('date');
-  const [columns, setColumns] = useState<TxColumn[]>(() => load(COLUMNS_KEY, DEFAULT_TX_COLUMNS));
+  const [columns, setColumns] = useState<TxColumn[]>(savedColumns);
   const [dir, setDir] = useState<'desc' | 'asc'>('desc');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Tx | null>(null);
@@ -121,7 +131,9 @@ export function Transactions({ meta, params }: ScreenProps) {
   };
   // Un seul compte affiché : la colonne Compte n'apporte rien.
   const singleAccount = f.accounts.length === 1;
-  const shownColumns = singleAccount ? columns.filter((c) => c !== 'compte') : columns;
+  // Moins de deux personnes dans le foyer : pas de colonne Personne.
+  const foyer = foyerOf(meta);
+  const shownColumns = columns.filter((c) => !(c === 'compte' && singleAccount) && !(c === 'personne' && foyer.length < 2));
 
   const query = qs({
     q: f.q,
@@ -134,7 +146,7 @@ export function Transactions({ meta, params }: ScreenProps) {
     sens: f.sens,
     categories: f.categories,
     types: f.types,
-    contributeur: f.contributeur,
+    personnes: f.personnes,
     sources: f.sources,
     recurring: f.charges,
     sort,
@@ -171,7 +183,8 @@ export function Transactions({ meta, params }: ScreenProps) {
     parts: t.nb_parts || undefined,
     suggested: t.category_source === 'llm',
     type: t.type,
-    contributor: t.contributeur,
+    person: t.personne_nom,
+    personIndex: foyer.findIndex((p) => p.id === t.personne_id),
   }));
 
   const enCours = useMemo(() => {
@@ -179,7 +192,7 @@ export function Transactions({ meta, params }: ScreenProps) {
     return all.filter((a) => f.accounts.length === 0 || f.accounts.includes(a.id)).reduce((s, a) => s + a.enCours, 0);
   }, [overview.data, f.accounts]);
 
-  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.contributeur || f.sources.length || f.charges.length || f.types.join() !== DEFAULT_TYPES.join();
+  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.personnes.length || f.sources.length || f.charges.length || f.types.join() !== DEFAULT_TYPES.join();
   const clear = () => {
     setQ('');
     setF((x) => ({ ...initialFilters(new URLSearchParams(), false), accounts: x.accounts }));
@@ -237,6 +250,27 @@ export function Transactions({ meta, params }: ScreenProps) {
         <label htmlFor="recherche" className="bd-sr">Rechercher</label>
         <input id="recherche" className="bd-input" type="search" placeholder="Rechercher un libellé, une note…" value={q} onChange={(e) => setQ(e.target.value)} />
 
+        {foyer.length > 1 ? (
+          <ChipPopover
+            label="Personne"
+            value={f.personnes.length ? f.personnes.map((x) => (x === 'aucune' ? 'Partagées' : (foyer.find((p) => String(p.id) === x)?.nom ?? '?'))).join(', ') : undefined}
+            onRemove={f.personnes.length ? () => set('personnes', []) : undefined}
+          >
+            <div className="check-list">
+              {[...foyer.map((p) => ({ id: String(p.id), label: p.nom })), { id: 'aucune', label: 'Partagées (aucune personne)' }].map((it) => (
+                <label key={it.id}>
+                  <input
+                    type="checkbox"
+                    checked={f.personnes.includes(it.id)}
+                    onChange={() => set('personnes', f.personnes.includes(it.id) ? f.personnes.filter((x) => x !== it.id) : [...f.personnes, it.id])}
+                  />
+                  {it.label}
+                </label>
+              ))}
+            </div>
+            <p className="caption">Opération carte : son porteur. Sinon : le titulaire du compte, ou du compte d’origine d’un virement.</p>
+          </ChipPopover>
+        ) : null}
         <ChipPopover label="Période" value={f.from || f.to ? periodLabel(f.from, f.to) : undefined} onRemove={f.from || f.to ? () => setF((x) => ({ ...x, from: '', to: '' })) : undefined}>
           <PeriodPicker from={f.from} to={f.to} onChange={(from, to) => setF((x) => ({ ...x, from, to }))} />
         </ChipPopover>
@@ -281,17 +315,6 @@ export function Transactions({ meta, params }: ScreenProps) {
             ))}
           </div>
         </ChipPopover>
-        <ChipPopover label="Contributeur" value={f.contributeur || undefined} onRemove={f.contributeur ? () => set('contributeur', '') : undefined}>
-          <div className="check-list" role="radiogroup">
-            {(meta?.contributeurs ?? []).map((c) => (
-              <label key={c}>
-                <input type="radio" name="contributeur" checked={f.contributeur === c} onChange={() => set('contributeur', c)} />
-                {c}
-              </label>
-            ))}
-            {meta?.contributeurs.length ? null : <span className="caption">Aucun contributeur : ajoutez les personnes du foyer dans Configuration.</span>}
-          </div>
-        </ChipPopover>
         {meta?.charges.length || f.charges.length ? (
           <ChipPopover label="Charge ou revenu fixe" value={nameOf(meta?.charges ?? [], f.charges, (c) => c.nom)} onRemove={f.charges.length ? () => set('charges', []) : undefined}>
             <CheckList items={(meta?.charges ?? []).map((c) => ({ id: c.id, label: c.actif ? c.nom : `${c.nom} (arrêtée)` }))} value={f.charges} onChange={(v) => set('charges', v)} />
@@ -302,7 +325,7 @@ export function Transactions({ meta, params }: ScreenProps) {
 
       <section className="stats" aria-label="Totaux de la sélection">
         <Stat icon="spend" label="Dépenses" cents={t?.depenses ?? 0} variant="transaction" hint="hors mouvements internes" />
-        <Stat icon="receive" label="Revenus et contributions" cents={t?.revenus ?? 0} variant="transaction" hint="hors mouvements internes" />
+        <Stat icon="receive" label="Revenus" cents={t?.revenus ?? 0} variant="transaction" hint="hors mouvements internes" />
         <Stat icon="scale" label="Solde de la sélection" cents={t?.somme ?? 0} hint="revenus − dépenses" />
         <Stat icon="card" label="En-cours cartes" cents={enCours} hint="opérations carte non encore réglées" />
       </section>

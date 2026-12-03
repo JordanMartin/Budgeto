@@ -27,7 +27,21 @@ export interface Stats {
   total: { depenses: number; revenus: number; epargne: number; fixes: number };
   depenses: CategorySerie[];
   revenus: CategorySerie[];
-  contributions: { contributeur: string; total: number; mois: number[] }[];
+  /** Dépenses et revenus par personne (id null : opérations partagées). */
+  personnes: PersonneSerie[];
+}
+export interface PersonneSerie {
+  id: number | null;
+  nom: string;
+  depenses: { total: number; mois: number[] };
+  revenus: { total: number; mois: number[] };
+}
+/** Qui alimente chaque compte partagé (plusieurs titulaires) : entrées par personne. */
+export interface Alimentation {
+  compte: { id: number; nom: string };
+  titulaires: string[];
+  entrees: { personne: number | null; nom: string; total: number; internes: number; externes: number; nb: number }[];
+  total: number;
 }
 export type Sens = 'depenses' | 'revenus';
 /** Base des écarts : moyenne des autres mois de la période, ou même période un an plus tôt. */
@@ -105,7 +119,8 @@ export function trimLeading(data: Stats, start?: number): { data: Stats; start: 
   const cut = <T extends { mois: number[] }>(l: T[]) => l.map((c) => ({ ...c, mois: c.mois.slice(n) }));
   return {
     start: n,
-    data: { ...data, mois: data.mois.slice(n), totaux: data.totaux.slice(n), depenses: cut(data.depenses), revenus: cut(data.revenus), contributions: cut(data.contributions) },
+    data: { ...data, mois: data.mois.slice(n), totaux: data.totaux.slice(n), depenses: cut(data.depenses), revenus: cut(data.revenus), personnes: data.personnes.map((p) => ({ ...p, depenses: { ...p.depenses, mois: p.depenses.mois.slice(n) }, revenus: { ...p.revenus, mois: p.revenus.mois.slice(n) } })),
+    },
   };
 }
 

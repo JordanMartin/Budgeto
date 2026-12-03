@@ -31,6 +31,8 @@ export interface PanelContext {
   from: string;
   to: string;
   account: string;
+  /** Filtre Personne : identifiants, « aucune » = partagées. */
+  personnes: string[];
   categories: number[];
   q: string;
   /** Change quand une opération a été modifiée : les listes se rechargent. */
@@ -49,6 +51,7 @@ function txParams(ctx: PanelContext, id: number | null | undefined, from: string
     from,
     to,
     accounts: ctx.account,
+    personnes: ctx.personnes,
     q: ctx.q.trim(),
     sens: ctx.sens === 'depenses' ? 'debit' : 'credit',
     ...(id === undefined ? { categories: ctx.categories } : id === null ? { sources: 'aucune', categories: ctx.categories } : { categories: [id] }),
@@ -69,7 +72,7 @@ function clipRange(ctx: PanelContext, k: string): [string, string] {
  */
 function usePosteSerie(ctx: PanelContext, id: number | null): { serie: CategorySerie | undefined; loading: boolean } {
   const inList = ctx.list.find((c) => c.id === id);
-  const own = useApi<Stats>(!inList && id !== null ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null);
+  const own = useApi<Stats>(!inList && id !== null ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, personnes: ctx.personnes, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null);
   if (inList) return { serie: inList, loading: false };
   const parts = own.data ? own.data[ctx.sens] : [];
   // Les clés de la réponse peuvent commencer avant celles de l'écran (premiers mois vides retirés) : on aligne sur la fin.
@@ -246,7 +249,7 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
   const keys = ctx.data.mois;
   const hasChildren = id !== null && !!ctx.meta?.categories.some((c) => c.parent_id === id);
   const sub = useApi<Stats>(
-    hasChildren && serie ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null,
+    hasChildren && serie ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, personnes: ctx.personnes, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null,
   );
   if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">{loading ? 'Chargement…' : 'Ce poste n’a rien sur la période.'}</p></Shell>;
   const total = ctx.list.reduce((s, c) => s + c.total, 0);

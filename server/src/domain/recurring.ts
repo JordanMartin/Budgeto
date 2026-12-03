@@ -2,6 +2,7 @@ import type { DB } from '../db.js';
 import { addDays, today } from './queries.js';
 import { ruleMatches, suggestPattern, type LabelOp } from './rules.js';
 import { addMonths, monthEnd } from './stats.js';
+import { titulaireNames } from './personnes.js';
 
 /**
  * Charges fixes (V3).
@@ -20,9 +21,8 @@ import { addMonths, monthEnd } from './stats.js';
  *
  * Revenus fixes : le même modèle au crédit (`sens = 'credit'`). Un revenu fixe reconnaît les crédits
  * qui comptent comme revenus dans les statistiques (REVENU_SQL) : ni transfert interne, ni règlement ou
- * avoir carte, ni contribution qui est l'arrivée d'un virement depuis un compte suivi (l'argent est déjà
- * compté à son départ, sur le compte de la personne). Une contribution venant d'un compte non suivi est
- * en revanche un revenu du foyer suivi, et peut donc être un revenu fixe.
+ * avoir carte. Un virement venant d'un compte non suivi (celui d'un proche, par exemple) est en revanche
+ * un revenu du foyer suivi, et peut donc être un revenu fixe.
  */
 
 export const SENS = ['debit', 'credit'] as const;
@@ -198,25 +198,21 @@ export interface RecurringTarget {
   account_id: number;
   type: string;
   card_id?: number | null;
-  /** 1 si l'opération est l'arrivée d'un transfert entre comptes suivis (transfer_link.tx_in_id). */
-  lie?: number;
 }
 
 /** Requête des cibles de rapprochement : colonnes de RecurringTarget (alias t). */
-const TARGET_SQL = `t.libelle_brut, t.montant, t.account_id, t.type, t.card_id,
-  EXISTS (SELECT 1 FROM transfer_link tl WHERE tl.tx_in_id = t.id) AS lie`;
+const TARGET_SQL = `t.libelle_brut, t.montant, t.account_id, t.type, t.card_id`;
 
 /**
  * Une charge fixe est un débit non neutre (ni règlement carte, ni transfert interne) qui correspond au motif.
- * Un revenu fixe est un crédit qui compte comme revenu : ni neutre, ni opération carte, ni contribution
- * arrivée d'un compte suivi.
+ * Un revenu fixe est un crédit qui compte comme revenu : ni neutre, ni opération carte.
  */
 export function recurringMatches(r: Pick<Recurring, 'libelle_op' | 'libelle_valeur' | 'account_id'> & { sens?: Sens }, t: RecurringTarget): boolean {
   // Élément externe (compte non suivi) : aucune transaction à rattacher.
   if (r.account_id == null || !r.libelle_valeur?.trim()) return false;
   if (t.type === 'transfert_interne' || t.type === 'reglement_carte') return false;
   if (r.sens === 'credit') {
-    if (t.montant <= 0 || t.card_id != null || (t.type === 'contribution' && t.lie)) return false;
+    if (t.montant <= 0 || t.card_id != null) return false;
   } else if (t.montant >= 0) return false;
   return ruleMatches({ libelle: { op: r.libelle_op, valeur: r.libelle_valeur }, accountId: r.account_id ?? undefined }, t);
 }
@@ -243,10 +239,10 @@ export function previewRecurring(db: DB, r: Pick<Recurring, 'libelle_op' | 'libe
   const sign = signOf(r.sens ?? 'debit');
   const txs = db
     .prepare(
-      `SELECT t.id, ${TARGET_SQL}, t.date_budget, t.category_id, t.recurring_id, t.recurring_manuel, a.nom AS compte, a.proprietaire
+      `SELECT t.id, ${TARGET_SQL}, t.date_budget, t.category_id, t.recurring_id, t.recurring_manuel, a.nom AS compte
        FROM "transaction" t JOIN account a ON a.id = t.account_id ORDER BY t.date_budget DESC, t.id DESC`,
     )
-    .all() as (RecurringTarget & { id: number; date_budget: string; category_id: number | null; recurring_id: number | null; recurring_manuel: number; compte: string; proprietaire: string | null })[];
+    .all() as (RecurringTarget & { id: number; date_budget: string; category_id: number | null; recurring_id: number | null; recurring_manuel: number; compte: string })[];
   const hits = txs.filter((t) => recurringMatches(r, t));
   const autres = hits.filter((t) => t.recurring_id != null && t.recurring_id !== excludeId).length;
   // Montant par mois (somme des lignes d'un même mois) : un revenu peut arriver en plusieurs lignes.
@@ -567,7 +563,8 @@ export interface Detected {
   motif: string;
   accountId: number;
   compte: string;
-  proprietaire: string | null;
+  /** Titulaires du compte : un seul titulaire = sa part par défaut. */
+  titulaires: string[];
   periodicite: Periodicite;
   jour: number;
   montant: number;
@@ -590,7 +587,7 @@ const detectKey = (sens: Sens, accountId: number, motif: string) => `${sens === 
  * Propose des charges fixes à partir des débits non rattachés des 14 derniers mois : même compte et même
  * motif de libellé, au plus une fois par période, à jour presque fixe ou à montant constant, encore présents récemment.
  * Avec `sens = 'credit'`, propose de la même façon des revenus fixes à partir des crédits qui comptent comme
- * revenus (hors opérations carte et contributions venant d'un compte suivi).
+ * revenus (hors opérations carte et transferts internes).
  */
 export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
   const sign = signOf(sens);
@@ -600,20 +597,20 @@ export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
   const ignored = new Set(db.prepare('SELECT cle FROM recurring_ignore').pluck().all() as string[]);
   const rows = db
     .prepare(
-      `SELECT t.id, t.account_id, t.date_budget, t.montant, t.libelle_brut, t.libelle_suggere, t.category_id, a.nom AS compte, a.proprietaire
+      `SELECT t.id, t.account_id, t.date_budget, t.montant, t.libelle_brut, t.libelle_suggere, t.category_id, a.nom AS compte
        FROM "transaction" t JOIN account a ON a.id = t.account_id
        WHERE ${
          sens === 'credit'
-           ? `t.montant > 0 AND t.card_id IS NULL AND (t.type = 'normal' OR (t.type = 'contribution'
-                AND NOT EXISTS (SELECT 1 FROM transfer_link tl WHERE tl.tx_in_id = t.id)))`
+           ? `t.montant > 0 AND t.card_id IS NULL AND t.type = 'normal'`
            : `t.montant < 0 AND t.type = 'normal'`
        } AND t.recurring_id IS NULL AND t.recurring_manuel = 0 AND t.date_budget >= ?
        ORDER BY t.date_budget, t.id`,
     )
     .all(since) as {
     id: number; account_id: number; date_budget: string; montant: number; libelle_brut: string; libelle_suggere: string | null;
-    category_id: number | null; compte: string; proprietaire: string | null;
+    category_id: number | null; compte: string;
   }[];
+  const titulaires = titulaireNames(db);
 
   const groups = new Map<string, typeof rows>();
   for (const r of rows) {
@@ -673,7 +670,7 @@ export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
       motif,
       accountId: lastTx.account_id,
       compte: lastTx.compte,
-      proprietaire: lastTx.proprietaire,
+      titulaires: titulaires.get(lastTx.account_id) ?? [],
       periodicite,
       jour,
       montant: median,

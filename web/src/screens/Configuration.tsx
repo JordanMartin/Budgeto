@@ -2,29 +2,21 @@ import { useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
-import { Alert, Badge, Button, Field, Panel, SelectField } from '../ds';
-import { formatCents, formatDate, parseCents, todayIso } from '../format';
+import { Alert, Button, Field, Panel } from '../ds';
+import { formatDate, todayIso } from '../format';
 import { useApi } from '../hooks';
-import { Modal, OptionalLinks } from '../Modal';
-import { COMMUN, personnesOf } from '../personnes';
-import type { Account } from './ComptesReglages';
+import { Modal } from '../Modal';
 import { RecoveryCodes } from './RecoveryCodes';
 import { useSave } from './Tables';
 
 /**
- * Configuration : personnes du foyer, contributions (règle automatique et règles par libellé),
- * et sécurité. Les comptes et cartes se règlent sur l'écran Comptes, les catégories sur l'écran Catégories.
+ * Configuration : personnes du foyer, rattachement des opérations à une personne, et sécurité. Les comptes et cartes se règlent sur l'écran Comptes, les catégories sur l'écran Catégories.
  */
 
-interface Rule { id: number; account_id: number | null; compte_nom: string | null; motif: string; montant: number | null; contributeur: string }
-interface Personne { id: number; nom: string; ordre: number; usage: { comptes: number; regles: number; charges: number; transactions: number } }
-interface ContributionConfig { auto: boolean; liens: { depuis: { id: number; nom: string }; vers: { id: number; nom: string }; personne: string }[] }
+interface Personne { id: number; nom: string; ordre: number; usage: { comptes: number; cartes: number; charges: number; transactions: number } }
 
-export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
+export function Configuration({ refreshMeta, params }: ScreenProps) {
   const personnes = useApi<Personne[]>('/api/personnes');
-  const accounts = useApi<Account[]>('/api/accounts');
-  const rules = useApi<Rule[]>('/api/contribution-rules');
-  const contrib = useApi<ContributionConfig>('/api/contributions/config');
   const voir = params.get('voir');
 
   useEffect(() => {
@@ -33,20 +25,15 @@ export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
 
   const refresh = () => {
     personnes.reload();
-    accounts.reload();
-    rules.reload();
-    contrib.reload();
     refreshMeta();
   };
-  const imported = accounts.data?.filter((a) => a.nature === 'imported') ?? [];
-  const noms = personnes.data?.map((p) => p.nom) ?? personnesOf(meta);
 
   return (
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Configuration</h1>
-          <p className="page-sub">Foyer, contributions et sécurité. Les comptes, cartes et catégories ont leur propre écran.</p>
+          <p className="page-sub">Foyer et sécurité. Les comptes, cartes et catégories ont leur propre écran.</p>
         </div>
         <div className="page-actions">
           <a className="bd-btn bd-btn-secondary" href="#/comptes" style={{ textDecoration: 'none' }}>Comptes et cartes</a>
@@ -57,12 +44,12 @@ export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
       <section id="foyer" className="stack-lg" aria-labelledby="titre-foyer">
         <header className="config-section-head">
           <div>
-            <h2 id="titre-foyer" className="section-title">Foyer et contributions</h2>
-            <p className="muted" style={{ margin: 0 }}>Les personnes du foyer servent de propriétaires de comptes, de contributeurs et de parts dans les charges fixes.</p>
+            <h2 id="titre-foyer" className="section-title">Foyer</h2>
+            <p className="muted" style={{ margin: 0 }}>Les personnes du foyer sont titulaires des comptes, porteuses des cartes et ont leur part des charges fixes. Chaque opération est rattachée à une personne, ce qui permet de filtrer ses dépenses et ses revenus.</p>
           </div>
         </header>
         <Personnes personnes={personnes.data ?? []} onChange={refresh} />
-        <Contributions config={contrib.data} rules={rules.data ?? []} accounts={imported} personnes={noms} onChange={refresh} />
+        <Rattachement multi={(personnes.data?.length ?? 0) > 1} />
       </section>
 
       <div id="securite">
@@ -77,15 +64,15 @@ function Personnes({ personnes, onChange }: { personnes: Personne[]; onChange: (
   const usage = (u: Personne['usage']) =>
     [
       u.comptes ? `${u.comptes} compte${u.comptes > 1 ? 's' : ''}` : null,
-      u.regles ? `${u.regles} règle${u.regles > 1 ? 's' : ''}` : null,
+      u.cartes ? `${u.cartes} carte${u.cartes > 1 ? 's' : ''}` : null,
       u.charges ? `${u.charges} charge${u.charges > 1 ? 's' : ''} fixe${u.charges > 1 ? 's' : ''}` : null,
-      u.transactions ? `${u.transactions} contribution${u.transactions > 1 ? 's' : ''}` : null,
+      u.transactions ? `${u.transactions} opération${u.transactions > 1 ? 's' : ''}` : null,
     ].filter(Boolean).join(' · ') || 'Pas encore utilisée';
   return (
     <Panel
       title="Personnes du foyer"
       icon="users"
-      subtitle={`Prénoms ou libellés libres. « ${COMMUN} » est réservé aux comptes partagés.`}
+      subtitle="Prénoms ou libellés libres. Un compte avec plusieurs titulaires est un compte partagé."
       actions={<Button size="sm" icon="plus" onClick={() => setEditing({})}>Ajouter une personne</Button>}
     >
       {personnes.length ? (
@@ -102,7 +89,7 @@ function Personnes({ personnes, onChange }: { personnes: Personne[]; onChange: (
         </div>
       ) : (
         <Alert tone="info" title="Aucune personne configurée">
-          Ajoutez les membres du foyer (par exemple vous et la personne avec qui vous partagez un compte commun) pour attribuer les comptes, les contributions et
+          Ajoutez les membres du foyer (par exemple vous et la personne avec qui vous partagez un compte commun) pour suivre les dépenses de chacun et
           la répartition des charges.
         </Alert>
       )}
@@ -120,7 +107,7 @@ function PersonneDialog({ personne, onClose, onSaved }: { personne: Partial<Pers
   return (
     <Modal
       title={personne.id ? `Modifier ${personne.nom}` : 'Ajouter une personne'}
-      subtitle={personne.id ? 'Le nouveau nom remplace l’ancien partout : comptes, règles, contributions et charges.' : undefined}
+      subtitle={personne.id ? 'Le nouveau nom remplace l’ancien partout : comptes, cartes, opérations et charges.' : undefined}
       onClose={onClose}
     >
       <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
@@ -129,7 +116,7 @@ function PersonneDialog({ personne, onClose, onSaved }: { personne: Partial<Pers
         <div className="row row-end" style={{ flexWrap: 'wrap' }}>
           {personne.id ? (
             used ? (
-              <span className="caption">Utilisée : réattribuez ses comptes, règles et charges avant de la supprimer.</span>
+              <span className="caption">Utilisée : retirez-la de ses comptes, cartes et charges avant de la supprimer.</span>
             ) : confirmDelete ? (
               <Button variant="danger" onClick={() => run(() => api(`/api/personnes/${personne.id}`, { method: 'DELETE' }))}>Supprimer définitivement</Button>
             ) : (
@@ -145,117 +132,22 @@ function PersonneDialog({ personne, onClose, onSaved }: { personne: Partial<Pers
   );
 }
 
-function Contributions({ config, rules, accounts, personnes, onChange }: { config: ContributionConfig | null; rules: Rule[]; accounts: Account[]; personnes: string[]; onChange: () => void }) {
-  const [editing, setEditing] = useState<Partial<Rule> | null>(null);
-  const commun = accounts.find((a) => a.proprietaire === COMMUN) ?? accounts[0];
-  const toggleAuto = async (auto: boolean) => {
-    await api('/api/contributions/config', { method: 'PATCH', body: { auto } });
-    onChange();
-  };
+/** Explique comment une opération reçoit sa personne : pas de réglage ici, tout vient des comptes et des cartes. */
+function Rattachement({ multi }: { multi: boolean }) {
   return (
-    <Panel
-      title="Règles de contribution"
-      icon="handCoins"
-      subtitle="Comment un virement reçu sur un compte commun devient la contribution d’une personne"
-      actions={<Button size="sm" icon="plus" disabled={!personnes.length} onClick={() => setEditing({ contributeur: personnes[0] ?? '', account_id: commun?.id ?? null })}>Ajouter une règle</Button>}
-    >
-      <div className="stack">
-        <div className="config-line config-rule">
-          <div className="stack" style={{ gap: 4, minWidth: 0 }}>
-            <b>Entre comptes suivis (automatique)</b>
-            <span className="muted">
-              Un virement d’un compte appartenant à une personne vers un compte « {COMMUN} » compte comme sa contribution. Le virement inverse reste un simple transfert.
-            </span>
-            {config?.liens.length ? (
-              <ul className="config-links">
-                {config.liens.map((l) => (
-                  <li key={`${l.depuis.id}-${l.vers.id}`}>
-                    {l.depuis.nom} → {l.vers.nom} <span className="caption">contribution de {l.personne}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <span className="caption">Aucun lien pour l’instant : indiquez le propriétaire de chaque compte sur l’écran Comptes (une personne, ou « {COMMUN} »).</span>
-            )}
-          </div>
-          <label className="row" style={{ whiteSpace: 'nowrap' }}>
-            <input type="checkbox" checked={config?.auto ?? true} onChange={(e) => toggleAuto(e.target.checked)} /> Active
-          </label>
-        </div>
-        {rules.map((r) => (
-          <div key={r.id} className="row config-line">
-            <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-              <span>
-                <span className="muted">Libellé commençant par </span>
-                <span className="raw raw-ink">{r.motif}</span>
-              </span>
-              <span className="caption">
-                {r.compte_nom ?? 'Tous les comptes'}{r.montant != null ? ` · montant ${formatCents(r.montant)}` : ''}
-              </span>
-            </div>
-            <div className="row">
-              <Badge tone="brand">Contribution · {r.contributeur}</Badge>
-              <Button size="sm" variant="quiet" onClick={() => setEditing(r)}>Modifier</Button>
-            </div>
-          </div>
-        ))}
-        <p className="caption" style={{ margin: 0 }}>
-          {personnes.length
-            ? 'Ajoutez une règle par libellé pour un virement venant d’un compte non suivi (par exemple celui d’une autre personne du foyer).'
-            : 'Ajoutez d’abord les personnes du foyer pour créer une règle par libellé.'}
-        </p>
-      </div>
-      {editing ? (
-        <ContributionRuleDialog rule={editing} accounts={accounts} personnes={personnes} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), onChange())} />
-      ) : null}
+    <Panel title="Rattachement des opérations" icon="handCoins" subtitle="Comment chaque opération reçoit sa personne, dans cet ordre">
+      <ol className="stack" style={{ margin: 0, paddingLeft: 20 }}>
+        <li><b>Paiement par carte</b> : le porteur de la carte.</li>
+        <li><b>Virement reçu d’un autre compte</b> : le titulaire du compte d’où vient l’argent, qu’il soit suivi ou non suivi (le compte d’un proche, par exemple). C’est ce qui montre qui alimente un compte partagé.</li>
+        <li><b>Toute autre opération</b> : le titulaire du compte, s’il est seul.</li>
+        <li>Sinon l’opération reste <b>partagée</b>.</li>
+      </ol>
+      <p className="caption" style={{ margin: '12px 0 0' }}>
+        {multi
+          ? 'Titulaires, porteurs et comptes non suivis se règlent sur l’écran Comptes. Une opération peut aussi être rattachée à la main depuis son détail.'
+          : 'Ajoutez une deuxième personne pour voir le filtre Personne dans Transactions et Analyse.'}
+      </p>
     </Panel>
-  );
-}
-
-function ContributionRuleDialog({ rule, accounts, personnes, onClose, onSaved }: { rule: Partial<Rule>; accounts: Account[]; personnes: string[]; onClose: () => void; onSaved: () => void }) {
-  const [motif, setMotif] = useState(rule.motif ?? '');
-  const [contributeur, setContributeur] = useState(rule.contributeur ?? '');
-  const [accountId, setAccountId] = useState(rule.account_id != null ? String(rule.account_id) : '');
-  const [montant, setMontant] = useState(rule.montant != null ? String(rule.montant / 100).replace('.', ',') : '');
-  const [showMontant, setShowMontant] = useState(rule.montant != null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const { error, run } = useSave(onSaved);
-  const bad = montant !== '' && parseCents(montant) == null;
-  const body = { motif, contributeur, account_id: accountId ? Number(accountId) : null, montant: montant || null };
-  const save = () =>
-    run(() => (rule.id ? api(`/api/contribution-rules/${rule.id}`, { method: 'PATCH', body }) : api('/api/contribution-rules', { body })));
-  return (
-    <Modal title={rule.id ? 'Modifier la règle de contribution' : 'Nouvelle règle de contribution'} subtitle={rule.id ? undefined : 'Reconnaît un virement reçu d’un compte non suivi par le début de son libellé.'} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
-        <Field label="Le libellé brut commence par" value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="VIR Virement depuis …" hint="Copiez le début du libellé brut tel qu’il apparaît dans les transactions." />
-        <div className="form-grid">
-          <SelectField
-            label="Contributeur"
-            value={contributeur}
-            onChange={(e) => setContributeur(e.target.value)}
-            options={[{ value: '', label: 'Choisir…' }, ...personnes.map((p) => ({ value: p, label: p })), ...(contributeur && !personnes.includes(contributeur) ? [{ value: contributeur, label: `${contributeur} (inconnu)` }] : [])]}
-          />
-          <SelectField label="Sur le compte" value={accountId} onChange={(e) => setAccountId(e.target.value)} options={[{ value: '', label: 'Tous les comptes' }, ...accounts.map((a) => ({ value: a.id, label: a.nom }))]} />
-          {showMontant ? <Field label="Montant exact" amount value={montant} onChange={(e) => setMontant(e.target.value)} hint="Vide : tous les montants." error={bad ? 'Montant illisible.' : undefined} /> : null}
-        </div>
-        {showMontant ? null : <OptionalLinks options={[{ key: 'montant', label: 'Montant exact' }]} onReveal={() => setShowMontant(true)} />}
-        {error ? <Alert tone="danger" title="Règle non enregistrée">{error}</Alert> : null}
-        <div className="row row-end" style={{ flexWrap: 'wrap' }}>
-          {rule.id ? (
-            confirmDelete ? (
-              <Button variant="danger" onClick={() => run(() => api(`/api/contribution-rules/${rule.id}`, { method: 'DELETE' }))}>Supprimer définitivement</Button>
-            ) : (
-              <Button variant="quiet" onClick={() => setConfirmDelete(true)}>Supprimer la règle</Button>
-            )
-          ) : null}
-          <span style={{ flex: 1 }} />
-          <Button variant="quiet" onClick={onClose}>Annuler</Button>
-          <Button type="submit" variant="primary" disabled={!motif.trim() || !contributeur.trim() || bad}>
-            {rule.id ? 'Enregistrer la règle' : 'Ajouter la règle'}
-          </Button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 

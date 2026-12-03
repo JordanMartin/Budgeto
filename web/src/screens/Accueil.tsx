@@ -17,7 +17,7 @@ interface Dashboard {
   rythme: number;
   derniereOperation: string | null;
   dernierImport: string | null;
-  totaux: { depenses: number; revenus: number; epargne: number; depensesMoyenne3: number; contributions: { contributeur: string; total: number }[] };
+  totaux: { depenses: number; revenus: number; epargne: number; depensesMoyenne3: number; personnes: { id: number | null; nom: string; depenses: number; revenus: number }[] };
   categories: { id: number | null; nom: string; couleur: string | null; total: number; moyenne3: number | null }[];
   budgets: {
     total: { budget: number; depense: number; reste: number };
@@ -81,7 +81,8 @@ export function Accueil({ params }: ScreenProps) {
 
   const t = data?.totaux;
   const solde = t ? t.revenus - t.depenses : 0;
-  const contrib = t?.contributions ?? [];
+  // Revenus détaillés par personne quand ils viennent de plusieurs personnes.
+  const parPersonne = (t?.personnes ?? []).filter((p) => p.id != null && p.revenus > 0);
   const pace = Math.round((data?.rythme ?? 0) * 100);
   const prevu = data ? data.charges.total.attendu + data.budgets.total.budget : 0;
   const enCours = data ? data.rythme > 0 && data.rythme < 1 : false;
@@ -127,11 +128,11 @@ export function Accueil({ params }: ScreenProps) {
               hint={t!.depensesMoyenne3 ? `${formatCents(t!.depensesMoyenne3)} en moyenne sur 3 mois` : undefined}
             />
             <Stat
-              label="Revenus et contributions"
+              label="Revenus"
               icon="receive"
               cents={t!.revenus}
               variant="transaction"
-              hint={contrib.length ? 'dont ' + contrib.map((c) => `${formatCents(c.total)} de ${c.contributeur}`).join(', ') : undefined}
+              hint={parPersonne.length > 1 ? 'dont ' + parPersonne.map((p) => `${formatCents(p.revenus)} de ${p.nom}`).join(', ') : undefined}
             />
             <Stat icon="scale" label="Solde du mois" cents={solde} variant="transaction" hint="revenus − dépenses" />
             <Stat icon="budget" label="Épargne du mois" value={<span className="bd-amount bd-amount-lg">{formatCents(t!.epargne)}</span>} hint="vers livrets et placements" />

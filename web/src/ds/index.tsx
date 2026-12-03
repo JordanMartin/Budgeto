@@ -12,7 +12,7 @@ import { AccountIcon, CategoryIcon, IconBadge, groupIconKey } from '../icons';
 
 export { formatCents, formatDate };
 
-export type TxType = 'normal' | 'transfert_interne' | 'reglement_carte' | 'contribution';
+export type TxType = 'normal' | 'transfert_interne' | 'reglement_carte';
 
 const ICONS = {
   upload: Upload, x: X, alert: TriangleAlert, info: Info, check: Check, list: List, wallet: Wallet,
@@ -183,12 +183,31 @@ export function Badge({ tone, children }: { tone?: 'neutral' | 'brand' | 'credit
 const TYPES: Partial<Record<TxType, [string, 'neutral' | 'brand']>> = {
   transfert_interne: ['Interne', 'neutral'],
   reglement_carte: ['Règlement carte', 'neutral'],
-  contribution: ['Contribution', 'brand'],
 };
-export function TypeBadge({ type, contributor }: { type: TxType; contributor?: string | null }) {
+export function TypeBadge({ type }: { type: TxType }) {
   const t = TYPES[type];
   if (!t) return null;
-  return <Badge tone={t[1]}>{t[0] + (type === 'contribution' && contributor ? ' · ' + contributor : '')}</Badge>;
+  return <Badge tone={t[1]}>{t[0]}</Badge>;
+}
+
+/**
+ * Personne d'une opération : pastille à l'initiale (teinte stable par personne) et nom ;
+ * sans personne, « Partagée ». `index` = rang de la personne dans le foyer (teinte).
+ */
+export function PersonTag({ name, index, label }: { name?: string | null; index?: number; label?: string }) {
+  if (!name)
+    return (
+      <span className="person-tag person-none">
+        <span className="person-dot" aria-hidden="true"><Users size={12} strokeWidth={2} /></span>
+        {label ?? 'Partagée'}
+      </span>
+    );
+  return (
+    <span className="person-tag">
+      <span className="person-dot" data-p={(index ?? name.charCodeAt(0)) % 4} aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
+      {label ?? name}
+    </span>
+  );
 }
 
 export interface CategoryTagProps {
@@ -222,9 +241,12 @@ export interface TransactionRow {
   card?: string | null;
   cents: number;
   type: TxType;
-  contributor?: string | null;
+  /** Personne de l'opération (colonne « Personne ») ; null = partagée. */
+  person?: string | null;
+  /** Rang de la personne dans le foyer, pour la teinte de sa pastille. */
+  personIndex?: number;
 }
-const TYPE_AVATAR: Partial<Record<TxType, LucideIcon>> = { transfert_interne: ArrowLeftRight, reglement_carte: CreditCard, contribution: HandCoins };
+const TYPE_AVATAR: Partial<Record<TxType, LucideIcon>> = { transfert_interne: ArrowLeftRight, reglement_carte: CreditCard };
 function TxAvatar({ row }: { row: TransactionRow }) {
   const T = TYPE_AVATAR[row.type];
   if (T) return <span className="cat-ico cat-ico-md cat-ico-none" aria-hidden="true"><T size={16} strokeWidth={1.9} /></span>;
@@ -232,17 +254,18 @@ function TxAvatar({ row }: { row: TransactionRow }) {
 }
 const NEUTRAL_TYPES: Partial<Record<TxType, 1>> = { transfert_interne: 1, reglement_carte: 1 };
 
-export type TxColumn = 'date' | 'libelle' | 'brut' | 'categorie' | 'compte' | 'carte' | 'montant';
+export type TxColumn = 'date' | 'libelle' | 'brut' | 'categorie' | 'personne' | 'compte' | 'carte' | 'montant';
 export const TX_COLUMNS: { key: TxColumn; label: string; required?: boolean; sortable?: boolean }[] = [
   { key: 'date', label: 'Date', sortable: true },
   { key: 'libelle', label: 'Libellé', required: true, sortable: true },
   { key: 'brut', label: 'Libellé brut (sous le libellé)' },
   { key: 'categorie', label: 'Catégorie', sortable: true },
+  { key: 'personne', label: 'Personne' },
   { key: 'compte', label: 'Compte', sortable: true },
   { key: 'carte', label: 'Carte' },
   { key: 'montant', label: 'Montant', required: true, sortable: true },
 ];
-export const DEFAULT_TX_COLUMNS: TxColumn[] = ['date', 'libelle', 'brut', 'categorie', 'compte', 'montant'];
+export const DEFAULT_TX_COLUMNS: TxColumn[] = ['date', 'libelle', 'brut', 'categorie', 'personne', 'compte', 'montant'];
 export type TxSortKey = 'date' | 'libelle' | 'categorie' | 'compte' | 'montant';
 
 export interface TransactionTableProps {
@@ -297,7 +320,7 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
                     <div className="tx-lead-text">
                   <span className="bd-tx-label">
                     {r.label}
-                    <TypeBadge type={r.type} contributor={r.contributor} />
+                    <TypeBadge type={r.type} />
                   </span>
                   {r.raw && show('brut') ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
                   {cardInLabel && r.card ? <span className="bd-tx-sub">{r.card}</span> : null}
@@ -328,6 +351,7 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
                   {r.card && !show('carte') ? <span className="bd-tx-sub">{r.card}</span> : null}
                 </td>
               ),
+              personne: <td key="personne"><PersonTag name={r.person} index={r.personIndex} /></td>,
               carte: <td key="carte">{r.card ? r.card.replace(/^Carte (?=…)/, '') : <span className="bd-tx-sub">—</span>}</td>,
               montant: (
                 <td key="montant" className="bd-num">

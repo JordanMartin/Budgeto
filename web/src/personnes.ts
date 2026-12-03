@@ -1,19 +1,32 @@
 import type { Meta } from './api';
 
-/** Propriétaire réservé d'un compte partagé (ce n'est pas une personne du foyer). */
-export const COMMUN = 'Commun';
+/**
+ * Personnes du foyer : titulaires des comptes, porteurs des cartes, personne de chaque opération.
+ * Facultatif : avec moins de deux personnes, l'interface ne montre ni colonne ni filtre « Personne ».
+ */
+export type PersonneRef = { id: number; nom: string };
 
-/** Personnes du foyer définies dans la configuration. */
-export const personnesOf = (meta: Meta | null | undefined): string[] => meta?.personnes ?? [];
+/** Personnes du foyer, dans l'ordre de la configuration. */
+export const foyerOf = (meta: Meta | null | undefined): PersonneRef[] => meta?.personnes ?? [];
 
-/** Choix du propriétaire d'un compte : les personnes configurées, « Commun », ou non renseigné. */
-export function ownerOptions(personnes: string[], current?: string | null) {
-  const opts = [
-    { value: '', label: 'Non renseigné' },
-    ...personnes.map((p) => ({ value: p, label: p })),
-    { value: COMMUN, label: 'Commun (partagé)' },
-  ];
-  // Valeur historique qui ne correspond plus à une personne : on la montre plutôt que de la perdre.
-  if (current && !opts.some((o) => o.value === current)) opts.splice(1, 0, { value: current, label: `${current} (inconnu)` });
-  return opts;
+/** Noms des personnes du foyer (parts des charges fixes). */
+export const personnesOf = (meta: Meta | null | undefined): string[] => foyerOf(meta).map((p) => p.nom);
+
+/** Le suivi par personne a un sens à partir de deux personnes. */
+export const multiPersonnes = (meta: Meta | null | undefined) => foyerOf(meta).length > 1;
+
+export const nomPersonne = (meta: Meta | null | undefined, id: number | null | undefined) =>
+  id == null ? null : (foyerOf(meta).find((p) => p.id === id)?.nom ?? null);
+
+/** « Alex », « Alex et Sam », « Alex, Sam et Camille » ; null sans titulaire. */
+export function titulairesLabel(meta: Meta | null | undefined, ids: number[] | undefined): string | null {
+  const noms = (ids ?? []).map((id) => nomPersonne(meta, id)).filter((n): n is string => !!n);
+  if (!noms.length) return null;
+  return noms.length === 1 ? noms[0] : `${noms.slice(0, -1).join(', ')} et ${noms[noms.length - 1]}`;
+}
+
+/** Titulaire unique d'un compte, ou null (aucun, ou compte joint). */
+export function titulaireUnique(meta: Meta | null | undefined, accountId: number | null | undefined): number | null {
+  const t = meta?.accounts.find((a) => a.id === accountId)?.titulaires ?? [];
+  return t.length === 1 ? t[0] : null;
 }

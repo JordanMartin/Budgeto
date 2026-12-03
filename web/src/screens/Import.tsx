@@ -4,7 +4,8 @@ import type { ScreenProps } from '../App';
 import { Alert, Badge, Button, Dropzone, Field, Panel, SelectField, Stat } from '../ds';
 import { formatDate } from '../format';
 import { useApi } from '../hooks';
-import { COMMUN, ownerOptions, personnesOf } from '../personnes';
+import { foyerOf } from '../personnes';
+import { TitulairesField } from './ComptesReglages';
 
 interface Preview {
   fichiers: {
@@ -261,9 +262,9 @@ function ConfigureDialog({
     isAccount ? (joint ? 'Compte joint' : guessLivret ? titleCase(target.item.libelleCompte) : 'Compte perso') : `Carte … ${target.item.last4}`,
   );
   const [type, setType] = useState(guessLivret ? 'livret' : 'courant');
-  const personnes = personnesOf(meta);
-  // Un compte joint est commun ; un autre compte revient à la seule personne du foyer s'il n'y en a qu'une.
-  const [proprietaire, setProprietaire] = useState(joint ? COMMUN : personnes.length === 1 ? personnes[0] : '');
+  const foyer = foyerOf(meta);
+  // Un compte joint a pour titulaires tout le foyer ; un autre compte revient à la seule personne du foyer s'il n'y en a qu'une.
+  const [titulaires, setTitulaires] = useState<number[]>(joint || foyer.length === 1 ? foyer.map((p) => p.id) : []);
   const [accountId, setAccountId] = useState(target.kind === 'card' ? String(target.item.parentAccountId ?? '') : '');
   const [mode, setMode] = useState('deferred');
   const [dateEffet, setDateEffet] = useState('');
@@ -277,7 +278,7 @@ function ConfigureDialog({
         await api('/api/accounts', {
           body: {
             nature: 'imported', nom, type, numero: target.item.numero, libelle_compte: target.item.libelleCompte, institution: 'BoursoBank',
-            groupe_360: type === 'livret' ? 'epargne' : 'courant', proprietaire: proprietaire || null,
+            groupe_360: type === 'livret' ? 'epargne' : 'courant', titulaires,
           },
         });
       } else {
@@ -304,8 +305,10 @@ function ConfigureDialog({
             {target.kind === 'account' ? (
               <div className="form-grid">
                 <SelectField label="Type" value={type} onChange={(e) => setType(e.target.value)} options={ACCOUNT_TYPES} />
-                <SelectField label="Propriétaire" value={proprietaire} onChange={(e) => setProprietaire(e.target.value)} options={ownerOptions(personnes)} hint={personnes.length ? '« Commun » pour un compte partagé, comme le joint' : 'Ajoutez les personnes du foyer dans Configuration'} />
               </div>
+            ) : null}
+            {target.kind === 'account' ? (
+              <TitulairesField foyer={foyer} value={titulaires} onChange={setTitulaires} />
             ) : (
               <div className="form-grid">
                 <SelectField

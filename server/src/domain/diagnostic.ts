@@ -41,13 +41,14 @@ interface TxRow {
   libelle_brut: string;
   type: string;
   sous_type: string | null;
-  contributeur: string | null;
+  personne_id: number | null;
+  personne_manuelle: number;
   type_manuel: number;
   settlement_id: number | null;
 }
 
 const TX_COLS = `id, account_id, card_id, import_batch_id, rang_fichier, date_op, date_valeur, date_achat, montant, solde_csv, libelle_brut,
-  type, sous_type, contributeur, type_manuel, settlement_id`;
+  type, sous_type, personne_id, personne_manuelle, type_manuel, settlement_id`;
 
 export function buildDiagnostic(db: DB, opts: DiagnosticOptions = {}) {
   const ref = opts.ref ?? today();
@@ -65,7 +66,8 @@ export function buildDiagnostic(db: DB, opts: DiagnosticOptions = {}) {
     nature: a.nature,
     type: a.type,
     groupe_360: a.groupe_360,
-    proprietaire: a.proprietaire,
+    titulaires: db.prepare('SELECT personne_id FROM account_titulaire WHERE account_id = ?').pluck().all(a.id),
+    non_suivi: a.non_suivi,
     numero: last4(a.numero),
     iban: last4(a.iban),
     motif_libelle: a.motif_libelle,
@@ -191,7 +193,6 @@ export function buildDiagnostic(db: DB, opts: DiagnosticOptions = {}) {
     comptes,
     cartes,
     imports,
-    regles_contribution: db.prepare('SELECT id, account_id, motif, montant, contributeur FROM contribution_rule').all(),
     anomalies: list.filter((a) => a.tone !== 'success').map((a) => ({ ...sanitize(a), contexte: contexte(a) })),
   };
 }

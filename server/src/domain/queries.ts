@@ -2,13 +2,14 @@ import type { DB } from '../db.js';
 import { checkBalances, pairTransfers } from './matching.js';
 import { recurringAlerts } from './recurring.js';
 import { accountPositions, listInstruments, STALE_PRICE_DAYS, trackedAccountIds } from './placements.js';
+import { titulaireNames } from './personnes.js';
 
 // ---------------------------------------------------------------------------
 // Transactions
 // ---------------------------------------------------------------------------
 
 export const NEUTRAL_TYPES = ['transfert_interne', 'reglement_carte'] as const;
-export const ALL_TYPES = ['normal', 'transfert_interne', 'reglement_carte', 'contribution'] as const;
+export const ALL_TYPES = ['normal', 'transfert_interne', 'reglement_carte'] as const;
 
 export interface TxFilters {
   accounts?: number[];
@@ -19,8 +20,9 @@ export interface TxFilters {
   max?: number;
   sens?: 'debit' | 'credit';
   categories?: number[];
-  types?: string[]; // par défaut : normal + contribution (règlements carte et transferts masqués)
-  contributeur?: string;
+  types?: string[]; // par défaut : normal (règlements carte et transferts masqués)
+  /** Personnes (identifiants) ; null = opérations partagées, sans personne. */
+  personnes?: (number | null)[];
   /** Charges fixes : transactions rattachées à l'une d'elles. */
   recurring?: number[];
   /** Origine de la catégorie : manual, rule, bourso, llm, ou aucune (sans catégorie). */
@@ -76,8 +78,14 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
     if (f.sources.includes('aucune')) parts.push('t.category_id IS NULL');
     where.push(`(${parts.join(' OR ')})`);
   }
-  inList('t.type', f.types?.length ? f.types : ['normal', 'contribution']);
-  if (f.contributeur) (where.push('t.contributeur = ?'), params.push(f.contributeur));
+  inList('t.type', f.types?.length ? f.types : ['normal']);
+  if (f.personnes?.length) {
+    const ids = f.personnes.filter((p): p is number => p != null);
+    const parts: string[] = [];
+    if (ids.length) (parts.push(`t.personne_id IN (${ids.map(() => '?').join(',')})`), params.push(...ids));
+    if (f.personnes.includes(null)) parts.push('t.personne_id IS NULL');
+    where.push(`(${parts.join(' OR ')})`);
+  }
   if (f.recurring?.length) inList('t.recurring_id', f.recurring);
   if (f.q?.trim()) {
     where.push('t.id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?)');
@@ -91,7 +99,8 @@ const FROM = `FROM "transaction" t
   JOIN account a ON a.id = t.account_id
   LEFT JOIN card k ON k.id = t.card_id
   LEFT JOIN category c ON c.id = t.category_id
-  LEFT JOIN category cp ON cp.id = c.parent_id`;
+  LEFT JOIN category cp ON cp.id = c.parent_id
+  LEFT JOIN personne pe ON pe.id = t.personne_id`;
 
 export const TX_SORTS = ['date', 'libelle', 'categorie', 'compte', 'montant'] as const;
 export type TxSort = (typeof TX_SORTS)[number];
@@ -135,7 +144,7 @@ export function listTransactions(db: DB, f: TxFilters) {
   const rows = db
     .prepare(
       `SELECT t.*,
-        a.nom AS compte_nom, k.nom AS carte_nom, k.last4 AS carte_last4,
+        a.nom AS compte_nom, k.nom AS carte_nom, k.last4 AS carte_last4, pe.nom AS personne_nom,
         c.nom AS categorie_nom, c.couleur AS categorie_couleur, cp.nom AS categorie_parent_nom, cp.couleur AS categorie_parent_couleur,
         (SELECT COUNT(*) FROM transaction_split s WHERE s.transaction_id = t.id) AS nb_parts,
         (SELECT r.nom FROM recurring r WHERE r.id = t.recurring_id) AS charge_nom
@@ -186,7 +195,7 @@ export function exportTransactionsCsv(db: DB, f: TxFilters): string {
     page++;
     batch = listTransactions(db, { ...f, page, pageSize: 500 }).rows as Record<string, unknown>[];
   }
-  const head = ['Date budget', 'Date opération', 'Date valeur', 'Libellé', 'Libellé brut', 'Catégorie', 'Compte', 'Carte', 'Type', 'Contributeur', 'Montant', 'Note'];
+  const head = ['Date budget', 'Date opération', 'Date valeur', 'Libellé', 'Libellé brut', 'Catégorie', 'Compte', 'Carte', 'Type', 'Personne', 'Montant', 'Note'];
   const esc = (v: unknown) => {
     const s = v == null ? '' : String(v);
     return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -197,7 +206,7 @@ export function exportTransactionsCsv(db: DB, f: TxFilters): string {
       r.date_budget, r.date_op, r.date_valeur,
       r.libelle_perso ?? r.libelle_suggere ?? r.libelle_brut, r.libelle_brut,
       r.categorie_parent_nom ? `${r.categorie_parent_nom} › ${r.categorie_nom}` : r.categorie_nom,
-      r.compte_nom, r.carte_nom ?? (r.carte_last4 ? `… ${r.carte_last4}` : ''), r.type, r.contributeur,
+      r.compte_nom, r.carte_nom ?? (r.carte_last4 ? `… ${r.carte_last4}` : ''), r.type, r.personne_nom,
       fr(r.montant as number), r.note,
     ].map(esc).join(';'),
   );
@@ -232,7 +241,8 @@ export function cardPending(db: DB, cardId: number): number {
 }
 
 export function accounts360(db: DB, ref = today()) {
-  const accounts = db.prepare('SELECT * FROM account WHERE actif = 1 ORDER BY groupe_360, nature, nom').all() as Record<string, any>[];
+  const accounts = db.prepare('SELECT * FROM account WHERE actif = 1 AND non_suivi = 0 ORDER BY groupe_360, nature, nom').all() as Record<string, any>[];
+  const titulaires = titulaireNames(db);
   const lastSnap = db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date DESC, source = \'manual\' DESC LIMIT 1');
   const cards = db.prepare('SELECT id, nom, last4, date_fin FROM card WHERE account_id = ?');
   const staleLimit = addDays(ref, -STALE_DAYS);
@@ -253,7 +263,7 @@ export function accounts360(db: DB, ref = today()) {
       type: a.type,
       institution: a.institution,
       groupe: a.groupe_360,
-      proprietaire: a.proprietaire,
+      titulaires: titulaires.get(a.id) ?? [],
       solde: pos ? pos.total : snap?.montant ?? 0,
       date: pos ? pos.coursAu : snap?.date ?? null,
       manuel: !pos && snap?.source === 'manual',
@@ -319,7 +329,7 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
   // Paires de transferts ambiguës.
   const remaining = db
     .prepare(`SELECT t.id, t.account_id AS accountId, t.date_op AS dateOp, t.montant, t.libelle_brut, a.nom AS compte
-      FROM "transaction" t JOIN account a ON a.id = t.account_id WHERE t.card_id IS NULL AND t.type IN ('normal', 'contribution') AND t.type_manuel = 0`)
+      FROM "transaction" t JOIN account a ON a.id = t.account_id WHERE t.card_id IS NULL AND t.type = 'normal' AND t.type_manuel = 0`)
     .all() as { id: number; accountId: number; dateOp: string; montant: number; libelle_brut: string; compte: string }[];
   const byId = new Map(remaining.map((r) => [r.id, r]));
   for (const amb of pairTransfers(remaining.map((r) => ({ ...r, libelle: r.libelle_brut }))).ambiguous) {
@@ -344,7 +354,7 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
   const externals = db
     .prepare(`SELECT a.id, a.nom, (SELECT date FROM balance_snapshot WHERE account_id = a.id ORDER BY date DESC LIMIT 1) AS date,
       (SELECT montant FROM balance_snapshot WHERE account_id = a.id ORDER BY date DESC LIMIT 1) AS montant
-      FROM account a WHERE a.nature = 'external' AND a.actif = 1`)
+      FROM account a WHERE a.nature = 'external' AND a.actif = 1 AND a.non_suivi = 0`)
     .all() as { id: number; nom: string; date: string | null; montant: number | null }[];
   const tracked = trackedAccountIds(db);
   for (const e of externals)

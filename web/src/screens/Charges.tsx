@@ -9,7 +9,7 @@ import { formatCents, formatDate, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
 import { FoldPanel, RankBars, StatusBar, useFold, type StatusSegment } from './BudgetFold';
 import { Modal, OptionalLinks } from '../Modal';
-import { COMMUN } from '../personnes';
+import { nomPersonne, personnesOf } from '../personnes';
 
 // ---------------------------------------------------------------- Types de l'API
 
@@ -69,7 +69,7 @@ interface Detected {
   motif: string;
   accountId: number;
   compte: string;
-  proprietaire: string | null;
+  titulaires: string[];
   periodicite: Periodicite;
   jour: number;
   montant: number;
@@ -277,13 +277,12 @@ export const ChargesSection = forwardRef<
   const [form, setForm] = useState<Form | null>(null);
 
   // Personnes du foyer configurées, dans l'ordre de la configuration.
-  const personnes = useMemo(() => meta?.personnes ?? [], [meta]);
+  const personnes = useMemo(() => personnesOf(meta), [meta]);
 
-  /** Répartition proposée pour un compte : son propriétaire, ou parts égales pour un compte commun. */
+  /** Répartition proposée pour un compte : parts égales entre ses titulaires, sinon entre toutes les personnes du foyer. */
   const defaultParts = (accountId: number | null): Part[] => {
-    const owner = meta?.accounts.find((a) => a.id === accountId)?.proprietaire;
-    if (owner && owner !== COMMUN && personnes.includes(owner)) return [{ personne: owner, part: '100' }];
-    const people = personnes;
+    const titulaires = (meta?.accounts.find((a) => a.id === accountId)?.titulaires ?? []).map((id) => nomPersonne(meta, id)).filter((n): n is string => !!n);
+    const people = titulaires.length ? titulaires : personnes;
     if (!people.length) return [];
     const share = Math.floor(10000 / people.length) / 100;
     return people.map((p, i) => ({ personne: p, part: String(i === 0 ? Math.round((100 - share * (people.length - 1)) * 100) / 100 : share).replace('.', ',') }));
