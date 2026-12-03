@@ -55,7 +55,7 @@ export function BalanceView({ data, onAddRevenu, compact }: { data: MonthBalance
         </span>
         {r.attendu - recuVisible > 0 ? (
           <span>
-            <i className="balance-swatch is-attendu" aria-hidden="true" /> à venir {formatCents(r.attendu - recuVisible)}
+            <i className="balance-swatch is-attendu" aria-hidden="true" /> attendus {formatCents(r.attendu - recuVisible)}
           </span>
         ) : null}
         <span>
