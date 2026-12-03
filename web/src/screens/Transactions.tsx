@@ -79,7 +79,7 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
     to: p.get('to') ?? '',
     min: '',
     max: '',
-    sens: '',
+    sens: (p.get('sens') ?? '') as Filters['sens'],
     categories: ids('categories'),
     types: p.get('types') ? (p.get('types')!.split(',') as TypeKey[]) : DEFAULT_TYPES,
     contributeur: p.get('contributeur') ?? '',

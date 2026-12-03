@@ -167,6 +167,20 @@ describe('statistiques et budgets', () => {
     expect(s.depenses[0]).toMatchObject({ nom: 'Alimentation', total: 40000, mois: [10000, 30000] });
   });
 
+  it('détaille un mois par jour et filtre par catégorie (sous-catégories comprises)', () => {
+    const db = withLivret();
+    const s = stats(db, { from: '2026-07-01', to: '2026-07-31' });
+    expect(s.pas).toBe('jour');
+    expect(s.mois).toHaveLength(31);
+    expect(s.totaux[1]).toMatchObject({ mois: '2026-07-02', depenses: 12000 });
+    expect(s.totaux[19]).toMatchObject({ mois: '2026-07-20', depenses: -2000 });
+    const alim = db.prepare("SELECT id FROM category WHERE nom = 'Alimentation'").pluck().get() as number;
+    const f = stats(db, { from: '2026-07', to: '2026-08', categories: [alim] });
+    expect(f.pas).toBe('mois');
+    expect(f.total).toMatchObject({ depenses: 40000, revenus: 0 });
+    expect(f.depenses.map((c) => [c.nom, c.parent, c.total])).toEqual([['Supermarché', 'Alimentation', 40000]]);
+  });
+
   it('suit un budget historisé et la dépense du mois, sous-catégories comprises', () => {
     const db = withLivret();
     const alim = db.prepare("SELECT id FROM category WHERE nom = 'Alimentation'").pluck().get() as number;

@@ -233,3 +233,10 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
   .catpick-pop { left: 16px !important; right: 16px; width: auto !important; top: 16px !important; bottom: auto !important; max-height: 60vh !important; }
   .catpick-opt { padding-top: 10px; padding-bottom: 10px; }
 }
+
+/* Analyse : filtres, zoom, actions du classement */
+.analyse-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.analyse-dates .bd-input { width: auto; }
+.popover-right { left: auto; right: 0; }
+.rank-item.has-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1); }
+.analyse-tabs { display: flex; }

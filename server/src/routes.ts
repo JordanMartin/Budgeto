@@ -324,10 +324,16 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
 
   // ---------------------------------------------------------------- Statistiques
   app.get<{ Querystring: Record<string, string> }>('/api/stats', async (req, reply) => {
-    const ym = /^\d{4}-\d{2}$/;
+    const ok = /^\d{4}-\d{2}(-\d{2})?$/;
     const { from, to } = req.query;
-    if (!ym.test(from ?? '') || !ym.test(to ?? '') || from > to) return reply.code(400).send({ error: 'Période invalide (AAAA-MM).' });
-    return stats(db, { from, to, accounts: nums(req.query.accounts), parent: req.query.parent ? Number(req.query.parent) : undefined });
+    if (!ok.test(from ?? '') || !ok.test(to ?? '') || from > to) return reply.code(400).send({ error: 'Période invalide (AAAA-MM ou AAAA-MM-JJ).' });
+    return stats(db, {
+      from,
+      to,
+      accounts: nums(req.query.accounts),
+      categories: nums(req.query.categories),
+      parent: req.query.parent ? Number(req.query.parent) : undefined,
+    });
   });
 
   // ---------------------------------------------------------------- Budgets

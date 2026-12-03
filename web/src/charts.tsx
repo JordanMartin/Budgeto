@@ -18,6 +18,11 @@ export interface Serie {
 const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 /** « 2026-11 » → « nov. » ; l'année s'ajoute en janvier ou au premier mois affiché. */
 export function monthTick(ym: string, first: boolean): string {
+  // Jour (AAAA-MM-JJ) : son numéro, avec le mois le 1er et au premier jour affiché.
+  if (ym.length === 10) {
+    const [, m, d] = ym.split('-');
+    return first || d === '01' ? `${Number(d)} ${MONTHS_SHORT[Number(m) - 1]}` : String(Number(d));
+  }
   const [y, m] = ym.split('-');
   const s = MONTHS_SHORT[Number(m) - 1];
   return first || m === '01' ? `${s} ${y.slice(2)}` : s;
@@ -202,8 +207,10 @@ export function ColumnChart({ categories, series, stacked, height = 240, extra, 
 }
 
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
-function formatMonthLong(ym: string) {
-  const [y, m] = ym.split('-');
+const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+export function formatMonthLong(ym: string) {
+  const [y, m, d] = ym.split('-');
+  if (d) return `${WEEKDAYS[new Date(Number(y), Number(m) - 1, Number(d)).getDay()]} ${Number(d)} ${MONTHS[Number(m) - 1]} ${y}`;
   return `${MONTHS[Number(m) - 1]} ${y}`;
 }
 
@@ -228,6 +235,8 @@ export interface RankItem {
   value: number;
   hint?: string;
   onClick?: () => void;
+  /** Bouton secondaire à droite de la ligne (ex. voir les transactions). */
+  action?: ReactNode;
 }
 
 /** Barres horizontales classées : une seule série, donc une seule couleur (chart-1). */
@@ -254,7 +263,7 @@ export function RankBars({ items, total }: { items: RankItem[]; total: number })
           </>
         );
         return (
-          <li key={it.key}>
+          <li key={it.key} className={it.action ? 'rank-item has-action' : 'rank-item'}>
             {it.onClick ? (
               <button type="button" className="rank-row rank-row-btn" onClick={it.onClick}>
                 {body}
@@ -262,6 +271,7 @@ export function RankBars({ items, total }: { items: RankItem[]; total: number })
             ) : (
               <div className="rank-row">{body}</div>
             )}
+            {it.action}
           </li>
         );
       })}

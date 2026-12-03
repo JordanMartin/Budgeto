@@ -36,30 +36,58 @@ export function monthsBetween(from: string, to: string): string[] {
   return out;
 }
 
+export function daysBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  const d = new Date(`${from}T00:00:00Z`);
+  for (let k = d.toISOString().slice(0, 10); k <= to && out.length < 400; d.setUTCDate(d.getUTCDate() + 1), k = d.toISOString().slice(0, 10)) out.push(k);
+  return out;
+}
+
+/** Au-delà de cette durée, les statistiques sont par mois ; en dessous, par jour. */
+export const MAX_DAYS_PAR_JOUR = 31;
+
 export interface StatsQuery {
-  from: string; // AAAA-MM
-  to: string; // AAAA-MM
+  /** Début : AAAA-MM (premier jour du mois) ou AAAA-MM-JJ. */
+  from: string;
+  /** Fin : AAAA-MM (dernier jour du mois) ou AAAA-MM-JJ. */
+  to: string;
   accounts?: number[];
-  /** Détail d'une catégorie de niveau 1 : ses sous-catégories au lieu des catégories de niveau 1. */
+  /** Catégories retenues (une catégorie de niveau 1 inclut ses sous-catégories). Le classement est alors par sous-catégorie. */
+  categories?: number[];
+  /** Ancien paramètre : équivaut à categories = [parent]. */
   parent?: number;
 }
 
 export interface CategorySerie {
   id: number | null;
   nom: string;
+  /** Nom de la catégorie parente, quand le classement est par sous-catégorie. */
+  parent: string | null;
   couleur: string | null;
   total: number;
   mois: number[];
 }
 
 export function stats(db: DB, q: StatsQuery) {
-  const mois = monthsBetween(q.from, q.to);
+  const du = q.from.length === 7 ? `${q.from}-01` : q.from;
+  const au = q.to.length === 7 ? monthEnd(q.to) : q.to;
+  const jours = daysBetween(du, au);
+  const pas: 'jour' | 'mois' = jours.length <= MAX_DAYS_PAR_JOUR ? 'jour' : 'mois';
+  // Clés des périodes : AAAA-MM-JJ par jour, AAAA-MM par mois. Le nom « mois » est gardé pour l'API.
+  const mois = pas === 'jour' ? jours : monthsBetween(du.slice(0, 7), au.slice(0, 7));
+  const keyLen = pas === 'jour' ? 10 : 7;
   const idx = new Map(mois.map((m, i) => [m, i]));
-  const params: unknown[] = [`${q.from}-01`, monthEnd(q.to)];
+  const params: unknown[] = [du, au];
   let accountSql = '';
   if (q.accounts?.length) {
     accountSql = ` AND l.account_id IN (${q.accounts.map(() => '?').join(',')})`;
     params.push(...q.accounts);
+  }
+  const categories = q.categories?.length ? q.categories : q.parent ? [q.parent] : [];
+  if (categories.length) {
+    const marks = categories.map(() => '?').join(',');
+    accountSql += ` AND (l.category_id IN (${marks}) OR c.parent_id IN (${marks}))`;
+    params.push(...categories, ...categories);
   }
   const base = `FROM ligne_budget l LEFT JOIN category c ON c.id = l.category_id
     WHERE l.date_budget BETWEEN ? AND ?${accountSql}`;
@@ -68,7 +96,7 @@ export function stats(db: DB, q: StatsQuery) {
   const totaux = mois.map((m) => ({ mois: m, depenses: 0, revenus: 0, epargne: 0 }));
   for (const r of db
     .prepare(
-      `SELECT substr(l.date_budget, 1, 7) AS m,
+      `SELECT substr(l.date_budget, 1, ${keyLen}) AS m,
         COALESCE(-SUM(CASE WHEN ${DEPENSE_SQL} THEN l.montant END), 0) AS depenses,
         COALESCE(SUM(CASE WHEN ${REVENU_SQL} THEN l.montant END), 0) AS revenus
        ${base} GROUP BY m`,
@@ -79,7 +107,7 @@ export function stats(db: DB, q: StatsQuery) {
   }
 
   // Épargne du mois : transferts des comptes courants vers les livrets et placements, moins les retours.
-  const linkParams: unknown[] = [`${q.from}-01`, monthEnd(q.to)];
+  const linkParams: unknown[] = [du, au];
   let linkAccounts = '';
   if (q.accounts?.length) {
     const marks = q.accounts.map(() => '?').join(',');
@@ -88,7 +116,7 @@ export function stats(db: DB, q: StatsQuery) {
   }
   for (const r of db
     .prepare(
-      `SELECT substr(o.date_budget, 1, 7) AS m, o.montant, ao.groupe_360 AS g_out, ai.groupe_360 AS g_in, tl.external_account_id AS ext,
+      `SELECT substr(o.date_budget, 1, ${keyLen}) AS m, o.montant, ao.groupe_360 AS g_out, ai.groupe_360 AS g_in, tl.external_account_id AS ext,
         ae.groupe_360 AS g_ext
        FROM transfer_link tl
        JOIN "transaction" o ON o.id = tl.tx_out_id
@@ -112,23 +140,22 @@ export function stats(db: DB, q: StatsQuery) {
     else if (outSaving && !inSaving) totaux[i].epargne -= Math.abs(amount);
   }
 
-  // Dépenses par catégorie (niveau 1, ou sous-catégories d'un parent).
-  const groupExpr = q.parent ? 'l.category_id' : 'COALESCE(c.parent_id, l.category_id)';
-  const parentFilter = q.parent ? ' AND (c.parent_id = ? OR l.category_id = ?)' : '';
-  const catParams = q.parent ? [...params, q.parent, q.parent] : params;
+  // Dépenses par catégorie : niveau 1, ou sous-catégories quand un filtre de catégories est posé.
+  const detail = categories.length > 0;
+  const groupExpr = detail ? 'l.category_id' : 'COALESCE(c.parent_id, l.category_id)';
   const byCat = (kind: string) => {
     const series = new Map<number | null, CategorySerie>();
     const sign = kind === DEPENSE_SQL ? -1 : 1;
     for (const r of db
       .prepare(
-        `SELECT ${groupExpr} AS cat, substr(l.date_budget, 1, 7) AS m, SUM(l.montant) AS s
-         ${base}${parentFilter} AND ${kind} GROUP BY cat, m`,
+        `SELECT ${groupExpr} AS cat, substr(l.date_budget, 1, ${keyLen}) AS m, SUM(l.montant) AS s
+         ${base} AND ${kind} GROUP BY cat, m`,
       )
-      .all(...catParams) as { cat: number | null; m: string; s: number }[]) {
+      .all(...params) as { cat: number | null; m: string; s: number }[]) {
       const i = idx.get(r.m);
       if (i === undefined) continue;
       let serie = series.get(r.cat);
-      if (!serie) series.set(r.cat, (serie = { id: r.cat, nom: '', couleur: null, total: 0, mois: mois.map(() => 0) }));
+      if (!serie) series.set(r.cat, (serie = { id: r.cat, nom: '', parent: null, couleur: null, total: 0, mois: mois.map(() => 0) }));
       serie.mois[i] += sign * r.s;
       serie.total += sign * r.s;
     }
@@ -140,8 +167,10 @@ export function stats(db: DB, q: StatsQuery) {
     return [...series.values()]
       .map((s) => {
         const c = s.id != null ? cats.get(s.id) : undefined;
-        const nom = !c ? 'Sans catégorie' : q.parent && c.id === q.parent ? `${c.nom} (sans sous-catégorie)` : c.nom;
-        return { ...s, nom, couleur: c?.couleur ?? (c?.parent_id ? (cats.get(c.parent_id)?.couleur ?? null) : null) };
+        const hasChildren = detail && c && c.parent_id === null && [...cats.values()].some((x) => x.parent_id === c.id);
+        const nom = !c ? 'Sans catégorie' : hasChildren ? `${c.nom} (sans sous-catégorie)` : c.nom;
+        const parent = detail && c?.parent_id ? (cats.get(c.parent_id)?.nom ?? null) : null;
+        return { ...s, nom, parent, couleur: c?.couleur ?? (c?.parent_id ? (cats.get(c.parent_id)?.couleur ?? null) : null) };
       })
       .filter((s) => s.total !== 0)
       .sort((a, b) => b.total - a.total);
@@ -150,7 +179,7 @@ export function stats(db: DB, q: StatsQuery) {
   // Contributions au compte joint, par contributeur.
   const contributions = new Map<string, { contributeur: string; total: number; mois: number[] }>();
   for (const r of db
-    .prepare(`SELECT l.contributeur AS who, substr(l.date_budget, 1, 7) AS m, SUM(l.montant) AS s ${base} AND l.type = 'contribution' AND l.contributeur IS NOT NULL GROUP BY who, m`)
+    .prepare(`SELECT l.contributeur AS who, substr(l.date_budget, 1, ${keyLen}) AS m, SUM(l.montant) AS s ${base} AND l.type = 'contribution' AND l.contributeur IS NOT NULL GROUP BY who, m`)
     .all(...params) as { who: string; m: string; s: number }[]) {
     const i = idx.get(r.m);
     if (i === undefined) continue;
@@ -162,6 +191,9 @@ export function stats(db: DB, q: StatsQuery) {
 
   const sum = (k: 'depenses' | 'revenus' | 'epargne') => totaux.reduce((s, t) => s + t[k], 0);
   return {
+    du,
+    au,
+    pas,
     mois,
     totaux,
     total: { depenses: sum('depenses'), revenus: sum('revenus'), epargne: sum('epargne') },
