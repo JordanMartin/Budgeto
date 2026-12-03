@@ -2,8 +2,8 @@ import { CommandPalette } from './CommandPalette';
 import { takeNavigation } from './history';
 import { setIconRegistry } from './icons';
 import { useCallback, useEffect, useState } from 'react';
-import { api, setUnauthorizedHandler, type Meta } from './api';
-import { AppNav, Button, Icon, type AppNavItem } from './ds';
+import { api, setUnauthorizedHandler, type Meta, type Moi } from './api';
+import { AppNav, Button, Icon, Segmented, type AppNavItem } from './ds';
 import { currentTheme, toggleTheme } from './theme';
 import { Login } from './screens/Login';
 import { Transactions } from './screens/Transactions';
@@ -61,12 +61,17 @@ function lastImportLabel(utc: string | null | undefined) {
 
 type AuthState = 'loading' | 'setup' | 'login' | 'ok';
 
+/** Lien d'invitation : #/invitation/<jeton>. */
+const invitationToken = () => window.location.hash.match(/^#\/?invitation\/([\w-]+)/)?.[1] ?? null;
+
 export function App() {
   const [auth, setAuth] = useState<AuthState>('loading');
   const [route, setRoute] = useState(readRoute);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [theme, setTheme] = useState(currentTheme);
   const [palette, setPalette] = useState(false);
+  const [moi, setMoi] = useState<Moi | null>(null);
+  const [invitation, setInvitation] = useState(invitationToken);
 
   // Ctrl K / ⌘ K : recherche rapide. « G » puis une lettre : aller à un écran (hors champs de saisie).
   useEffect(() => {
@@ -121,9 +126,55 @@ export function App() {
     if (auth === 'ok') refreshMeta();
   }, [auth, refreshMeta, route.screen]);
 
+  const refreshMoi = useCallback(async () => {
+    try {
+      setMoi(await api<Moi>('/api/moi'));
+    } catch {
+      /* 401 géré par le handler */
+    }
+  }, []);
+  useEffect(() => {
+    if (auth === 'ok') refreshMoi();
+    else setMoi(null);
+  }, [auth, refreshMoi]);
+
+  // Déjà connecté : le lien d'invitation ne sert pas.
+  useEffect(() => {
+    if (auth === 'ok' && invitation) {
+      setInvitation(null);
+      navigate('accueil');
+    }
+  }, [auth, invitation]);
+
+  /** Bascule Moi / Foyer : mémorisée pour l'utilisateur, l'écran est rechargé avec la nouvelle vue. */
+  const setVue = async (vue: 'moi' | 'foyer') => {
+    if (!moi || moi.vue === vue) return;
+    setMoi({ ...moi, vue });
+    await api('/api/moi', { method: 'PATCH', body: { vue } });
+    setRoute((r) => ({ ...readRoute(), n: r.n + 1 }));
+  };
+
   setIconRegistry(meta);
   if (auth === 'loading') return null;
+  if (invitation && auth !== 'ok')
+    return (
+      <Login
+        setup={false}
+        invitation={invitation}
+        onDone={() => {
+          setInvitation(null);
+          navigate('accueil');
+          setAuth('ok');
+        }}
+        onCancel={() => {
+          setInvitation(null);
+          navigate('accueil');
+        }}
+      />
+    );
   if (auth !== 'ok') return <Login setup={auth === 'setup'} onDone={() => setAuth('ok')} />;
+  // Bascule proposée dès que le foyer compte au moins deux personnes.
+  const multi = (meta?.personnes.length ?? 0) > 1;
 
   const items: AppNavItem[] = [
     { id: 'accueil', label: 'Accueil', icon: 'home' },
@@ -139,6 +190,7 @@ export function App() {
     // Les catégories se règlent depuis Configuration (carte de synthèse).
     { id: 'configuration', label: 'Configuration', icon: 'settings', subs: [
       { label: 'Foyer', href: '#/configuration?voir=foyer' },
+      { label: 'Membres', href: '#/configuration?voir=membres' },
       { label: 'Catégories', href: '#/categories' },
       { label: 'Sécurité', href: '#/configuration?voir=securite' },
     ] },
@@ -149,7 +201,7 @@ export function App() {
     setAuth('login');
   };
 
-  const props = { meta, refreshMeta, params: route.params };
+  const props = { meta, refreshMeta, params: route.params, moi, refreshMoi };
   return (
     <div className="app">
       <AppNav
@@ -159,6 +211,25 @@ export function App() {
         onSelect={(id) => navigate(id as Screen)}
         top={
           <div className="nav-top">
+            {multi && moi ? (
+              moi.personne_id != null ? (
+                <div className="nav-vue">
+                  <Segmented
+                    label="Vue"
+                    value={moi.vue}
+                    onChange={setVue}
+                    options={[
+                      { value: 'moi', label: moi.personne ?? 'Moi' },
+                      { value: 'foyer', label: 'Foyer' },
+                    ]}
+                  />
+                </div>
+              ) : (
+                <a className="nav-vue-choisir caption" href="#/configuration?voir=membres">
+                  Qui êtes-vous dans le foyer ?
+                </a>
+              )
+            ) : null}
             <button type="button" className="nav-search" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
               <Icon name="search" />
               <span>Rechercher</span>
@@ -184,6 +255,7 @@ export function App() {
           </>
         }
       />
+      {!moi ? null : <>
       <CommandPalette meta={meta} open={palette} onClose={() => setPalette(false)} onToggleTheme={() => setTheme(toggleTheme())} />
       {route.screen === 'accueil' && <Accueil key={route.n} {...props} />}
       {route.screen === 'transactions' && <Transactions key={route.n} {...props} />}
@@ -194,6 +266,7 @@ export function App() {
       {route.screen === 'anomalies' && <Anomalies key={route.n} {...props} />}
       {route.screen === 'configuration' && <Configuration key={route.n} {...props} />}
       {route.screen === 'categories' && <Categories key={route.n} {...props} />}
+      </>}
     </div>
   );
 }
@@ -202,4 +275,10 @@ export interface ScreenProps {
   meta: Meta | null;
   refreshMeta: () => void;
   params: URLSearchParams;
+  /** Utilisateur connecté et sa vue (null pendant le chargement). */
+  moi: Moi | null;
+  refreshMoi: () => void;
 }
+
+/** Vue Moi active : identifiant de la personne de l'utilisateur, sinon null (vue Foyer). */
+export const vueMoi = (moi: Moi | null): number | null => (moi?.vue === 'moi' && moi.personne_id != null ? moi.personne_id : null);

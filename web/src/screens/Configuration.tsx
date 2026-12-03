@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
-import { api } from '../api';
+import { api, type Moi } from '../api';
 import type { ScreenProps } from '../App';
-import { Alert, Button, Field, Icon, Panel } from '../ds';
+import { Alert, Badge, Button, Field, Icon, Panel, PersonTag, SelectField } from '../ds';
 import { ChevronRight } from 'lucide-react';
 import { formatDate, todayIso } from '../format';
 import { useApi } from '../hooks';
@@ -17,7 +17,7 @@ import { useSave } from './Tables';
 
 interface Personne { id: number; nom: string; ordre: number; usage: { comptes: number; cartes: number; charges: number; transactions: number } }
 
-export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
+export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: ScreenProps) {
   const personnes = useApi<Personne[]>('/api/personnes');
   const voir = params.get('voir');
 
@@ -53,6 +53,16 @@ export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
         <Rattachement multi={(personnes.data?.length ?? 0) > 1} />
       </section>
 
+      <section id="membres" className="stack-lg" aria-labelledby="titre-membres">
+        <header className="config-section-head">
+          <div>
+            <h2 id="titre-membres" className="section-title">Membres et connexions</h2>
+            <p className="muted" style={{ margin: 0 }}>Chaque personne du foyer peut avoir sa propre connexion. Elle voit ses opérations en vue Moi, et tout le foyer en vue Foyer.</p>
+          </div>
+        </header>
+        <Membres moi={moi} personnes={personnes.data ?? []} onChange={() => (refresh(), refreshMoi())} />
+      </section>
+
       <section id="categories" className="stack-lg" aria-labelledby="titre-categories">
         <header className="config-section-head">
           <h2 id="titre-categories" className="section-title">Catégories</h2>
@@ -64,6 +74,147 @@ export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
         <Security />
       </div>
     </main>
+  );
+}
+
+interface Membre {
+  id: number;
+  nom: string;
+  utilisateur: { id: number; gestion: number; passkeys: number; derniere_connexion: string | null } | null;
+  invitation: { id: number; expires_at: string } | null;
+}
+
+/** Durée restante d'une invitation (« 47 h », « 20 min »). */
+function restant(utc: string) {
+  const ms = Date.parse(utc.replace(' ', 'T') + 'Z') - Date.now();
+  if (ms <= 0) return 'expirée';
+  const h = Math.floor(ms / 3600000);
+  return h >= 1 ? `${h} h` : `${Math.max(1, Math.round(ms / 60000))} min`;
+}
+
+function Membres({ moi, personnes, onChange }: { moi: Moi | null; personnes: Personne[]; onChange: () => void }) {
+  const membres = useApi<{ moi: number; gestion: number; membres: Membre[] }>(`/api/foyer/membres?n=${personnes.length}`);
+  const [lien, setLien] = useState<{ nom: string; lien: string; expires_at: string } | null>(null);
+  const [copie, setCopie] = useState(false);
+  const [retirer, setRetirer] = useState<Membre | null>(null);
+  const [choix, setChoix] = useState('');
+  const { error, run } = useSave(() => (membres.reload(), onChange()));
+  const gestion = !!membres.data?.gestion;
+  const nbGestion = membres.data?.membres.filter((m) => m.utilisateur?.gestion).length ?? 0;
+
+  const inviter = (m: Membre) =>
+    run(async () => {
+      const r = await api<{ lien: string; expires_at: string }>('/api/foyer/invitations', { body: { personne_id: m.id } });
+      setCopie(false);
+      setLien({ nom: m.nom, ...r });
+    });
+  const copier = async () => {
+    try {
+      await navigator.clipboard.writeText(lien!.lien);
+      setCopie(true);
+    } catch {
+      /* copie refusée : le lien reste affiché, à sélectionner */
+    }
+  };
+
+  return (
+    <Panel title="Membres" icon="users" subtitle={gestion ? 'Vous gérez le foyer : vous invitez et retirez les membres.' : 'Seuls les membres qui gèrent le foyer invitent ou retirent quelqu’un.'}>
+      <div className="stack">
+        {moi && moi.personne_id == null ? (
+          <Alert tone="info" title="Qui êtes-vous dans le foyer ?">
+            <div className="stack" style={{ marginTop: 8 }}>
+              <span>Choisissez votre personne pour activer la vue Moi.</span>
+              {moi.libres.length ? (
+                <div className="row" style={{ flexWrap: 'wrap' }}>
+                  <SelectField
+                    label="Je suis"
+                    value={choix}
+                    onChange={(e) => setChoix(e.target.value)}
+                    options={[{ value: '', label: 'Choisir…' }, ...moi.libres.map((p) => ({ value: String(p.id), label: p.nom }))]}
+                  />
+                  <Button variant="primary" disabled={!choix} onClick={() => run(() => api('/api/moi', { method: 'PATCH', body: { personne_id: Number(choix) } }))}>
+                    Valider
+                  </Button>
+                </div>
+              ) : (
+                <span className="caption">Ajoutez d’abord votre prénom dans « Personnes du foyer ».</span>
+              )}
+            </div>
+          </Alert>
+        ) : null}
+        {(membres.data?.membres ?? []).map((m, i) => {
+          const u = m.utilisateur;
+          const vous = u?.id === membres.data?.moi;
+          return (
+            <div key={m.id} className="row config-line membre-line">
+              <div className="row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                <PersonTag name={m.nom} index={i} label={vous ? `${m.nom} (vous)` : m.nom} />
+                {u ? (
+                  <span className="caption">
+                    {u.passkeys} passkey{u.passkeys > 1 ? 's' : ''}
+                    {u.derniere_connexion ? ` · connecté le ${formatDate(u.derniere_connexion.slice(0, 10))}` : ''}
+                  </span>
+                ) : m.invitation ? (
+                  <span className="caption">Invitation envoyée, valable encore {restant(m.invitation.expires_at)}</span>
+                ) : (
+                  <span className="caption">Pas de connexion</span>
+                )}
+              </div>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                {u?.gestion ? <Badge tone="brand">Gère le foyer</Badge> : u ? <Badge tone="credit">Connecté</Badge> : m.invitation ? <Badge tone="warning">Invité</Badge> : null}
+                {gestion && u && !vous ? (
+                  <>
+                    <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { gestion: !u.gestion } }))}>
+                      {u.gestion ? 'Retirer la gestion' : 'Donner la gestion'}
+                    </Button>
+                    <Button size="sm" variant="quiet" onClick={() => setRetirer(m)}>Retirer l’accès</Button>
+                  </>
+                ) : null}
+                {gestion && vous && u?.gestion && nbGestion > 1 ? (
+                  <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { gestion: false } }))}>
+                    Ne plus gérer
+                  </Button>
+                ) : null}
+                {gestion && !u ? (
+                  <>
+                    {m.invitation ? (
+                      <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/invitations/${m.invitation!.id}`, { method: 'DELETE' }))}>Annuler</Button>
+                    ) : null}
+                    <Button size="sm" icon="send" onClick={() => inviter(m)}>{m.invitation ? 'Nouveau lien' : 'Inviter'}</Button>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+        {!membres.data?.membres.length ? <span className="muted">Ajoutez d’abord les personnes du foyer ci-dessus.</span> : null}
+        {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
+      </div>
+      {lien ? (
+        <Modal title={`Inviter ${lien.nom}`} subtitle={`Lien à usage unique, valable ${restant(lien.expires_at)}. Envoyez-le à ${lien.nom} par le moyen de votre choix.`} onClose={() => setLien(null)}>
+          <div className="stack">
+            <Field label="Lien d’invitation" value={lien.lien} readOnly onFocus={(e) => e.target.select()} />
+            <p className="caption" style={{ margin: 0 }}>
+              En l’ouvrant, {lien.nom} crée sa passkey et arrive dans le foyer. Un nouveau lien remplace celui-ci.
+            </p>
+            <div className="row row-end">
+              <Button variant="quiet" onClick={() => setLien(null)}>Fermer</Button>
+              <Button variant="primary" icon={copie ? 'check' : 'copy'} onClick={copier}>{copie ? 'Lien copié' : 'Copier le lien'}</Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
+      {retirer ? (
+        <Modal title={`Retirer l’accès de ${retirer.nom} ?`} subtitle="Ses passkeys et ses sessions sont supprimées. La personne, ses comptes et ses opérations restent dans le foyer." onClose={() => setRetirer(null)}>
+          <div className="row row-end">
+            <Button variant="quiet" onClick={() => setRetirer(null)}>Annuler</Button>
+            <Button variant="danger" onClick={() => run(async () => (await api(`/api/foyer/membres/${retirer.utilisateur!.id}`, { method: 'DELETE' }), setRetirer(null)))}>
+              Retirer l’accès
+            </Button>
+          </div>
+        </Modal>
+      ) : null}
+    </Panel>
   );
 }
 

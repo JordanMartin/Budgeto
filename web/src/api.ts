@@ -31,6 +31,17 @@ export const qs = (params: Record<string, unknown>) =>
 
 // ---------------------------------------------------------------- Types partagés
 
+/** Utilisateur connecté : sa personne du foyer et sa vue (Moi : ses opérations, Foyer : tout le foyer). */
+export interface Moi {
+  id: number;
+  personne_id: number | null;
+  personne: string | null;
+  gestion: number;
+  vue: 'moi' | 'foyer';
+  /** Personnes sans connexion, quand l'utilisateur n'a pas encore choisi la sienne. */
+  libres: { id: number; nom: string }[];
+}
+
 export interface Meta {
   accounts: {
     id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; actif: number; icone: string | null;

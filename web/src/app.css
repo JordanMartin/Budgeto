@@ -827,3 +827,11 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .page-crumb { display: inline-block; font-size: 13px; color: var(--ink-muted); text-decoration: none; margin-bottom: 2px; }
 .page-crumb:hover { color: var(--ink); text-decoration: underline; }
 .fold-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------------------------------------------------------- Multi-utilisateur */
+.nav-vue .bd-seg { display: flex; width: 100%; }
+.nav-vue .bd-seg button { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-vue-choisir { display: block; padding: 6px 10px; border: 1px dashed var(--line); border-radius: var(--radius-md); color: var(--brand); text-decoration: none; }
+.membre-line { flex-wrap: wrap; gap: 8px; }
+.dash-shared { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dash-shared .dash-wealth-foot { border-top: 0; padding-top: 0; }

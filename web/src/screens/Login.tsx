@@ -1,11 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { api } from '../api';
 import { Alert, Button, Field, Logo, Panel } from '../ds';
 import { RecoveryCodes } from './RecoveryCodes';
 
-/** Connexion par passkey. Au tout premier lancement : création de la première passkey. */
-export function Login({ setup, onDone }: { setup: boolean; onDone: () => void }) {
+/**
+ * Connexion par passkey. Au tout premier lancement : création de la première passkey.
+ * Avec une invitation : la personne invitée crée sa propre passkey.
+ */
+export function Login({ setup, onDone, invitation, onCancel }: { setup: boolean; onDone: () => void; invitation?: string; onCancel?: () => void }) {
+  const [invite, setInvite] = useState<{ personne: string; expires_at: string } | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!invitation) return;
+    api<{ personne: string; expires_at: string }>(`/api/auth/invitation/${encodeURIComponent(invitation)}`)
+      .then(setInvite)
+      .catch((e) => setInviteError((e as Error).message));
+  }, [invitation]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [codes, setCodes] = useState<string[] | null>(null);
@@ -27,9 +38,9 @@ export function Login({ setup, onDone }: { setup: boolean; onDone: () => void })
 
   const register = () =>
     run(async () => {
-      const optionsJSON = await api('/api/auth/register/options', { method: 'POST' });
+      const optionsJSON = await api('/api/auth/register/options', { body: invitation ? { invitation } : {} });
       const response = await startRegistration({ optionsJSON });
-      const r = await api<{ recoveryCodes?: string[] }>('/api/auth/register/verify', { body: { response, nom: 'Première passkey' } });
+      const r = await api<{ recoveryCodes?: string[] }>('/api/auth/register/verify', { body: { response, nom: 'Première passkey', invitation } });
       if (r.recoveryCodes) setCodes(r.recoveryCodes);
       else onDone();
     });
@@ -61,6 +72,26 @@ export function Login({ setup, onDone }: { setup: boolean; onDone: () => void })
               <Button variant="primary" onClick={onDone}>J’ai noté mes codes</Button>
             </div>
           </Panel>
+        ) : invitation ? (
+          inviteError ? (
+            <Panel title="Invitation">
+              <div className="stack">
+                <Alert tone="danger" title="Lien inutilisable">{inviteError} Demandez un nouveau lien à la personne qui gère le foyer.</Alert>
+                <Button onClick={onCancel}>Aller à la connexion</Button>
+              </div>
+            </Panel>
+          ) : invite ? (
+            <Panel title={`Bienvenue, ${invite.personne}`} subtitle="Vous êtes invité à rejoindre le foyer sur Budgeto.">
+              <div className="stack">
+                <p className="muted" style={{ margin: 0 }}>
+                  Créez votre passkey : elle vous connecte avec votre propre accès. Vous verrez vos opérations en vue « {invite.personne} », et celles du foyer en vue « Foyer ». Des codes de récupération s’afficheront juste après.
+                </p>
+                {error ? <Alert tone="danger" title="Passkey non créée">{error}</Alert> : null}
+                <Button variant="primary" onClick={register} disabled={busy}>Créer ma passkey</Button>
+                <Button variant="quiet" onClick={onCancel}>J’ai déjà un accès</Button>
+              </div>
+            </Panel>
+          ) : null
         ) : setup ? (
           <Panel title="Créer votre passkey" subtitle="Premier lancement : aucune passkey n’est encore enregistrée.">
             <div className="stack">
