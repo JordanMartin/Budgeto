@@ -49,10 +49,14 @@ interface Category { id: number; parent_id: number | null; nom: string; couleur:
 const COLORS = Array.from({ length: 8 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
 
 /**
- * Catégorisation, intégrée à l'écran Configuration : suggestions à vérifier, libellés sans catégorie,
- * puis les listes longues (règles de catégorisation, catégories de base) repliées par défaut.
+ * Écran Catégories : suggestions à vérifier, puis les listes longues (libellés sans catégorie,
+ * règles de catégorisation, catégories de base) repliées par défaut.
  */
-export function CategorisationSection({ meta, refreshMeta, voir }: Pick<ScreenProps, 'meta' | 'refreshMeta'> & { voir?: string | null }) {
+export function Categories({ meta, refreshMeta, params }: ScreenProps) {
+  const voir = params.get('voir');
+  useEffect(() => {
+    if (voir) document.getElementById(voir)?.scrollIntoView({ block: 'start' });
+  }, [voir]);
   const overview = useApi<Overview>('/api/categorisation');
   const rules = useApi<Rule[]>('/api/rules');
   const categories = useApi<Category[]>('/api/categories');
@@ -60,7 +64,7 @@ export function CategorisationSection({ meta, refreshMeta, voir }: Pick<ScreenPr
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; title: string; text?: string } | null>(null);
   const [editing, setEditing] = useState<Partial<Rule> | null>(null);
   const [editCategory, setEditCategory] = useState<Partial<Category> | null>(null);
-  const [opened, setOpened] = useState<Set<string>>(() => new Set(voir === 'regles' || voir === 'categories' ? [voir] : []));
+  const [opened, setOpened] = useState<Set<string>>(() => new Set(voir === 'regles' || voir === 'categories' || voir === 'sans-categorie' ? [voir] : []));
   const fold = useMemo<FoldState>(
     () => ({
       isOpen: (id) => opened.has(id),
@@ -106,13 +110,13 @@ export function CategorisationSection({ meta, refreshMeta, voir }: Pick<ScreenPr
   const total = Object.values(c).reduce((s, n) => s + n, 0);
 
   return (
-    <section id="categorisation" className="stack-lg" aria-labelledby="titre-categorisation">
-      <header className="config-section-head">
-        <div>
-          <h2 id="titre-categorisation" className="section-title">Catégorisation</h2>
-          <p className="muted" style={{ margin: 0 }}>Règles d'abord, puis catégorie de la banque, puis suggestion du LLM pour les libellés inconnus. Une correction devient une règle.</p>
+    <main className="main">
+      <header className="page-head">
+        <div className="page-head-text">
+          <h1 className="page-title">Catégories</h1>
+          <p className="page-sub">Règles d'abord, puis catégorie de la banque, puis suggestion du LLM pour les libellés inconnus. Une correction devient une règle.</p>
         </div>
-        <div className="row">
+        <div className="page-actions">
           <Button icon="plus" onClick={() => setEditing({ priorite: 0, actif: true, conditions: { libelle: { op: 'contient', valeur: '' } }, actions: { categoryId: 0 } })}>
             Nouvelle règle
           </Button>
@@ -163,15 +167,25 @@ export function CategorisationSection({ meta, refreshMeta, voir }: Pick<ScreenPr
         </Panel>
       ) : null}
 
-      <Panel icon="dashed" title="Libellés sans catégorie" subtitle="Les plus fréquents d'abord. Choisir une catégorie crée une règle." flush>
+      <FoldPanel
+        id="sans-categorie"
+        icon="dashed"
+        title="Libellés sans catégorie"
+        subtitle="Les plus fréquents d'abord. Choisir une catégorie crée une règle."
+        detailLabel="Voir les libellés"
+        foldable={!!overview.data?.sansCategorie.length}
+        summary={<SansCategorieSummary groups={overview.data?.sansCategorie ?? []} />}
+      >
         {overview.data?.sansCategorie.length ? (
-          <LabelTable groups={overview.data.sansCategorie} meta={meta} action="Créer la règle" onDone={refresh} />
+          <div className="scroll-panel">
+            <LabelTable groups={overview.data.sansCategorie} meta={meta} action="Créer la règle" onDone={refresh} />
+          </div>
         ) : (
           <div className="empty">
             <p>Toutes les transactions ont une catégorie.</p>
           </div>
         )}
-      </Panel>
+      </FoldPanel>
 
       <FoldPanel
         id="regles"
@@ -285,7 +299,7 @@ export function CategorisationSection({ meta, refreshMeta, voir }: Pick<ScreenPr
         <CategoryDialog category={editCategory} parents={parents.filter((p) => p.id !== editCategory.id)} onClose={() => setEditCategory(null)} onSaved={() => (setEditCategory(null), refresh())} />
       ) : null}
       </FoldContext.Provider>
-    </section>
+    </main>
   );
 }
 
@@ -599,5 +613,16 @@ function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; me
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Vue repliée des libellés sans catégorie : combien, et les plus fréquents. */
+function SansCategorieSummary({ groups }: { groups: LabelGroup[] }) {
+  const n = groups.reduce((s, g) => s + g.nb, 0);
+  return (
+    <p className="caption" style={{ margin: 0 }}>
+      {groups.length} libellé{groups.length > 1 ? 's' : ''} · {n} transaction{n > 1 ? 's' : ''}
+      {groups.length ? ` · les plus fréquents : ${groups.slice(0, 3).map((g) => g.libelle_brut).join(', ')}` : ''}
+    </p>
   );
 }

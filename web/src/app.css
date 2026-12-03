@@ -758,3 +758,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .icp-cell[aria-checked="true"] { color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); border-color: color-mix(in srgb, var(--c) 45%, transparent); }
 .bd-nav-sheet-item[aria-current="page"] { background: var(--brand-soft); color: var(--brand); }
 .empty-actions { justify-content: center; margin-top: 8px; }
+
+/* Liste longue dépliée dans un panneau : défile sur place, l'en-tête du tableau reste visible. */
+.scroll-panel { max-height: 440px; overflow: auto; }
+.scroll-panel thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }

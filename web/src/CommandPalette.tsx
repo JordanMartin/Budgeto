@@ -29,6 +29,7 @@ const SCREENS: [Screen, string, IconName][] = [
   ['comptes', 'Comptes', 'wallet'],
   ['import', 'Import', 'upload'],
   ['anomalies', 'Anomalies', 'alert'],
+  ['categories', 'Catégories', 'tags'],
   ['configuration', 'Configuration', 'settings'],
 ];
 
@@ -77,8 +78,8 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
     const actions: Item[] = [
       { key: 'a-import', group: 'Actions', label: 'Importer des relevés', icon: badge('upload'), run: go('import') },
       { key: 'a-charge', group: 'Actions', label: 'Ajouter une charge ou un revenu fixe', icon: badge('plus'), run: go('budget', { voir: 'charges-fixes' }) },
-      { key: 'a-regle', group: 'Actions', label: 'Gérer les règles de catégorisation', icon: badge('filter'), run: go('configuration', { voir: 'regles' }) },
-      { key: 'a-icones', group: 'Actions', label: 'Modifier les catégories et leurs icônes', icon: badge('tags'), run: go('configuration', { voir: 'categories' }) },
+      { key: 'a-regle', group: 'Actions', label: 'Gérer les règles de catégorisation', icon: badge('filter'), run: go('categories', { voir: 'regles' }) },
+      { key: 'a-icones', group: 'Actions', label: 'Modifier les catégories et leurs icônes', icon: badge('tags'), run: go('categories', { voir: 'categories' }) },
       { key: 'a-theme', group: 'Actions', label: 'Changer de thème', icon: badge('moon'), run: () => (onToggleTheme(), onClose()) },
     ];
     out.push(...actions.filter((a) => match(a.label)));

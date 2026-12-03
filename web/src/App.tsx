@@ -11,24 +11,24 @@ import { Comptes } from './screens/Comptes';
 import { ImportScreen } from './screens/Import';
 import { Anomalies } from './screens/Anomalies';
 import { Configuration } from './screens/Configuration';
+import { Categories } from './screens/Categorisation';
 import { Analyse } from './screens/Analyse';
 import { BudgetScreen } from './screens/Budget';
 
-const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budget', 'comptes', 'anomalies', 'configuration'] as const;
+const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budget', 'comptes', 'anomalies', 'configuration', 'categories'] as const;
 export type Screen = (typeof SCREENS)[number];
 
 /**
  * Anciens écrans fusionnés ailleurs (budgets et charges dans Budget, placements dans Comptes,
  * catégorisation dans Configuration) : leurs liens restent valides.
  */
-const ALIASES: Record<string, Screen> = { budgets: 'budget', charges: 'budget', placements: 'comptes', categorisation: 'configuration' };
+const ALIASES: Record<string, Screen> = { budgets: 'budget', charges: 'budget', placements: 'comptes', categorisation: 'categories' };
 
 function readRoute(): { screen: Screen; params: URLSearchParams } {
   const [raw, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?');
   const path = ALIASES[raw] ?? raw;
   const screen = (SCREENS as readonly string[]).includes(path) ? (path as Screen) : 'accueil';
   const params = new URLSearchParams(query);
-  if (raw === 'categorisation' && !params.has('voir')) params.set('voir', 'categorisation');
   return { screen, params };
 }
 
@@ -38,7 +38,7 @@ export function navigate(screen: Screen, params?: Record<string, string>) {
 }
 
 /** Raccourcis « G » puis une lettre. */
-export const GOTO: Record<string, Screen> = { h: 'accueil', t: 'transactions', a: 'analyse', b: 'budget', c: 'comptes', i: 'import', n: 'anomalies', p: 'configuration' };
+export const GOTO: Record<string, Screen> = { h: 'accueil', t: 'transactions', a: 'analyse', b: 'budget', c: 'comptes', i: 'import', n: 'anomalies', p: 'configuration', k: 'categories' };
 export const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 function isTyping(t: EventTarget | null) {
@@ -128,9 +128,14 @@ export function App() {
     ] },
     { id: 'comptes', label: 'Comptes', icon: 'wallet', section: 'Patrimoine' },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined, section: 'Gérer' },
-    { id: 'configuration', label: 'Configuration', icon: 'settings', count: meta?.aVerifier || undefined, subs: [
+    { id: 'categories', label: 'Catégories', icon: 'tags', count: meta?.aVerifier || undefined, subs: [
+      { label: 'Libellés sans catégorie', href: '#/categories?voir=sans-categorie' },
+      { label: 'Règles', href: '#/categories?voir=regles' },
+      { label: 'Catégories et icônes', href: '#/categories?voir=categories' },
+    ] },
+    { id: 'configuration', label: 'Configuration', icon: 'settings', subs: [
       { label: 'Foyer et contributions', href: '#/configuration?voir=foyer' },
-      { label: 'Catégories et icônes', href: '#/configuration?voir=categorisation' },
+      { label: 'Sécurité', href: '#/configuration?voir=securite' },
     ] },
   ];
 
@@ -183,6 +188,7 @@ export function App() {
       {route.screen === 'import' && <ImportScreen {...props} />}
       {route.screen === 'anomalies' && <Anomalies {...props} />}
       {route.screen === 'configuration' && <Configuration key={route.params.toString()} {...props} />}
+      {route.screen === 'categories' && <Categories key={route.params.toString()} {...props} />}
     </div>
   );
 }

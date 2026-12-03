@@ -7,14 +7,13 @@ import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { Modal, OptionalLinks } from '../Modal';
 import { COMMUN, personnesOf } from '../personnes';
-import { CategorisationSection } from './Categorisation';
 import type { Account } from './ComptesReglages';
 import { RecoveryCodes } from './RecoveryCodes';
 import { useSave } from './Tables';
 
 /**
  * Configuration : personnes du foyer, contributions (règle automatique et règles par libellé),
- * catégorisation et sécurité. Les comptes et cartes se règlent sur l'écran Comptes.
+ * et sécurité. Les comptes et cartes se règlent sur l'écran Comptes, les catégories sur l'écran Catégories.
  */
 
 interface Rule { id: number; account_id: number | null; compte_nom: string | null; motif: string; montant: number | null; contributeur: string }
@@ -47,10 +46,11 @@ export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Configuration</h1>
-          <p className="page-sub">Foyer, contributions, catégorisation et sécurité. Les comptes et cartes se règlent sur l’écran Comptes.</p>
+          <p className="page-sub">Foyer, contributions et sécurité. Les comptes, cartes et catégories ont leur propre écran.</p>
         </div>
         <div className="page-actions">
           <a className="bd-btn bd-btn-secondary" href="#/comptes" style={{ textDecoration: 'none' }}>Comptes et cartes</a>
+          <a className="bd-btn bd-btn-secondary" href="#/categories" style={{ textDecoration: 'none' }}>Catégories et règles</a>
         </div>
       </header>
 
@@ -65,9 +65,9 @@ export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
         <Contributions config={contrib.data} rules={rules.data ?? []} accounts={imported} personnes={noms} onChange={refresh} />
       </section>
 
-      <CategorisationSection meta={meta} refreshMeta={refreshMeta} voir={voir} />
-
-      <Security />
+      <div id="securite">
+        <Security />
+      </div>
     </main>
   );
 }
