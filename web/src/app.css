@@ -796,3 +796,8 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .an-tile.an-tile-static { cursor: default; }
 .an-tile.an-tile-static:hover { border-color: var(--line); box-shadow: none; }
 .alim-row .link-btn { padding: 0; text-align: left; }
+/* Opérations regroupées par commerçant (panneau de l'Analyse). */
+.an-glist .an-mlist-row { grid-template-columns: minmax(0, 1fr) 40px 76px auto; }
+.an-gbar { height: 6px; border-radius: 3px; background: var(--surface-sunken); overflow: hidden; }
+.an-gbar > span { display: block; height: 100%; background: var(--brand); opacity: .7; }
+.an-gcount { text-align: right; white-space: nowrap; }

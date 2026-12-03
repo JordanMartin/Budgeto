@@ -3,7 +3,7 @@ import type { DB } from './db.js';
 import { cancelImport, commitImport, ImportError, previewImport, type UploadedFile } from './domain/importer.js';
 import { reconcile } from './domain/reconcile.js';
 import { buildDiagnostic } from './domain/diagnostic.js';
-import { accounts360, anomalies, exportTransactionsCsv, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
+import { accounts360, anomalies, exportTransactionsCsv, groupTransactions, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
 import { categorize, createRule, getRule, listRules, previewRule, ruleMatches, suggestPattern, updateRule, validateRule, type RuleInput } from './domain/rules.js';
 import { getSplits, setSplits, SplitError, type SplitPart } from './domain/splits.js';
@@ -85,6 +85,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     recurring: nums(q.recurring),
     sources: list(q.sources),
     q: (q.q as string) || undefined,
+    libelle: typeof q.libelle === 'string' && q.libelle ? q.libelle : undefined,
     sort: TX_SORTS.includes(q.sort as TxSort) ? (q.sort as TxSort) : 'date',
     dir: q.dir === 'asc' ? 'asc' : 'desc',
     page: q.page ? Number(q.page) : 1,
@@ -327,6 +328,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
 
   // ---------------------------------------------------------------- Transactions
   app.get<{ Querystring: Record<string, unknown> }>('/api/transactions', async (req) => listTransactions(db, filtersFromQuery(req.query)));
+  app.get<{ Querystring: Record<string, unknown> }>('/api/transactions/groupes', async (req) => groupTransactions(db, filtersFromQuery(req.query)));
   app.get<{ Querystring: Record<string, unknown> }>('/api/transactions/export', async (req, reply) => {
     reply.header('content-type', 'text/csv; charset=utf-8');
     reply.header('content-disposition', `attachment; filename="budgeto-transactions-${new Date().toISOString().slice(0, 10)}.csv"`);

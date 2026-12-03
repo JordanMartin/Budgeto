@@ -28,6 +28,8 @@ export interface TxFilters {
   /** Origine de la catégorie : manual, rule, bourso, llm, ou aucune (sans catégorie). */
   sources?: string[];
   q?: string;
+  /** Libellé affiché exact (perso, suggéré ou brut), sans tenir compte de la casse : les opérations d'un même commerçant. */
+  libelle?: string;
   sort?: TxSort;
   dir?: 'asc' | 'desc';
   page?: number;
@@ -45,6 +47,9 @@ export function ftsQuery(q: string): string {
     .map((w) => `"${w}"*`)
     .join(' ');
 }
+
+/** Libellé affiché d'une opération : celui choisi à la main, sinon le libellé nettoyé, sinon le brut. */
+const LIBELLE_SQL = 'COALESCE(t.libelle_perso, t.libelle_suggere, t.libelle_brut)';
 
 function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
   const where: string[] = [];
@@ -91,6 +96,7 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
     where.push('t.id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?)');
     params.push(ftsQuery(f.q));
   }
+  if (f.libelle) (where.push(`${LIBELLE_SQL} = ? COLLATE NOCASE`), params.push(f.libelle));
   // Le filtre de type est toujours présent : la clause WHERE n'est jamais vide.
   return { sql: 'WHERE ' + where.join(' AND '), params };
 }
@@ -124,19 +130,47 @@ function orderBy(f: TxFilters): string {
   }
 }
 
-export function listTransactions(db: DB, f: TxFilters) {
-  const { sql, params } = buildWhere(f);
-  // Avec un filtre de catégorie, une transaction découpée ne compte que pour ses parts dans ces catégories.
-  let amountExpr = 't.montant';
-  const amountParams: unknown[] = [];
-  if (f.categories?.length) {
-    const marks = f.categories.map(() => '?').join(',');
-    amountExpr = `(CASE WHEN EXISTS (SELECT 1 FROM transaction_split s1 WHERE s1.transaction_id = t.id)
+/** Montant compté : avec un filtre de catégorie, une transaction découpée ne compte que pour ses parts dans ces catégories. */
+function amountOf(f: TxFilters): { amountExpr: string; amountParams: unknown[] } {
+  if (!f.categories?.length) return { amountExpr: 't.montant', amountParams: [] };
+  const marks = f.categories.map(() => '?').join(',');
+  return {
+    amountExpr: `(CASE WHEN EXISTS (SELECT 1 FROM transaction_split s1 WHERE s1.transaction_id = t.id)
       THEN (SELECT COALESCE(SUM(s2.montant), 0) FROM transaction_split s2 LEFT JOIN category c2 ON c2.id = s2.category_id
             WHERE s2.transaction_id = t.id AND (s2.category_id IN (${marks}) OR c2.parent_id IN (${marks})))
-      ELSE t.montant END)`;
-    amountParams.push(...f.categories, ...f.categories);
-  }
+      ELSE t.montant END)`,
+    amountParams: [...f.categories, ...f.categories],
+  };
+}
+
+export interface TxGroupe {
+  libelle: string;
+  nb: number;
+  /** Somme signée (négative pour des dépenses), en centimes. */
+  total: number;
+  derniere: string;
+}
+
+/**
+ * Opérations de la sélection regroupées par libellé affiché (un commerçant : Auchan, Amazon…), mouvements internes exclus,
+ * les plus gros montants d'abord.
+ */
+export function groupTransactions(db: DB, f: TxFilters, limit = 100): { groupes: TxGroupe[]; total: number } {
+  const { sql, params } = buildWhere(f);
+  const { amountExpr, amountParams } = amountOf(f);
+  const all = db
+    .prepare(
+      `SELECT MIN(${LIBELLE_SQL}) AS libelle, COUNT(*) AS nb, SUM(${amountExpr}) AS total, MAX(t.date_op) AS derniere
+       ${FROM} ${sql} AND t.type NOT IN ('transfert_interne', 'reglement_carte')
+       GROUP BY ${LIBELLE_SQL} COLLATE NOCASE ORDER BY ABS(SUM(${amountExpr})) DESC, nb DESC`,
+    )
+    .all(...amountParams, ...params, ...amountParams) as TxGroupe[];
+  return { groupes: all.slice(0, limit), total: all.length };
+}
+
+export function listTransactions(db: DB, f: TxFilters) {
+  const { sql, params } = buildWhere(f);
+  const { amountExpr, amountParams } = amountOf(f);
   const order = orderBy(f);
   const pageSize = Math.min(Math.max(f.pageSize ?? 50, 1), 500);
   const page = Math.max(f.page ?? 1, 1);
