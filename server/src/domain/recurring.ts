@@ -249,7 +249,10 @@ export function previewRecurring(db: DB, r: Pick<Recurring, 'libelle_op' | 'libe
     .all() as (RecurringTarget & { id: number; date_budget: string; category_id: number | null; recurring_id: number | null; recurring_manuel: number; compte: string; proprietaire: string | null })[];
   const hits = txs.filter((t) => recurringMatches(r, t));
   const autres = hits.filter((t) => t.recurring_id != null && t.recurring_id !== excludeId).length;
-  const montants = hits.slice(0, 6).map((t) => sign * t.montant).sort((a, b) => a - b);
+  // Montant par mois (somme des lignes d'un même mois) : un revenu peut arriver en plusieurs lignes.
+  const parMois = new Map<string, number>();
+  for (const t of hits) parMois.set(t.date_budget.slice(0, 7), (parMois.get(t.date_budget.slice(0, 7)) ?? 0) + sign * t.montant);
+  const montants = [...parMois.values()].slice(0, 6).sort((a, b) => a - b);
   return {
     total: hits.length,
     /** Transactions déjà rattachées à une autre charge. */
@@ -273,8 +276,11 @@ export interface Echeance {
   /** Date prévue (AAAA-MM-JJ). */
   prevue: string;
   statut: Statut;
+  /** Opération la plus proche de la date prévue. */
   transaction: { id: number; date: string; montant: number; libelle: string } | null;
-  /** Montant réellement payé (charge) ou reçu (revenu), en centimes positifs, si la transaction est trouvée. */
+  /** Toutes les opérations de l'échéance (un revenu ou une charge peut arriver en plusieurs lignes). */
+  transactions: { id: number; date: string; montant: number; libelle: string }[];
+  /** Montant réellement payé (charge) ou reçu (revenu), en centimes positifs : somme des opérations de l'échéance. */
   paye: number | null;
   /** Écart avec le montant attendu (payé − attendu), si les deux sont connus. */
   ecart: number | null;
@@ -359,8 +365,9 @@ function context(db: DB, ref: string): Context {
 }
 
 /**
- * Échéances d'une charge entre deux mois. Chaque échéance prend la transaction rattachée la plus proche
- * de sa date prévue, à moins d'une demi-période ; une transaction ne sert qu'une fois.
+ * Échéances d'une charge entre deux mois. Chaque échéance prend toutes les transactions rattachées à moins
+ * d'une demi-période de sa date prévue (un salaire versé en deux virements, deux allocations sous le même
+ * libellé) et compte leur somme ; une transaction ne sert qu'une fois.
  */
 export function schedule(r: Recurring, linked: LinkedTx[], from: string, to: string, ctx: Context, jourDefaut?: number | null): Echeance[] {
   const step = PERIODICITES[r.periodicite];
@@ -377,18 +384,21 @@ export function schedule(r: Recurring, linked: LinkedTx[], from: string, to: str
     const prevue = expectedDate(m, jour);
     let best: LinkedTx | null = null;
     let bestGap = Infinity;
+    const hits: LinkedTx[] = [];
     for (const t of linked) {
       if (used.has(t.id)) continue;
       const gap = Math.abs(dayDiff(prevue, t.date_budget));
       // Fenêtre [prévue − demi-période, prévue + demi-période[ : deux échéances voisines ne se recouvrent pas.
       const inWindow = dayDiff(prevue, t.date_budget) >= -half && dayDiff(prevue, t.date_budget) < half;
-      if (inWindow && gap < bestGap) (best = t), (bestGap = gap);
+      if (!inWindow) continue;
+      hits.push(t);
+      if (gap < bestGap) (best = t), (bestGap = gap);
     }
-    if (best) used.add(best.id);
+    for (const t of hits) used.add(t.id);
     if (m < from) continue;
     let statut: Statut;
     let ecart: number | null = null;
-    const paye = best ? signOf(r.sens) * best.montant : null;
+    const paye = hits.length ? signOf(r.sens) * hits.reduce((s, t) => s + t.montant, 0) : null;
     if (r.account_id == null) statut = 'externe';
     else if (best) {
       ecart = r.montant_attendu != null ? paye! - r.montant_attendu : null;
@@ -404,6 +414,7 @@ export function schedule(r: Recurring, linked: LinkedTx[], from: string, to: str
       prevue,
       statut,
       transaction: best ? { id: best.id, date: best.date_budget, montant: best.montant, libelle: best.libelle_brut } : null,
+      transactions: hits.map((t) => ({ id: t.id, date: t.date_budget, montant: t.montant, libelle: t.libelle_brut })),
       paye,
       ecart,
     });
@@ -456,7 +467,9 @@ export function recurringOverview(db: DB, mois: string, ref = today(), sens: Sen
     const historique = schedule(r, txs, addMonths(mois, -11), mois, ctx, jourDefaut).reverse();
     const echeance = historique.find((e) => e.mois === mois) ?? null;
     const step = PERIODICITES[r.periodicite];
-    const dernier = txs.length ? signOf(r.sens) * txs[txs.length - 1].montant : null;
+    // Dernier montant : celui de la dernière échéance trouvée (somme de ses lignes), sinon la dernière opération.
+    const derniere = historique.find((e) => e.paye != null);
+    const dernier = derniere?.paye ?? (txs.length ? signOf(r.sens) * txs[txs.length - 1].montant : null);
     // Montant de référence : attendu, sinon le dernier payé.
     const reference = r.montant_attendu ?? dernier ?? 0;
     const c = r.category_id != null ? cats.get(r.category_id) : undefined;
@@ -613,8 +626,18 @@ export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
   }
 
   const out: Detected[] = [];
-  for (const [cle, g] of groups) {
-    if (ignored.has(cle) || g.length < 3) continue;
+  for (const [cle, lignes] of groups) {
+    if (ignored.has(cle) || lignes.length < 3) continue;
+    let g = lignes;
+    // Revenu versé en plusieurs lignes le même mois (salaire en deux virements, plusieurs allocations sous
+    // le même libellé) : on regroupe les lignes de chaque mois en une occurrence, si leur nombre reste petit
+    // (au plus 3 par mois). Pas pour les débits : des achats répétés chez un même commerçant ne sont pas une charge.
+    if (sens === 'credit') {
+      const parMois = new Map<string, typeof lignes>();
+      for (const t of lignes) parMois.set(t.date_budget.slice(0, 7), [...(parMois.get(t.date_budget.slice(0, 7)) ?? []), t]);
+      if ([...parMois.values()].some((l) => l.length > 1) && [...parMois.values()].every((l) => l.length <= 3))
+        g = [...parMois.values()].map((l) => ({ ...l[0], montant: l.reduce((s, t) => s + t.montant, 0) }));
+    }
     const months = [...new Set(g.map((t) => t.date_budget.slice(0, 7)))];
     if (months.length < 3 || g.length > months.length * 1.34) continue;
     const gaps = months.slice(1).map((m, i) => monthsDiff(months[i], m));
