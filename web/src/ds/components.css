@@ -90,9 +90,6 @@ select.bd-input { appearance: none; padding-right: 32px; background-image: linea
 .bd-tx-raw { display: block; font: 400 12px/16px var(--font-mono); color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 36ch; }
 .bd-tx-muted td { color: var(--ink-muted); }
 .bd-tx-muted .bd-tx-label { font-weight: 400; }
-.bd-table tfoot td { background: var(--surface-sunken); border-bottom: 0; height: auto; font-size: 13px; color: var(--ink-muted); }
-.bd-totals { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-5); align-items: baseline; }
-.bd-totals b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; margin-left: var(--space-1); }
 
 /* AccountGroup */
 .bd-acc { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }

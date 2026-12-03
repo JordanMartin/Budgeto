@@ -239,15 +239,13 @@ export type TxSortKey = 'date' | 'libelle' | 'categorie' | 'compte' | 'montant';
 export interface TransactionTableProps {
   rows: TransactionRow[];
   onRowClick?: (row: TransactionRow) => void;
-  /** Totaux de toute la sélection (calculés par l'API, pas seulement la page affichée). */
-  totals?: { count: number; average: number; sum: number } | null;
   selectedId?: number | null;
   /** Colonnes affichées ; « brut » est une ligne sous le libellé, pas une colonne. */
   columns?: TxColumn[];
   sort?: { key: TxSortKey; dir: 'asc' | 'desc' };
   onSort?: (key: TxSortKey) => void;
 }
-export function TransactionTable({ rows, onRowClick, totals, selectedId, columns = DEFAULT_TX_COLUMNS, sort, onSort }: TransactionTableProps) {
+export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAULT_TX_COLUMNS, sort, onSort }: TransactionTableProps) {
   const show = (k: TxColumn) => columns.includes(k) || k === 'libelle' || k === 'montant';
   const visible = TX_COLUMNS.filter((c) => c.key !== 'brut' && show(c.key));
   // Sans colonne Compte ni Carte, la carte reste visible sous le libellé.
@@ -336,19 +334,6 @@ export function TransactionTable({ rows, onRowClick, totals, selectedId, columns
             );
           })}
         </tbody>
-        {totals ? (
-          <tfoot>
-            <tr>
-              <td colSpan={visible.length}>
-                <div className="bd-totals">
-                  <span>Opérations<b>{totals.count.toLocaleString('fr-FR')}</b></span>
-                  <span>Moyenne<b>{formatCents(totals.average)}</b></span>
-                  <span>Somme<b>{formatCents(totals.sum, { signed: true })}</b></span>
-                </div>
-              </td>
-            </tr>
-          </tfoot>
-        ) : null}
       </table>
     </div>
   );

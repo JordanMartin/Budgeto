@@ -354,7 +354,6 @@ export function Transactions({ meta, params }: ScreenProps) {
               rows={rows}
               selectedId={selected?.id}
               onRowClick={(r) => setSelected(data?.rows.find((x) => x.id === r.id) ?? null)}
-              totals={t ? { count: t.nombre, average: t.moyenne, sum: t.somme } : null}
               columns={shownColumns}
               sort={{ key: sort, dir }}
               onSort={onSort}
