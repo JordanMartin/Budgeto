@@ -1,19 +1,23 @@
 import { useState } from 'react';
-import { api } from '../api';
-import { Alert, Button, Field, Panel, SelectField } from '../ds';
+import { api, type Meta } from '../api';
+import { Alert, Button, Field, Panel, PersonTag, SelectField } from '../ds';
 import { formatDate, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { Modal } from '../Modal';
-import { ownerOptions } from '../personnes';
+import { foyerOf, titulairesLabel, type PersonneRef } from '../personnes';
 import { SimpleTable, useSave } from './Tables';
 import { ACCOUNT_ICON_CHOICES, ICON_SET, IconGrid, accountIconKey, type IconKey } from '../icons';
 
 
 export interface Account {
   id: number; nature: 'imported' | 'external'; type: string; nom: string; institution: string | null; numero: string | null; iban: string | null;
-  motif_libelle: string | null; proprietaire: string | null; groupe_360: string; actif: number; icone?: string | null;
+  motif_libelle: string | null; groupe_360: string; actif: number; icone?: string | null;
+  /** Titulaires (identifiants de personnes) : plusieurs = compte joint. */
+  titulaires: number[];
+  /** Compte non suivi : compte d'un proche, seulement reconnu dans les libellés de virement. */
+  non_suivi: number;
 }
-interface Card { id: number; nom: string; last4: string; numero_masque: string; account_id: number; compte_nom: string; motif_reglement: string | null; date_fin: string | null; derniere_operation: string | null; modes: { id: number; mode: string; date_effet: string }[] }
+interface Card { id: number; nom: string; last4: string; porteur_id: number | null; numero_masque: string; account_id: number; compte_nom: string; motif_reglement: string | null; date_fin: string | null; derniere_operation: string | null; modes: { id: number; mode: string; date_effet: string }[] }
 
 const TYPES = [
   { value: 'courant', label: 'Compte courant' }, { value: 'livret', label: 'Livret' }, { value: 'pea', label: 'PEA' },
@@ -24,24 +28,33 @@ const GROUPS = [{ value: 'courant', label: 'Disponible' }, { value: 'epargne', l
 const typeLabel = (t: string) => TYPES.find((x) => x.value === t)?.label ?? t;
 const modeLabel = (m: string) => (m === 'deferred' ? 'Différé' : 'Immédiat');
 
-/** Nouveau compte externe : propriétaire laissé vide, à choisir. */
-export const NEW_EXTERNAL: Partial<Account> = { nature: 'external', type: 'pea', groupe_360: 'placement', proprietaire: null };
+/** Nouveau compte externe : titulaires à choisir. */
+export const NEW_EXTERNAL: Partial<Account> = { nature: 'external', type: 'pea', groupe_360: 'placement', titulaires: [], non_suivi: 0 };
+/** Nouveau compte non suivi (celui d'un proche) : ses virements comptent comme revenus, rattachés à son titulaire. */
+export const NEW_NON_SUIVI: Partial<Account> = { nature: 'external', type: 'autre', groupe_360: 'courant', titulaires: [], non_suivi: 1, actif: 0 };
 
 /**
- * Bas de l'écran Comptes : les cartes (mode de débit historisé, date de fin) et les comptes masqués
- * de la vue 360. Les comptes eux-mêmes se modifient depuis leur ligne, en haut de l'écran.
+ * Bas de l'écran Comptes : les cartes (porteur, mode de débit historisé, date de fin), les comptes non suivis
+ * et les comptes masqués de la vue 360. Les comptes eux-mêmes se modifient depuis leur ligne, en haut de l'écran.
  */
-export function ComptesReglages({ accounts, onEditAccount, onChange, version }: { accounts: Account[]; onEditAccount: (a: Account) => void; onChange: () => void; version: number }) {
+export function ComptesReglages({ accounts, meta, onEditAccount, onChange, version }: { accounts: Account[]; meta: Meta | null; onEditAccount: (a: Partial<Account>) => void; onChange: () => void; version: number }) {
   const cards = useApi<Card[]>(`/api/cards?v=${version}`);
   const [editCard, setEditCard] = useState<Card | null>(null);
   const imported = accounts.filter((a) => a.nature === 'imported');
-  const hidden = accounts.filter((a) => a.actif !== 1);
+  const hidden = accounts.filter((a) => a.actif !== 1 && !a.non_suivi);
+  const nonSuivis = accounts.filter((a) => a.non_suivi);
+  const foyer = foyerOf(meta);
+  const multi = foyer.length > 1;
+  const person = (id: number | null) => {
+    const i = foyer.findIndex((p) => p.id === id);
+    return i < 0 ? <span className="muted">Non renseigné</span> : <PersonTag name={foyer[i].nom} index={i} />;
+  };
 
   return (
     <>
       <Panel icon="card" title="Cartes" subtitle="Le mode de débit est historisé : un passage en immédiat s’applique à partir de sa date d’effet" flush>
         <SimpleTable
-          head={['Carte', 'Compte', 'Mode de débit', '']}
+          head={multi ? ['Carte', 'Compte', 'Porteur', 'Mode de débit', ''] : ['Carte', 'Compte', 'Mode de débit', '']}
           empty="Aucune carte : elles sont proposées à la configuration lors de l’import."
           rows={(cards.data ?? []).map((c) => [
             <>
@@ -52,6 +65,7 @@ export function ComptesReglages({ accounts, onEditAccount, onChange, version }: 
               </span>
             </>,
             c.compte_nom,
+            ...(multi ? [person(c.porteur_id)] : []),
             <div className="stack" style={{ gap: 2 }}>
               {c.modes.map((m) => (
                 <span key={m.id}>{modeLabel(m.mode)} <span className="caption">{m.date_effet <= '1900-12-31' ? 'depuis toujours' : `depuis le ${formatDate(m.date_effet)}`}</span></span>
@@ -62,64 +76,129 @@ export function ComptesReglages({ accounts, onEditAccount, onChange, version }: 
         />
       </Panel>
 
+      <Panel
+        icon="handCoins"
+        title="Comptes non suivis"
+        subtitle="Comptes non importés (celui d’un proche, par exemple) reconnus dans les libellés de virement : ce qui en vient compte comme revenu, rattaché à leur titulaire"
+        actions={<Button size="sm" icon="plus" onClick={() => onEditAccount(NEW_NON_SUIVI)}>Ajouter un compte non suivi</Button>}
+        flush
+      >
+        <SimpleTable
+          head={['Compte', 'Titulaire', 'Reconnu par', '']}
+          empty="Aucun. Ajoutez-en un pour suivre l’argent qui arrive d’un compte que vous n’importez pas."
+          rows={nonSuivis.map((a) => [
+            <b>{a.nom}</b>,
+            titulairesLabel(meta, a.titulaires) ?? <span className="muted">Non renseigné</span>,
+            <span className="raw">{[a.motif_libelle, a.iban].filter(Boolean).join(' · ') || '—'}</span>,
+            <Button size="sm" variant="quiet" onClick={() => onEditAccount(a)}>Modifier</Button>,
+          ])}
+        />
+      </Panel>
+
       {hidden.length ? (
         <Panel title="Comptes masqués" subtitle="Absents de la vue 360. Les transactions des comptes importés restent comptées." flush>
           <SimpleTable
-            head={['Compte', 'Type', 'Propriétaire', '']}
+            head={['Compte', 'Type', 'Titulaires', '']}
             empty=""
             rows={hidden.map((a) => [
               <><b>{a.nom}</b><span className="bd-tx-sub">{a.institution ?? (a.numero ? <span className="raw">{a.numero}</span> : '')}</span></>,
               typeLabel(a.type),
-              a.proprietaire ?? <span className="muted">Non renseigné</span>,
+              titulairesLabel(meta, a.titulaires) ?? <span className="muted">Non renseigné</span>,
               <Button size="sm" variant="quiet" onClick={() => onEditAccount(a)}>Modifier</Button>,
             ])}
           />
         </Panel>
       ) : null}
 
-      {editCard ? <CardDialog card={editCard} accounts={imported} onClose={() => setEditCard(null)} onSaved={() => (setEditCard(null), cards.reload(), onChange())} /> : null}
+      {editCard ? <CardDialog card={editCard} accounts={imported} foyer={foyer} onClose={() => setEditCard(null)} onSaved={() => (setEditCard(null), cards.reload(), onChange())} /> : null}
     </>
   );
 }
 
-export function AccountDialog({ account, personnes, onClose, onSaved }: { account: Partial<Account>; personnes: string[]; onClose: () => void; onSaved: () => void }) {
+export function AccountDialog({ account, meta, onClose, onSaved }: { account: Partial<Account>; meta: Meta | null; onClose: () => void; onSaved: () => void }) {
   const [a, setA] = useState(account);
   const { error, run } = useSave(onSaved);
   const set = (k: keyof Account, v: unknown) => setA((x) => ({ ...x, [k]: v }));
   const isNew = !a.id;
   const external = a.nature === 'external';
+  const nonSuivi = !!a.non_suivi;
+  const foyer = foyerOf(meta);
+  const titulaires = a.titulaires ?? [];
+  // Porteurs des cartes de ce compte (compte importé) : modifiables ici.
+  const cards = (meta?.cards ?? []).filter((c) => c.account_id === a.id && !c.date_fin);
+  const [porteurs, setPorteurs] = useState<Record<number, string>>(() => Object.fromEntries(cards.map((c) => [c.id, c.porteur_id != null ? String(c.porteur_id) : ''])));
   const save = () =>
-    run(() => {
-      const body = {
-        nom: a.nom, type: a.type, institution: a.institution, iban: a.iban, motif_libelle: a.motif_libelle, proprietaire: a.proprietaire || null,
-        groupe_360: a.groupe_360, actif: a.actif ?? 1, icone: a.icone || null,
-      };
-      return isNew ? api('/api/accounts', { body: { ...body, nature: 'external' } }) : api(`/api/accounts/${a.id}`, { method: 'PATCH', body });
+    run(async () => {
+      const body = nonSuivi
+        ? { nom: a.nom, iban: a.iban, motif_libelle: a.motif_libelle, institution: a.institution, titulaires }
+        : {
+            nom: a.nom, type: a.type, institution: a.institution, iban: a.iban, motif_libelle: a.motif_libelle, titulaires,
+            groupe_360: a.groupe_360, actif: a.actif ?? 1, icone: a.icone || null,
+          };
+      if (isNew) await api('/api/accounts', { body: { ...body, nature: 'external', non_suivi: nonSuivi } });
+      else await api(`/api/accounts/${a.id}`, { method: 'PATCH', body });
+      for (const c of cards) {
+        const v = porteurs[c.id] ?? '';
+        if (v !== (c.porteur_id != null ? String(c.porteur_id) : '')) await api(`/api/cards/${c.id}`, { method: 'PATCH', body: { porteur_id: v ? Number(v) : null } });
+      }
     });
+  const title = isNew ? (nonSuivi ? 'Ajouter un compte non suivi' : 'Ajouter un compte externe') : `Modifier ${a.nom}`;
   return (
-    <Modal title={isNew ? 'Ajouter un compte externe' : `Modifier ${a.nom}`} subtitle={a.numero ? <span className="raw">{a.numero}</span> : undefined} onClose={onClose}>
+    <Modal title={title} subtitle={a.numero ? <span className="raw">{a.numero}</span> : undefined} onClose={onClose}>
       <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
+        {nonSuivi ? (
+          <p className="muted" style={{ margin: 0 }}>
+            Compte que vous n’importez pas (celui d’un proche, par exemple). Les virements qui en viennent comptent comme revenus et sont rattachés à son titulaire.
+          </p>
+        ) : null}
         <div className="form-grid">
-          <Field label="Nom" value={a.nom ?? ''} onChange={(e) => set('nom', e.target.value)} className="span-2" />
-          <SelectField label="Type" value={a.type ?? 'courant'} onChange={(e) => set('type', e.target.value)} options={external ? TYPES.filter((t) => t.value !== 'courant') : TYPES.slice(0, 2)} />
-          <SelectField label="Groupe de la vue 360" value={a.groupe_360 ?? 'courant'} onChange={(e) => set('groupe_360', e.target.value)} options={GROUPS} />
-          {external ? <Field label="Établissement" value={a.institution ?? ''} onChange={(e) => set('institution', e.target.value)} /> : null}
-          <SelectField
-            label="Propriétaire"
-            value={a.proprietaire ?? ''}
-            onChange={(e) => set('proprietaire', e.target.value)}
-            options={ownerOptions(personnes, a.proprietaire)}
-            hint={personnes.length ? '« Commun » pour un compte partagé' : 'Ajoutez les personnes du foyer dans Configuration'}
-          />
+          <Field label="Nom" value={a.nom ?? ''} onChange={(e) => set('nom', e.target.value)} className="span-2" placeholder={nonSuivi ? 'Compte de …' : undefined} />
+          {nonSuivi ? null : (
+            <>
+              <SelectField label="Type" value={a.type ?? 'courant'} onChange={(e) => set('type', e.target.value)} options={external ? TYPES.filter((t) => t.value !== 'courant') : TYPES.slice(0, 2)} />
+              <SelectField label="Groupe de la vue 360" value={a.groupe_360 ?? 'courant'} onChange={(e) => set('groupe_360', e.target.value)} options={GROUPS} />
+            </>
+          )}
+          {external ? <Field label="Établissement" value={a.institution ?? ''} onChange={(e) => set('institution', e.target.value)} hint={nonSuivi ? 'Facultatif' : undefined} /> : null}
           {external ? (
             <>
               <Field label="IBAN" value={a.iban ?? ''} onChange={(e) => set('iban', e.target.value)} hint="Facultatif" />
-              <Field label="Motif de libellé" value={a.motif_libelle ?? ''} onChange={(e) => set('motif_libelle', e.target.value)} hint="Texte présent dans le libellé des virements" />
+              <Field
+                label="Motif de libellé"
+                value={a.motif_libelle ?? ''}
+                onChange={(e) => set('motif_libelle', e.target.value)}
+                className={nonSuivi ? 'span-2' : undefined}
+                hint={nonSuivi ? 'Texte présent dans le libellé des virements reçus, ex. « VIR Virement depuis CCP »' : 'Texte présent dans le libellé des virements'}
+              />
             </>
           ) : null}
         </div>
-        <AccountIconField account={a} onChange={(v) => set('icone', v)} />
-        {!isNew ? (
+        <TitulairesField foyer={foyer} value={titulaires} onChange={(v) => set('titulaires', v)} nonSuivi={nonSuivi} />
+        {cards.length && foyer.length ? (
+          <div className="stack" style={{ gap: 6 }}>
+            <span className="bd-field-label">Cartes de ce compte</span>
+            {cards.map((c) => (
+              <div key={c.id} className="row config-line" style={{ justifyContent: 'space-between' }}>
+                <span>{c.nom} <span className="caption">… {c.last4}</span></span>
+                <label className="row" style={{ gap: 8 }}>
+                  <span className="caption">Porteur</span>
+                  <select
+                    className="bd-input"
+                    style={{ width: 'auto', minWidth: 160 }}
+                    value={porteurs[c.id] ?? ''}
+                    onChange={(e) => setPorteurs({ ...porteurs, [c.id]: e.target.value })}
+                  >
+                    <option value="">Non renseigné</option>
+                    {foyer.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
+                  </select>
+                </label>
+              </div>
+            ))}
+            <span className="caption">Chaque opération carte est rattachée à son porteur.</span>
+          </div>
+        ) : null}
+        {nonSuivi ? null : <AccountIconField account={a} onChange={(v) => set('icone', v)} />}
+        {!isNew && !nonSuivi ? (
           <label className="row">
             <input type="checkbox" checked={(a.actif ?? 1) === 1} onChange={(e) => set('actif', e.target.checked ? 1 : 0)} />
             Afficher dans la vue 360
@@ -128,17 +207,46 @@ export function AccountDialog({ account, personnes, onClose, onSaved }: { accoun
         {error ? <Alert tone="danger" title="Compte non enregistré">{error}</Alert> : null}
         <div className="row row-end">
           <Button variant="quiet" onClick={onClose}>Annuler</Button>
-          <Button variant="primary" type="submit" disabled={!a.nom?.trim()}>{isNew ? 'Ajouter le compte' : 'Enregistrer le compte'}</Button>
+          <Button variant="primary" type="submit" disabled={!a.nom?.trim() || (nonSuivi && !a.motif_libelle?.trim() && !a.iban?.trim())}>
+            {isNew ? 'Ajouter le compte' : 'Enregistrer le compte'}
+          </Button>
         </div>
       </form>
     </Modal>
   );
 }
 
+/** Titulaires d'un compte : pastilles cochables. Plusieurs titulaires = compte joint. */
+export function TitulairesField({ foyer, value, onChange, nonSuivi }: { foyer: PersonneRef[]; value: number[]; onChange: (v: number[]) => void; nonSuivi?: boolean }) {
+  if (!foyer.length)
+    return <span className="caption">Ajoutez les personnes du foyer dans Configuration pour indiquer les titulaires de ce compte.</span>;
+  const hint = nonSuivi
+    ? 'Ses virements sont rattachés à son titulaire.'
+    : value.length > 1
+      ? 'Compte joint : ses dépenses sans carte restent partagées, et ce qui l’alimente est suivi par personne.'
+      : value.length === 1
+        ? 'Les opérations de ce compte sont rattachées à son titulaire (sauf carte d’un autre porteur).'
+        : 'Sans titulaire, les opérations sans carte de ce compte restent partagées.';
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <span className="bd-field-label">{nonSuivi ? 'Titulaire' : 'Titulaires'}</span>
+      <div className="person-pick" role="group" aria-label="Titulaires">
+        {foyer.map((p, i) => (
+          <label key={p.id} className={value.includes(p.id) ? 'on' : undefined}>
+            <input type="checkbox" checked={value.includes(p.id)} onChange={() => onChange(value.includes(p.id) ? value.filter((x) => x !== p.id) : [...value, p.id])} />
+            <PersonTag name={p.nom} index={i} />
+          </label>
+        ))}
+      </div>
+      <span className="caption">{hint}</span>
+    </div>
+  );
+}
+
 /** Choix de l'icône du compte ; sans choix, elle suit le nom, le type et le groupe. */
 function AccountIconField({ account: a, onChange }: { account: Partial<Account>; onChange: (v: IconKey | null) => void }) {
   const group = a.groupe_360 ?? 'courant';
-  const auto = accountIconKey({ name: a.nom, group, type: a.type, proprietaire: a.proprietaire, icone: null });
+  const auto = accountIconKey({ name: a.nom, group, type: a.type, titulaires: a.titulaires, icone: null });
   const chosen = a.icone && a.icone in ICON_SET ? (a.icone as IconKey) : null;
   const shown = chosen ?? auto;
   return (
@@ -152,8 +260,9 @@ function AccountIconField({ account: a, onChange }: { account: Partial<Account>;
   );
 }
 
-function CardDialog({ card, accounts, onClose, onSaved }: { card: Card; accounts: Account[]; onClose: () => void; onSaved: () => void }) {
+function CardDialog({ card, accounts, foyer, onClose, onSaved }: { card: Card; accounts: Account[]; foyer: PersonneRef[]; onClose: () => void; onSaved: () => void }) {
   const [nom, setNom] = useState(card.nom);
+  const [porteur, setPorteur] = useState(card.porteur_id != null ? String(card.porteur_id) : '');
   const [accountId, setAccountId] = useState(String(card.account_id));
   const [motif, setMotif] = useState(card.motif_reglement ?? '');
   const [dateFin, setDateFin] = useState(card.date_fin ?? '');
@@ -163,10 +272,19 @@ function CardDialog({ card, accounts, onClose, onSaved }: { card: Card; accounts
   return (
     <Modal title={`Modifier ${card.nom}`} subtitle={<span className="raw">{card.numero_masque}</span>} onClose={onClose}>
       <div className="stack-lg">
-        <form className="stack" onSubmit={(e) => (e.preventDefault(), run(() => api(`/api/cards/${card.id}`, { method: 'PATCH', body: { nom, account_id: Number(accountId), motif_reglement: motif || null, date_fin: dateFin || null } })))}>
+        <form className="stack" onSubmit={(e) => (e.preventDefault(), run(() => api(`/api/cards/${card.id}`, { method: 'PATCH', body: { nom, account_id: Number(accountId), motif_reglement: motif || null, date_fin: dateFin || null, porteur_id: porteur ? Number(porteur) : null } })))}>
           <div className="form-grid">
             <Field label="Nom" value={nom} onChange={(e) => setNom(e.target.value)} />
             <SelectField label="Compte de rattachement" value={accountId} onChange={(e) => setAccountId(e.target.value)} options={accounts.map((a) => ({ value: a.id, label: a.nom }))} />
+            {foyer.length ? (
+              <SelectField
+                label="Porteur"
+                value={porteur}
+                onChange={(e) => setPorteur(e.target.value)}
+                options={[{ value: '', label: 'Non renseigné' }, ...foyer.map((p) => ({ value: p.id, label: p.nom }))]}
+                hint="Ses opérations carte lui sont rattachées."
+              />
+            ) : null}
             <Field
               label="Expirée ou remplacée le"
               type="date"

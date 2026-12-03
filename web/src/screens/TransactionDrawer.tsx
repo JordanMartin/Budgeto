@@ -4,6 +4,7 @@ import { Alert, Amount, Button, Field, Icon, SelectField, TypeBadge } from '../d
 import { formatCents, formatDate, parseCents } from '../format';
 import { LABEL_OPS } from '../categories';
 import { CategoryField, CategoryPicker } from '../CategoryPicker';
+import { foyerOf } from '../personnes';
 
 const SOURCES: Record<string, string> = {
   manual: 'choisie à la main',
@@ -21,18 +22,20 @@ const euros = (cents: number) => (Math.abs(cents) / 100).toLocaleString('fr-FR',
 const TYPE_OPTIONS = [
   { value: 'auto', label: 'Automatique' },
   { value: 'normal', label: 'Normal' },
-  { value: 'contribution', label: 'Contribution' },
   { value: 'transfert_interne', label: 'Transfert interne' },
   { value: 'reglement_carte', label: 'Règlement carte' },
 ];
 
-/** Panneau d'édition : libellé perso, note, catégorie, type, contributeur. */
+/** Panneau d'édition : libellé perso, note, catégorie, type, personne, charge fixe. */
 export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta: Meta | null; onClose: () => void; onSaved: () => void }) {
   const [libelle, setLibelle] = useState(tx.libelle_perso ?? '');
   const [note, setNote] = useState(tx.note ?? '');
   const [category, setCategory] = useState(tx.category_id ? String(tx.category_id) : '');
   const [type, setType] = useState(tx.type_manuel ? tx.type : 'auto');
-  const [contributeur, setContributeur] = useState(tx.contributeur ?? '');
+  // Personne : « auto » suit la carte et les titulaires ; sinon choisie à la main (« aucune » = partagée).
+  const initialPersonne = tx.personne_manuelle ? (tx.personne_id != null ? String(tx.personne_id) : 'aucune') : 'auto';
+  const [personne, setPersonne] = useState(initialPersonne);
+  const foyer = foyerOf(meta);
   // Charge fixe : « auto » suit le motif de la charge ; sinon rattachement à la main (ou « none »).
   const initialCharge = tx.recurring_manuel ? (tx.recurring_id ? String(tx.recurring_id) : 'none') : 'auto';
   const [charge, setCharge] = useState(initialCharge);
@@ -104,7 +107,7 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
       }
       const typeChanged = type !== (tx.type_manuel ? tx.type : 'auto');
       if (typeChanged) body.type = type;
-      if ((contributeur || null) !== (tx.contributeur || null) && type !== 'auto') body.contributeur = contributeur || null;
+      if (personne !== initialPersonne) body.personne_id = personne === 'auto' ? 'auto' : personne === 'aucune' ? null : Number(personne);
       if (charge !== initialCharge) body.recurring_id = charge === 'auto' ? 'auto' : charge === 'none' ? null : Number(charge);
       await api(`/api/transactions/${tx.id}`, { method: 'PATCH', body });
       if (partsChanged)
@@ -134,7 +137,7 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
         <div className="drawer-body">
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <Amount cents={tx.montant} size="lg" variant={tx.type === 'transfert_interne' || tx.type === 'reglement_carte' ? 'neutral' : 'transaction'} />
-            <TypeBadge type={tx.type} contributor={tx.contributeur} />
+            <TypeBadge type={tx.type} />
           </div>
           <dl className="dl">
             <dt>Date budgétaire</dt>
@@ -198,7 +201,7 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
                     Revenir à la catégorie automatique
                   </Button>
                 ) : null}
-                {tx.type === 'normal' || tx.type === 'contribution' ? (
+                {tx.type === 'normal' ? (
                   <Button size="sm" variant="quiet" icon="split" onClick={startSplit}>
                     Découper la transaction
                   </Button>
@@ -238,17 +241,17 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
             </fieldset>
           ) : null}
           <SelectField label="Type" options={TYPE_OPTIONS} value={type} onChange={(e) => setType(e.target.value as Tx['type'] | 'auto')} hint="« Automatique » laisse les rapprochements décider." />
-          {type === 'contribution' ? (
+          {foyer.length > 1 || tx.personne_manuelle ? (
             <SelectField
-              label="Contributeur"
-              value={contributeur}
-              onChange={(e) => setContributeur(e.target.value)}
+              label="Personne"
+              value={personne}
+              onChange={(e) => setPersonne(e.target.value)}
               options={[
-                { value: '', label: 'Aucun' },
-                ...(meta?.personnes ?? []).map((c) => ({ value: c, label: c })),
-                ...(contributeur && !(meta?.personnes ?? []).includes(contributeur) ? [{ value: contributeur, label: `${contributeur} (inconnu)` }] : []),
+                { value: 'auto', label: `Automatique${tx.personne_manuelle ? '' : ` (${tx.personne_nom ?? 'partagée'})`}` },
+                ...foyer.map((p) => ({ value: String(p.id), label: p.nom })),
+                { value: 'aucune', label: 'Partagée (aucune personne)' },
               ]}
-              hint={meta?.personnes.length ? undefined : 'Ajoutez les personnes du foyer dans Configuration'}
+              hint="« Automatique » : le porteur de la carte, sinon le titulaire du compte."
             />
           ) : null}
           {(() => {

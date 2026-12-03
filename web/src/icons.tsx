@@ -171,11 +171,12 @@ export function groupIconKey(group: string): IconKey {
 }
 
 /** Icône d'un compte : choisie, sinon d'après son nom, sinon celle de son groupe de la vue 360. */
-export function accountIconKey(ref: { id?: number | null; name?: string | null; group?: string | null; type?: string | null; proprietaire?: string | null; icone?: string | null }): IconKey {
+export function accountIconKey(ref: { id?: number | null; name?: string | null; group?: string | null; type?: string | null; titulaires?: number[] | null; icone?: string | null }): IconKey {
   const a = ref.id != null ? accounts.get(ref.id) : undefined;
   const chosen = ref.icone ?? a?.icone;
   if (isKey(chosen)) return chosen;
-  if ((ref.proprietaire ?? a?.proprietaire) === 'Commun') return 'users';
+  // Compte joint (plusieurs titulaires) : icône de personnes.
+  if ((ref.titulaires ?? a?.titulaires ?? []).length > 1) return 'users';
   const name = ref.name ?? a?.nom ?? '';
   for (const [re, k] of ACCOUNT_KEYWORDS) if (re.test(name)) return k;
   const byType = TYPE_ICONS[ref.type ?? a?.type ?? ''];

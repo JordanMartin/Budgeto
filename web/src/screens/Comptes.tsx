@@ -257,13 +257,13 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
         <ActifDialog key={vue.edit?.id ?? 'nouveau'} actif={vue.edit} onClose={() => setVue({ kind: 'actifs' })} onSaved={() => savedPositions({ kind: 'actifs' })} />
       ) : null}
 
-      <ComptesReglages accounts={accounts.data ?? []} version={version} onEditAccount={setEditAccount} onChange={changed} />
+      <ComptesReglages accounts={accounts.data ?? []} meta={meta} version={version} onEditAccount={setEditAccount} onChange={changed} />
 
       {editAccount ? (
         <AccountDialog
           key={editAccount.id ?? 'nouveau'}
           account={editAccount}
-          personnes={personnesOf(meta)}
+          meta={meta}
           onClose={() => setEditAccount(null)}
           onSaved={() => {
             setEditAccount(null);

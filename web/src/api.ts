@@ -32,12 +32,17 @@ export const qs = (params: Record<string, unknown>) =>
 // ---------------------------------------------------------------- Types partagés
 
 export interface Meta {
-  accounts: { id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; proprietaire: string | null; actif: number; icone: string | null }[];
-  cards: { id: number; nom: string; last4: string; account_id: number; date_fin: string | null }[];
+  accounts: {
+    id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; actif: number; icone: string | null;
+    /** Titulaires (identifiants de personnes) : plusieurs = compte joint. */
+    titulaires: number[];
+    /** Compte non suivi : compte d'un proche, reconnu seulement dans les libellés de virement. */
+    non_suivi: number;
+  }[];
+  cards: { id: number; nom: string; last4: string; account_id: number; date_fin: string | null; porteur_id: number | null }[];
   categories: { id: number; parent_id: number | null; nom: string; couleur: string | null; icone: string | null }[];
   /** Personnes du foyer, dans l'ordre de la configuration. */
-  personnes: string[];
-  contributeurs: string[];
+  personnes: { id: number; nom: string }[];
   anomalies: number;
   /** Transactions catégorisées par le LLM, à vérifier. */
   aVerifier: number;
@@ -66,9 +71,13 @@ export interface Tx {
   categorie_parent_nom: string | null;
   categorie_parent_couleur: string | null;
   categorie_bourso: string | null;
-  type: 'normal' | 'transfert_interne' | 'reglement_carte' | 'contribution';
+  type: 'normal' | 'transfert_interne' | 'reglement_carte';
   sous_type: string | null;
-  contributeur: string | null;
+  /** Personne de l'opération (porteur de la carte, titulaire…), null = partagée. */
+  personne_id: number | null;
+  personne_nom: string | null;
+  /** 1 si la personne a été choisie à la main. */
+  personne_manuelle: number;
   type_manuel: number;
   category_source: 'manual' | 'rule' | 'bourso' | 'llm' | null;
   rule_id: number | null;
