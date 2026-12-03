@@ -2,6 +2,7 @@ import type { DB } from '../db.js';
 import { addDays } from './queries.js';
 import { matchRecurring } from './recurring.js';
 import { matchSettlements, pairTransfers, settlementLast4, type CardOp } from './matching.js';
+import { COMMUN, contributionAuto } from './personnes.js';
 
 interface TxRow {
   id: number;
@@ -81,16 +82,17 @@ export function reconcile(db: DB): void {
       id: number; nature: string; iban: string | null; motif_libelle: string | null; proprietaire: string | null;
     }[];
     const owner = new Map(accounts.map((a) => [a.id, a.proprietaire]));
+    const auto = contributionAuto(db);
     const byId = new Map(all.map((t) => [t.id, t]));
     const applyPair = (outId: number, inId: number) => {
       const o = byId.get(outId)!;
       const i = byId.get(inId)!;
       setType.run('transfert_interne', null, null, outId);
-      // Un virement d'un compte personnel vers un compte commun (perso → joint) est aussi une
-      // contribution du propriétaire du compte source. L'inverse (joint → perso) n'en est pas une.
+      // Règle automatique (désactivable dans la configuration) : un virement d'un compte personnel vers
+      // un compte commun est aussi une contribution du propriétaire du compte source. L'inverse n'en est pas une.
       const from = owner.get(o.account_id);
       const to = owner.get(i.account_id);
-      if (from && from !== 'Commun' && to === 'Commun') setType.run('contribution', null, from, inId);
+      if (auto && from && from !== COMMUN && to === COMMUN) setType.run('contribution', null, from, inId);
       else setType.run('transfert_interne', null, null, inId);
       neutral.add(outId);
       neutral.add(inId);
@@ -133,7 +135,7 @@ export function reconcile(db: DB): void {
       neutral.add(t.id);
     }
 
-    // 6. Contributions par règles (virements de la conjointe vers le joint).
+    // 6. Contributions par règles (virements reçus d'un compte non suivi, ex. celui d'une autre personne du foyer).
     const rules = db.prepare('SELECT account_id, motif, montant, contributeur FROM contribution_rule').all() as {
       account_id: number | null; motif: string; montant: number | null; contributeur: string;
     }[];

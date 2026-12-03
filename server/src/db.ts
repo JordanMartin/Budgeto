@@ -24,6 +24,8 @@ export function migrate(db: DB): void {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
   for (const f of files) {
     if (done.has(f)) continue;
+    // Les migrations récentes lisent des colonnes que de vieilles bases de travail n'ont pas encore.
+    repairSchema(db);
     const sql = readFileSync(join(MIGRATIONS_DIR, f), 'utf8');
     db.transaction(() => {
       db.exec(sql);

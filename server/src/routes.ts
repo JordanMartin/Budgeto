@@ -19,6 +19,10 @@ import {
 } from './domain/placements.js';
 import { dashboard } from './domain/dashboard.js';
 import { categorisationOverview, llmAvailable, suggestWithLlm, LlmError } from './domain/llm.js';
+import {
+  contributionAuto, contributionLinks, createPersonne, deletePersonne, findPersonne, listPersonnes, normalizeProprietaire, personneNames, renamePersonne,
+  setContributionAuto,
+} from './domain/personnes.js';
 
 const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif'] as const;
 const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement', 'date_fin'] as const;
@@ -85,7 +89,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     accounts: db.prepare('SELECT id, nom, nature, type, groupe_360, proprietaire, actif FROM account ORDER BY nature, nom').all(),
     cards: db.prepare('SELECT id, nom, last4, account_id, date_fin FROM card ORDER BY date_fin IS NOT NULL, nom').all(),
     categories: db.prepare('SELECT id, parent_id, nom, couleur FROM category ORDER BY nom').all(),
-    contributeurs: db.prepare("SELECT DISTINCT contributeur FROM \"transaction\" WHERE contributeur IS NOT NULL UNION SELECT contributeur FROM contribution_rule UNION SELECT proprietaire FROM account WHERE proprietaire IS NOT NULL AND proprietaire <> 'Commun'").pluck().all(),
+    personnes: personneNames(db),
+    contributeurs: personneNames(db),
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
     aVerifier: db.prepare("SELECT COUNT(*) FROM \"transaction\" WHERE category_source = 'llm'").pluck().get(),
     llm: llmAvailable(),
@@ -104,12 +109,23 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.post<{ Body: Record<string, unknown> }>('/api/accounts', async (req, reply) => {
     const v = pick(req.body, ACCOUNT_FIELDS);
     if (!v.nom || !v.nature) return reply.code(400).send({ error: 'Nom et nature obligatoires.' });
+    if ('proprietaire' in v) {
+      const p = normalizeProprietaire(db, v.proprietaire);
+      if (p && typeof p === 'object') return reply.code(400).send(p);
+      v.proprietaire = p;
+    }
     const id = insert(db, 'account', v);
     reconcile(db);
     return { id };
   });
-  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/accounts/:id', async (req) => {
-    update(db, 'account', Number(req.params.id), pick(req.body, ACCOUNT_FIELDS));
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/accounts/:id', async (req, reply) => {
+    const v = pick(req.body, ACCOUNT_FIELDS);
+    if ('proprietaire' in v) {
+      const p = normalizeProprietaire(db, v.proprietaire);
+      if (p && typeof p === 'object') return reply.code(400).send(p);
+      v.proprietaire = p;
+    }
+    update(db, 'account', Number(req.params.id), v);
     reconcile(db);
     return { ok: true };
   });
@@ -227,17 +243,40 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     return { ok: true };
   });
 
+  // ---------------------------------------------------------------- Personnes du foyer et contributions
+  app.get('/api/personnes', async () => listPersonnes(db));
+  app.post<{ Body: { nom?: string } }>('/api/personnes', async (req, reply) => {
+    const r = createPersonne(db, req.body?.nom);
+    return typeof r === 'number' ? { id: r } : reply.code(400).send(r);
+  });
+  app.patch<{ Params: { id: string }; Body: { nom?: string } }>('/api/personnes/:id', async (req, reply) => {
+    const r = renamePersonne(db, Number(req.params.id), req.body?.nom);
+    return 'error' in r ? reply.code(400).send(r) : r;
+  });
+  app.delete<{ Params: { id: string } }>('/api/personnes/:id', async (req, reply) => {
+    const r = deletePersonne(db, Number(req.params.id));
+    return 'error' in r ? reply.code(400).send(r) : r;
+  });
+  app.get('/api/contributions/config', async () => ({ auto: contributionAuto(db), liens: contributionLinks(db) }));
+  app.patch<{ Body: { auto?: boolean } }>('/api/contributions/config', async (req) => {
+    setContributionAuto(db, !!req.body?.auto);
+    reconcile(db);
+    return { ok: true };
+  });
+
   app.get('/api/contribution-rules', async () =>
     db.prepare('SELECT r.*, a.nom AS compte_nom FROM contribution_rule r LEFT JOIN account a ON a.id = r.account_id ORDER BY r.id').all(),
   );
   app.post<{ Body: Record<string, any> }>('/api/contribution-rules', async (req, reply) => {
     const b = req.body;
     if (!b.motif || !b.contributeur) return reply.code(400).send({ error: 'Motif et contributeur obligatoires.' });
+    const contributeur = findPersonne(db, b.contributeur);
+    if (!contributeur) return reply.code(400).send({ error: 'Contributeur inconnu : ajoutez cette personne dans la configuration.' });
     const id = insert(db, 'contribution_rule', {
       account_id: b.account_id || null,
       motif: String(b.motif).trim(),
       montant: b.montant ? parseAmountFr(String(b.montant)) : null,
-      contributeur: String(b.contributeur).trim(),
+      contributeur,
     });
     reconcile(db);
     return { id };
@@ -245,11 +284,13 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/contribution-rules/:id', async (req, reply) => {
     const b = req.body;
     if (!b.motif || !b.contributeur) return reply.code(400).send({ error: 'Motif et contributeur obligatoires.' });
+    const contributeur = findPersonne(db, b.contributeur);
+    if (!contributeur) return reply.code(400).send({ error: 'Contributeur inconnu : ajoutez cette personne dans la configuration.' });
     update(db, 'contribution_rule', Number(req.params.id), {
       account_id: b.account_id || null,
       motif: String(b.motif).trim(),
       montant: b.montant ? parseAmountFr(String(b.montant)) : null,
-      contributeur: String(b.contributeur).trim(),
+      contributeur,
     });
     reconcile(db);
     return { ok: true };
@@ -322,7 +363,9 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       }
     }
     if ('contributeur' in b) {
-      v.contributeur = b.contributeur || null;
+      const c = b.contributeur ? findPersonne(db, b.contributeur) : null;
+      if (b.contributeur && !c) return reply.code(400).send({ error: 'Contributeur inconnu : ajoutez cette personne dans la configuration.' });
+      v.contributeur = c;
       v.type_manuel = 1;
       if (!('type' in b) && b.contributeur) v.type = 'contribution';
     }
@@ -434,8 +477,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     let montant: number;
     try {
       montant = typeof req.body.montant === 'number' ? req.body.montant : Math.abs(parseAmountFr(String(req.body.montant)));
-    } catch {
-      return reply.code(400).send({ error: 'Montant illisible.' });
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message.startsWith('Personne') ? (e as Error).message : 'Montant illisible.' });
     }
     // Un budget de niveau 1 couvre ses sous-catégories : on évite de compter deux fois la même dépense.
     if (montant > 0) {
@@ -462,7 +505,14 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
         (v as any)[k] = x === '' || x == null ? null : typeof x === 'number' ? x : Math.abs(parseAmountFr(String(x)));
       }
     if ('actif' in b) v.actif = !!b.actif;
-    if ('repartition' in b) v.repartition = b.repartition ?? null;
+    if ('repartition' in b) {
+      const r = b.repartition && typeof b.repartition === 'object' ? (b.repartition as Record<string, number>) : null;
+      if (r) {
+        const inconnues = Object.keys(r).filter((k) => !findPersonne(db, k));
+        if (inconnues.length) throw new Error(`Personne inconnue : ${inconnues.join(', ')}. Ajoutez-la dans la configuration.`);
+        v.repartition = Object.fromEntries(Object.entries(r).map(([k, x]) => [findPersonne(db, k)!, x]));
+      } else v.repartition = null;
+    }
     return v;
   };
   app.get<{ Querystring: { mois?: string } }>('/api/recurring', async (req, reply) => {
@@ -474,8 +524,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     let v: RecurringInput;
     try {
       v = recurringBody(req.body ?? {});
-    } catch {
-      return reply.code(400).send({ error: 'Montant illisible.' });
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message.startsWith('Personne') ? (e as Error).message : 'Montant illisible.' });
     }
     const err = validateRecurring(v);
     if (err) return reply.code(400).send({ error: err });
@@ -489,8 +539,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     let v: RecurringInput;
     try {
       v = recurringBody(req.body ?? {});
-    } catch {
-      return reply.code(400).send({ error: 'Montant illisible.' });
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message.startsWith('Personne') ? (e as Error).message : 'Montant illisible.' });
     }
     const err = validateRecurring({ ...cur, ...v });
     if (err) return reply.code(400).send({ error: err });
