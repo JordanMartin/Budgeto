@@ -12,8 +12,9 @@ import { Analyse } from './screens/Analyse';
 import { BudgetsScreen } from './screens/Budgets';
 import { Categorisation } from './screens/Categorisation';
 import { ChargesScreen } from './screens/Charges';
+import { PlacementsScreen } from './screens/Placements';
 
-const SCREENS = ['import', 'transactions', 'analyse', 'budgets', 'charges', 'comptes', 'categorisation', 'anomalies', 'configuration'] as const;
+const SCREENS = ['import', 'transactions', 'analyse', 'budgets', 'charges', 'comptes', 'placements', 'categorisation', 'anomalies', 'configuration'] as const;
 export type Screen = (typeof SCREENS)[number];
 
 function readRoute(): { screen: Screen; params: URLSearchParams } {
@@ -70,6 +71,7 @@ export function App() {
     { id: 'budgets', label: 'Budgets', icon: 'budget' },
     { id: 'charges', label: 'Charges fixes', icon: 'recurring' },
     { id: 'comptes', label: 'Comptes', icon: 'wallet' },
+    { id: 'placements', label: 'Placements', icon: 'trending' },
     { id: 'categorisation', label: 'Catégorisation', icon: 'tags', count: meta?.aVerifier || undefined },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined },
     { id: 'configuration', label: 'Configuration', icon: 'settings' },
@@ -104,6 +106,7 @@ export function App() {
       {route.screen === 'charges' && <ChargesScreen key={route.params.get('mois') ?? ''} {...props} />}
       {route.screen === 'categorisation' && <Categorisation {...props} />}
       {route.screen === 'comptes' && <Comptes {...props} />}
+      {route.screen === 'placements' && <PlacementsScreen key={route.params.toString()} {...props} />}
       {route.screen === 'import' && <ImportScreen {...props} />}
       {route.screen === 'anomalies' && <Anomalies {...props} />}
       {route.screen === 'configuration' && <Configuration {...props} />}

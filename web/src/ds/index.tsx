@@ -5,7 +5,7 @@
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
   ArrowDownUp, CalendarClock, ChartColumn, Check, ChevronLeft, ChevronRight, Download, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
-  Split, Sun, Tags, TriangleAlert, Undo2, Upload, Wallet, X, type LucideIcon,
+  Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
 
@@ -16,7 +16,7 @@ export type TxType = 'normal' | 'transfert_interne' | 'reglement_carte' | 'contr
 const ICONS = {
   upload: Upload, x: X, alert: TriangleAlert, info: Info, check: Check, list: List, wallet: Wallet,
   settings: SlidersHorizontal, plus: Plus, download: Download, sort: ArrowDownUp, prev: ChevronLeft, next: ChevronRight,
-  logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock,
+  logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, trending: TrendingUp,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
 
@@ -363,6 +363,8 @@ export interface AccountItem {
   asOf?: string | null;
   manual?: boolean;
   stale?: boolean;
+  /** Libellé du badge d'alerte quand stale (par défaut « Relevé du … »). */
+  staleLabel?: string;
   pendingCents?: number;
   action?: ReactNode;
 }
@@ -392,9 +394,9 @@ export function AccountGroup({ group, title, accounts }: { group: keyof typeof G
             <Amount cents={a.cents} variant="balance" />
             <div className="bd-acc-meta" style={{ justifyContent: 'flex-end' }}>
               {a.stale ? (
-                <Badge tone="warning">{a.asOf ? 'Relevé du ' + formatDate(a.asOf) : 'Aucun relevé'}</Badge>
+                <Badge tone="warning">{a.staleLabel ?? (a.asOf ? 'Relevé du ' + formatDate(a.asOf) : 'Aucun relevé')}</Badge>
               ) : a.asOf ? (
-                <span>{(a.manual ? 'relevé du ' : 'au ') + formatDate(a.asOf)}</span>
+                <span>{(a.manual ? 'relevé du ' : a.staleLabel !== undefined ? 'cours au ' : 'au ') + formatDate(a.asOf)}</span>
               ) : null}
             </div>
           </div>
