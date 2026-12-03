@@ -429,9 +429,9 @@ button.rank-bars-row:hover .rank-bars-label { color: var(--brand); }
 .minimap-key::before { content: ''; width: 8px; height: 8px; border-radius: 2px; }
 .minimap-key-in::before { background: var(--credit); }
 .minimap-key-out::before { background: var(--danger); }
-.minimap-bars { display: flex; gap: 2px; height: 64px; }
+.minimap-bars { position: relative; display: flex; gap: 2px; height: 64px; }
 .minimap-col { flex: 1 1 0; min-width: 1px; display: flex; flex-direction: column; padding: 0; border: 0; border-radius: 2px; background: none; cursor: pointer; }
-.minimap-col:hover, .minimap-col:focus-visible { background: var(--surface-sunken); }
+.minimap-col:hover, .minimap-col.is-hover, .minimap-col:focus-visible { background: var(--surface-sunken); }
 .minimap-half { flex: 1 1 0; display: flex; }
 .minimap-up { align-items: flex-end; border-bottom: 1px solid var(--line); }
 .minimap-down { align-items: flex-start; }
@@ -441,6 +441,14 @@ button.rank-bars-row:hover .rank-bars-label { color: var(--brand); }
 .minimap-axis { display: flex; justify-content: space-between; }
 .minimap-show { display: inline-flex; align-items: center; gap: var(--space-2); align-self: flex-start; }
 .minimap-show .bd-icon, .minimap-show svg { width: 14px; height: 14px; }
+.minimap-tip { position: absolute; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 5; pointer-events: none; display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md, 8px); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font-size: 12px; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.minimap-tip.is-start { transform: translateX(-12px); }
+.minimap-tip.is-end { transform: translateX(calc(-100% + 12px)); }
+.minimap-tip strong { font-weight: 600; color: var(--ink); }
+.minimap-tip-in { color: var(--credit); }
+.minimap-tip-out { color: var(--danger); }
+.minimap-tip-net { color: var(--ink); }
+.minimap-tip-hint { color: var(--ink-faint); }
 
 /* ---------------------------------------------------------------- Analyse (barre d'outils, récap, tuiles, panneau) */
 .main-analyse { max-width: 1440px; gap: var(--space-4); }
