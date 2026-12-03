@@ -12,8 +12,8 @@ import { stats } from './stats.js';
  * totaux des charges fixes. La marge est ce qui reste des revenus fixes une fois le prévu couvert.
  *
  * Réel : revenus et dépenses du mois selon les conventions des statistiques (mêmes chiffres que
- * l'accueil et l'analyse). Les contributions vers le compte commun venant d'un compte suivi sont
- * neutres ; celles qui viennent d'un compte non suivi sont des revenus.
+ * l'accueil et l'analyse). Un virement entre comptes suivis (ex. perso → joint) est neutre ;
+ * un virement venant d'un compte non suivi est un revenu.
  */
 export function monthBalance(db: DB, mois: string, ref = today()) {
   const revenus = recurringOverview(db, mois, ref, 'credit');

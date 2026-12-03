@@ -32,7 +32,7 @@ function lignes(): Line[] {
 
 function setup() {
   const db = memoryDb();
-  const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Alex' });
+  const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
   createCard(db, acc, '4810********9211', 'immediate');
   commitImport(db, [{ name: 'perso.csv', content: csvBrut(lignes()) }]);
   const cat = (nom: string) => db.prepare('SELECT id FROM category WHERE nom = ?').pluck().get(nom) as number;

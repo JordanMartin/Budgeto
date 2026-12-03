@@ -206,14 +206,8 @@ export function dashboard(db: DB, moisDemande?: string, ref = today()) {
     totaux: {
       ...courant.total,
       depensesMoyenne3: Math.round(avant.total.depenses / 3),
-      // Contributions comptées dans les revenus : celles qui ne viennent pas d'un compte suivi (perso → joint est neutre).
-      contributions: db
-        .prepare(
-          `SELECT l.contributeur AS contributeur, SUM(l.montant) AS total FROM ligne_budget l
-           WHERE l.date_budget BETWEEN ? AND ? AND l.type = 'contribution' AND l.contributeur IS NOT NULL AND ${REVENU_SQL}
-           GROUP BY l.contributeur ORDER BY total DESC`,
-        )
-        .all(`${mois}-01`, monthEnd(mois)) as { contributeur: string; total: number }[],
+      // Dépenses et revenus par personne (vide ou une seule ligne pour un foyer d'une personne).
+      personnes: courant.personnes.map((p) => ({ id: p.id, nom: p.nom, depenses: p.depenses.total, revenus: p.revenus.total })),
     },
     categories,
     budgets,

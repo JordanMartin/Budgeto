@@ -15,8 +15,8 @@ const j = (op: string, lib: string, amount: number): Line => ({ op, lib, amount,
 /**
  * Mai à novembre 2026.
  * Compte perso (Alex) : salaire vers le 28 (montant variable), remboursement carte, virement vers le joint.
- * Compte joint : arrivée du virement d'Alex (contribution neutre), virement de Sam depuis un compte non suivi
- * (contribution externe = revenu), allocation CAF le 5 (absente en octobre), loyer le 3.
+ * Compte joint : arrivée du virement d'Alex (transfert interne, neutre), virement de Sam depuis un compte non suivi
+ * (revenu), allocation CAF le 5 (absente en octobre), loyer le 3.
  */
 function lignes(): { perso: Line[]; joint: Line[] } {
   const perso: Line[] = [];
@@ -37,10 +37,10 @@ function lignes(): { perso: Line[]; joint: Line[] } {
 function setup() {
   const db = memoryDb();
   db.prepare("INSERT INTO personne (nom, ordre) VALUES ('Alex', 1), ('Sam', 2)").run();
-  const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Alex' });
-  const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', proprietaire: 'Commun' });
+  const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
+  const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', titulaires: ['Alex', 'Sam'] });
   createCard(db, perso, '4810********9211', 'immediate');
-  db.prepare("INSERT INTO contribution_rule (account_id, motif, contributeur) VALUES (?, 'VIR Virement depuis CCP', 'Sam')").run(joint);
+  createAccount(db, { nom: 'Compte de Sam', nature: 'external', motif: 'VIR Virement depuis CCP', titulaires: ['Sam'], nonSuivi: true });
   const l = lignes();
   commitImport(db, [
     { name: 'perso.csv', content: csvBrut(l.perso) },
@@ -52,13 +52,13 @@ function setup() {
 const REF = '2026-11-30';
 
 describe('revenus fixes', () => {
-  it('détecte les crédits réguliers qui sont des revenus, sans les contributions d’un compte suivi', () => {
+  it('détecte les crédits réguliers qui sont des revenus, sans les virements venant d’un compte suivi', () => {
     const { db, joint } = setup();
     const d = detectRecurring(db, 'credit');
     const noms = d.map((x) => x.motif);
     expect(noms.some((m) => m.includes('ACME'))).toBe(true);
     expect(noms.some((m) => m.includes('CAF'))).toBe(true);
-    // Contribution de Sam depuis un compte non suivi : revenu du foyer suivi.
+    // Virement de Sam depuis un compte non suivi : revenu du foyer suivi.
     expect(d.some((x) => x.accountId === joint && x.motif.includes('CCP'))).toBe(true);
     // Arrivée du virement d'Alex (compte suivi) : neutre. Avoir carte : jamais un revenu.
     expect(noms.some((m) => m.includes('REGULARISATION'))).toBe(false);
@@ -98,7 +98,7 @@ describe('revenus fixes', () => {
     expect(a.map((x) => [x.data.nom, x.data.sens])).toEqual([['CAF', 'credit']]);
   });
 
-  it('un revenu fixe ne reconnaît ni les débits ni les contributions venant d’un compte suivi', () => {
+  it('un revenu fixe ne reconnaît ni les débits ni les virements venant d’un compte suivi', () => {
     const { db, joint } = setup();
     const pv = previewRecurring(db, { libelle_op: 'contient', libelle_valeur: 'VIR', account_id: joint, sens: 'credit' });
     // Sur le joint : 7 virements de Sam + 6 CAF ; pas les 7 arrivées du virement d'Alex.
@@ -123,7 +123,7 @@ describe('revenus fixes', () => {
     expect(b.revenus).toMatchObject({ attendu: 261000 + 40000, recu: 261000, nombre: 2 });
     expect(b.depenses).toEqual({ charges: 120000, enveloppes: 50000, total: 170000 });
     expect(b.marge).toBe(301000 - 170000);
-    // Réel : salaire + contribution de Sam (compte non suivi) + CAF + avoir non compté.
+    // Réel : salaire + virement de Sam (compte non suivi) + CAF + avoir non compté.
     expect(b.reel.revenus).toBe(261000 + 90000 + 15000);
     expect(b.reel.autresRevenus).toBe(90000 + 15000);
 
@@ -138,7 +138,7 @@ describe('revenu versé en plusieurs lignes dans le mois', () => {
   function setupMulti() {
     const db = memoryDb();
     db.prepare("INSERT INTO personne (nom, ordre) VALUES ('Alex', 1)").run();
-    const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Alex' });
+    const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
     const out: Line[] = [];
     for (let m = 5; m <= 11; m++) {
       const mm = String(m).padStart(2, '0');

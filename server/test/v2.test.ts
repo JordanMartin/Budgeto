@@ -23,7 +23,7 @@ const carte = (op: string, lib: string, amount: number, extra: Partial<Line> = {
 
 function setup(lines: Line[]) {
   const db = memoryDb();
-  const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Alex' });
+  const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
   createCard(db, acc, '4810********9211', 'immediate');
   commitImport(db, [{ name: 'perso.csv', content: csvBrut(lines) }]);
   const cat = (parent: string | null, nom: string) => {

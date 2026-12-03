@@ -1,29 +1,39 @@
 import type { DB } from '../db.js';
 
 /**
- * Personnes du foyer, définies dans la configuration. Leur nom sert de référence dans
- * account.proprietaire, transaction.contributeur, contribution_rule.contributeur et les clés de
- * recurring.repartition : un renommage met tout à jour d'un coup.
+ * Personnes du foyer, définies dans la configuration (facultatif : une seule personne, ou aucune, suffit).
+ *
+ * Elles servent à des notions bancaires standard :
+ *  - titulaires d'un compte (table account_titulaire ; plusieurs titulaires = compte joint) ;
+ *  - porteur d'une carte (card.porteur_id) ;
+ *  - personne de chaque opération (transaction.personne_id), calculée par le rapprochement (voir
+ *    `personneOf`) sauf si elle a été choisie à la main ;
+ *  - parts des charges fixes (clés de recurring.repartition, par nom : un renommage les met à jour).
  */
-
-/** Propriétaire réservé d'un compte partagé : ce n'est pas une personne. */
-export const COMMUN = 'Commun';
 
 export interface Personne {
   id: number;
   nom: string;
   ordre: number;
-  usage: { comptes: number; regles: number; charges: number; transactions: number };
+  usage: { comptes: number; cartes: number; charges: number; transactions: number };
 }
 
 export function personneNames(db: DB): string[] {
   return db.prepare('SELECT nom FROM personne ORDER BY ordre, id').pluck().all() as string[];
 }
 
+export function personneRefs(db: DB): { id: number; nom: string }[] {
+  return db.prepare('SELECT id, nom FROM personne ORDER BY ordre, id').all() as { id: number; nom: string }[];
+}
+
 /** Nom configuré correspondant (casse d'origine), ou null. */
 export function findPersonne(db: DB, nom: unknown): string | null {
   if (typeof nom !== 'string' || !nom.trim()) return null;
   return (db.prepare('SELECT nom FROM personne WHERE nom = ? COLLATE NOCASE').pluck().get(nom.trim()) as string | undefined) ?? null;
+}
+
+export function personneExists(db: DB, id: unknown): boolean {
+  return Number.isInteger(id) && !!db.prepare('SELECT 1 FROM personne WHERE id = ?').get(id);
 }
 
 const chargesOf = (db: DB) =>
@@ -40,14 +50,14 @@ const chargesOf = (db: DB) =>
 export function listPersonnes(db: DB): Personne[] {
   const rows = db.prepare('SELECT id, nom, ordre FROM personne ORDER BY ordre, id').all() as Omit<Personne, 'usage'>[];
   const charges = chargesOf(db);
-  const count = (sql: string, nom: string) => Number(db.prepare(sql).pluck().get(nom));
+  const count = (sql: string, id: number) => Number(db.prepare(sql).pluck().get(id));
   return rows.map((p) => ({
     ...p,
     usage: {
-      comptes: count('SELECT COUNT(*) FROM account WHERE proprietaire = ? COLLATE NOCASE', p.nom),
-      regles: count('SELECT COUNT(*) FROM contribution_rule WHERE contributeur = ? COLLATE NOCASE', p.nom),
+      comptes: count('SELECT COUNT(*) FROM account_titulaire WHERE personne_id = ?', p.id),
+      cartes: count('SELECT COUNT(*) FROM card WHERE porteur_id = ?', p.id),
       charges: charges.filter((c) => Object.keys(c.parts).some((k) => k.toLowerCase() === p.nom.toLowerCase())).length,
-      transactions: count('SELECT COUNT(*) FROM "transaction" WHERE contributeur = ? COLLATE NOCASE', p.nom),
+      transactions: count('SELECT COUNT(*) FROM "transaction" WHERE personne_id = ?', p.id),
     },
   }));
 }
@@ -56,7 +66,6 @@ function validateNom(db: DB, nom: unknown, exceptId?: number): string | { error:
   const n = typeof nom === 'string' ? nom.trim().replace(/\s+/g, ' ') : '';
   if (!n) return { error: 'Prénom ou libellé obligatoire.' };
   if (n.length > 40) return { error: '40 caractères au plus.' };
-  if (n.toLowerCase() === COMMUN.toLowerCase()) return { error: '« Commun » est réservé aux comptes partagés.' };
   const other = db.prepare('SELECT id FROM personne WHERE nom = ? COLLATE NOCASE').pluck().get(n) as number | undefined;
   if (other != null && other !== exceptId) return { error: `« ${n} » existe déjà.` };
   return n;
@@ -69,7 +78,7 @@ export function createPersonne(db: DB, nom: unknown): number | { error: string }
   return Number(db.prepare('INSERT INTO personne (nom, ordre) VALUES (?, ?)').run(n, ordre).lastInsertRowid);
 }
 
-/** Renomme une personne et toutes ses références. */
+/** Renomme une personne ; les titulaires, porteurs et opérations la désignent par son identifiant, seules les parts des charges suivent le nom. */
 export function renamePersonne(db: DB, id: number, nom: unknown): { ok: true } | { error: string } {
   const cur = db.prepare('SELECT nom FROM personne WHERE id = ?').pluck().get(id) as string | undefined;
   if (cur == null) return { error: 'Personne inconnue.' };
@@ -77,9 +86,6 @@ export function renamePersonne(db: DB, id: number, nom: unknown): { ok: true } |
   if (typeof n !== 'string') return n;
   db.transaction(() => {
     db.prepare('UPDATE personne SET nom = ? WHERE id = ?').run(n, id);
-    db.prepare('UPDATE account SET proprietaire = ? WHERE proprietaire = ? COLLATE NOCASE').run(n, cur);
-    db.prepare('UPDATE contribution_rule SET contributeur = ? WHERE contributeur = ? COLLATE NOCASE').run(n, cur);
-    db.prepare('UPDATE "transaction" SET contributeur = ? WHERE contributeur = ? COLLATE NOCASE').run(n, cur);
     const upd = db.prepare('UPDATE recurring SET repartition = ? WHERE id = ?');
     for (const c of chargesOf(db)) {
       const keys = Object.keys(c.parts);
@@ -91,44 +97,80 @@ export function renamePersonne(db: DB, id: number, nom: unknown): { ok: true } |
   return { ok: true };
 }
 
-/** Supprime une personne qui n'est plus référencée nulle part. */
+/**
+ * Supprime une personne qui n'est plus titulaire d'un compte, porteur d'une carte ni partie d'une charge.
+ * Ses opérations redeviennent sans personne (puis recalculées au prochain rapprochement).
+ */
 export function deletePersonne(db: DB, id: number): { ok: true } | { error: string } {
   const p = listPersonnes(db).find((x) => x.id === id);
   if (!p) return { error: 'Personne inconnue.' };
   const u = p.usage;
+  const s = (n: number) => (n > 1 ? 's' : '');
   const uses = [
-    u.comptes ? `${u.comptes} compte${u.comptes > 1 ? 's' : ''}` : null,
-    u.regles ? `${u.regles} règle${u.regles > 1 ? 's' : ''} de contribution` : null,
-    u.charges ? `${u.charges} charge${u.charges > 1 ? 's' : ''} ou revenu${u.charges > 1 ? 's' : ''} fixe${u.charges > 1 ? 's' : ''}` : null,
-    u.transactions ? `${u.transactions} contribution${u.transactions > 1 ? 's' : ''}` : null,
+    u.comptes ? `titulaire de ${u.comptes} compte${s(u.comptes)}` : null,
+    u.cartes ? `porteur de ${u.cartes} carte${s(u.cartes)}` : null,
+    u.charges ? `partie de ${u.charges} charge${s(u.charges)} ou revenu${s(u.charges)} fixe${s(u.charges)}` : null,
   ].filter(Boolean);
-  if (uses.length) return { error: `${p.nom} est encore utilisé par ${uses.join(', ')}. Réattribuez-les d'abord.` };
-  db.prepare('DELETE FROM personne WHERE id = ?').run(id);
+  if (uses.length) return { error: `${p.nom} est encore ${uses.join(', ')}. Modifiez-les d'abord.` };
+  db.transaction(() => {
+    db.prepare('UPDATE "transaction" SET personne_id = NULL, personne_manuelle = 0 WHERE personne_id = ?').run(id);
+    db.prepare('DELETE FROM personne WHERE id = ?').run(id);
+  })();
   return { ok: true };
 }
 
-/** Propriétaire d'un compte : une personne, « Commun » ou rien. Renvoie la valeur normalisée ou une erreur. */
-export function normalizeProprietaire(db: DB, v: unknown): string | null | { error: string } {
-  if (v == null || v === '') return null;
-  if (typeof v === 'string' && v.trim().toLowerCase() === COMMUN.toLowerCase()) return COMMUN;
-  return findPersonne(db, v) ?? { error: 'Propriétaire inconnu : ajoutez cette personne dans la configuration.' };
+/** Titulaires de chaque compte (identifiants de personnes, dans l'ordre du foyer). */
+export function titulairesByAccount(db: DB): Map<number, number[]> {
+  const rows = db
+    .prepare('SELECT t.account_id, t.personne_id FROM account_titulaire t JOIN personne p ON p.id = t.personne_id ORDER BY p.ordre, p.id')
+    .all() as { account_id: number; personne_id: number }[];
+  const m = new Map<number, number[]>();
+  for (const r of rows) m.set(r.account_id, [...(m.get(r.account_id) ?? []), r.personne_id]);
+  return m;
 }
 
-/** Règle automatique perso → commun = contribution (réglage `contribution_auto`, activée par défaut). */
-export function contributionAuto(db: DB): boolean {
-  return (db.prepare("SELECT value FROM setting WHERE key = 'contribution_auto'").pluck().get() ?? '1') !== '0';
+/** Noms des titulaires de chaque compte. */
+export function titulaireNames(db: DB): Map<number, string[]> {
+  const rows = db
+    .prepare('SELECT t.account_id, p.nom FROM account_titulaire t JOIN personne p ON p.id = t.personne_id ORDER BY p.ordre, p.id')
+    .all() as { account_id: number; nom: string }[];
+  const m = new Map<number, string[]>();
+  for (const r of rows) m.set(r.account_id, [...(m.get(r.account_id) ?? []), r.nom]);
+  return m;
 }
 
-export function setContributionAuto(db: DB, on: boolean): void {
-  db.prepare("INSERT INTO setting (key, value) VALUES ('contribution_auto', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? '1' : '0');
+/** Remplace les titulaires d'un compte. `ids` doit être une liste d'identifiants de personnes existantes. */
+export function setTitulaires(db: DB, accountId: number, ids: unknown): { ok: true } | { error: string } {
+  if (!Array.isArray(ids)) return { error: 'Titulaires : liste attendue.' };
+  const uniq = [...new Set(ids.map(Number))];
+  if (uniq.some((i) => !personneExists(db, i))) return { error: 'Titulaire inconnu : ajoutez cette personne dans la configuration.' };
+  db.transaction(() => {
+    db.prepare('DELETE FROM account_titulaire WHERE account_id = ?').run(accountId);
+    const ins = db.prepare('INSERT INTO account_titulaire (account_id, personne_id) VALUES (?, ?)');
+    for (const i of uniq) ins.run(accountId, i);
+  })();
+  return { ok: true };
 }
 
-/** Liens que la règle automatique reconnaît : compte d'une personne → compte commun (comptes importés). */
-export function contributionLinks(db: DB): { depuis: { id: number; nom: string }; vers: { id: number; nom: string }; personne: string }[] {
-  const accs = db.prepare("SELECT id, nom, proprietaire FROM account WHERE nature = 'imported' AND proprietaire IS NOT NULL ORDER BY nom").all() as {
-    id: number; nom: string; proprietaire: string;
-  }[];
-  const communs = accs.filter((a) => a.proprietaire === COMMUN);
-  const perso = accs.filter((a) => a.proprietaire !== COMMUN);
-  return perso.flatMap((p) => communs.map((c) => ({ depuis: { id: p.id, nom: p.nom }, vers: { id: c.id, nom: c.nom }, personne: p.proprietaire })));
+/**
+ * Personne d'une opération dont elle n'a pas été choisie à la main, dans cet ordre :
+ *  1. opération carte : le porteur de la carte ;
+ *  2. virement reçu d'un autre compte (suivi ou non suivi) : le titulaire du compte d'origine, s'il est seul ;
+ *  3. sinon : le titulaire du compte, s'il est seul. Sans réponse, l'opération reste partagée (null).
+ */
+export function personneOf(
+  t: { account_id: number; card_id: number | null; origine?: number | null },
+  porteurs: Map<number, number | null>,
+  titulaires: Map<number, number[]>,
+): number | null {
+  const seul = (accountId: number | null | undefined) => {
+    const t = accountId != null ? titulaires.get(accountId) : undefined;
+    return t && t.length === 1 ? t[0] : null;
+  };
+  if (t.card_id != null) return porteurs.get(t.card_id) ?? null;
+  if (t.origine != null) {
+    const p = seul(t.origine);
+    if (p != null) return p;
+  }
+  return seul(t.account_id);
 }

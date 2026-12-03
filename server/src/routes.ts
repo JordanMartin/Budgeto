@@ -8,7 +8,7 @@ import { parseAmountFr } from './domain/csv.js';
 import { categorize, createRule, getRule, listRules, previewRule, ruleMatches, suggestPattern, updateRule, validateRule, type RuleInput } from './domain/rules.js';
 import { getSplits, setSplits, SplitError, type SplitPart } from './domain/splits.js';
 import { budgetHistory, budgetsForMonth, setBudget, activeBudgets } from './domain/budgets.js';
-import { stats } from './domain/stats.js';
+import { alimentation, stats } from './domain/stats.js';
 import {
   type Sens, createRecurring, deleteRecurring, detectRecurring, getRecurring, ignoreDetected, matchRecurring, previewRecurring, recurringOverview, updateRecurring, validateRecurring,
   type RecurringInput,
@@ -21,12 +21,11 @@ import {
 import { dashboard } from './domain/dashboard.js';
 import { categorisationOverview, llmAvailable, suggestWithLlm, LlmError } from './domain/llm.js';
 import {
-  contributionAuto, contributionLinks, createPersonne, deletePersonne, findPersonne, listPersonnes, normalizeProprietaire, personneNames, renamePersonne,
-  setContributionAuto,
+  createPersonne, deletePersonne, findPersonne, listPersonnes, personneExists, personneRefs, renamePersonne, setTitulaires, titulairesByAccount,
 } from './domain/personnes.js';
 
-const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif', 'icone'] as const;
-const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement', 'date_fin'] as const;
+const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'groupe_360', 'actif', 'icone', 'non_suivi'] as const;
+const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement', 'date_fin', 'porteur_id'] as const;
 const CATEGORY_FIELDS = ['parent_id', 'nom', 'couleur', 'icone'] as const;
 
 /** Nom d'icône : identifiant court en minuscules, ou null pour l'icône proposée automatiquement. */
@@ -68,6 +67,9 @@ const cents = (v: unknown) => {
   }
 };
 
+/** Personnes d'un filtre : identifiants, « aucune » = opérations partagées (sans personne). */
+const personnesParam = (v: unknown) => list(v)?.map((x) => (x === 'aucune' ? null : Number(x))).filter((x) => x === null || Number.isFinite(x));
+
 function filtersFromQuery(q: Record<string, unknown>): TxFilters {
   return {
     accounts: nums(q.accounts),
@@ -79,7 +81,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     sens: q.sens === 'debit' || q.sens === 'credit' ? q.sens : undefined,
     categories: nums(q.categories),
     types: list(q.types),
-    contributeur: (q.contributeur as string) || undefined,
+    personnes: personnesParam(q.personnes),
     recurring: nums(q.recurring),
     sources: list(q.sources),
     q: (q.q as string) || undefined,
@@ -92,13 +94,19 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
 }
 
 export function registerApiRoutes(app: FastifyInstance, db: DB) {
+  /** Porteur de carte inconnu (absent ou null : accepté). */
+  const badPorteur = (v: Record<string, unknown>) => 'porteur_id' in v && v.porteur_id != null && !personneExists(db, Number(v.porteur_id));
+  const withTitulaires = <T extends { id: number }>(rows: T[]) => {
+    const t = titulairesByAccount(db);
+    return rows.map((a) => ({ ...a, titulaires: t.get(a.id) ?? [] }));
+  };
   // ---------------------------------------------------------------- Référentiels
   app.get('/api/meta', async () => ({
-    accounts: db.prepare('SELECT id, nom, nature, type, groupe_360, proprietaire, actif, icone FROM account ORDER BY nature, nom').all(),
-    cards: db.prepare('SELECT id, nom, last4, account_id, date_fin FROM card ORDER BY date_fin IS NOT NULL, nom').all(),
+    accounts: withTitulaires(db.prepare('SELECT id, nom, nature, type, groupe_360, actif, icone, non_suivi FROM account ORDER BY nature, nom').all() as { id: number }[]),
+    cards: db.prepare('SELECT id, nom, last4, account_id, date_fin, porteur_id FROM card ORDER BY date_fin IS NOT NULL, nom').all(),
     categories: db.prepare('SELECT id, parent_id, nom, couleur, icone FROM category ORDER BY nom').all(),
-    personnes: personneNames(db),
-    contributeurs: personneNames(db),
+    /** Personnes du foyer, dans l'ordre de la configuration. */
+    personnes: personneRefs(db),
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
     aVerifier: db.prepare("SELECT COUNT(*) FROM \"transaction\" WHERE category_source = 'llm'").pluck().get(),
     llm: llmAvailable(),
@@ -115,29 +123,52 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
 
   // ---------------------------------------------------------------- Comptes
-  app.get('/api/accounts', async () => db.prepare('SELECT * FROM account ORDER BY nature, nom').all());
-  app.post<{ Body: Record<string, unknown> }>('/api/accounts', async (req, reply) => {
-    const v = pick(req.body, ACCOUNT_FIELDS);
-    if (!v.nom || !v.nature) return reply.code(400).send({ error: 'Nom et nature obligatoires.' });
-    if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
-    if ('proprietaire' in v) {
-      const p = normalizeProprietaire(db, v.proprietaire);
-      if (p && typeof p === 'object') return reply.code(400).send(p);
-      v.proprietaire = p;
+  app.get('/api/accounts', async () => withTitulaires(db.prepare('SELECT * FROM account ORDER BY nature, nom').all() as { id: number }[]));
+  // Titulaires : liste d'identifiants de personnes (plusieurs = compte joint, aucun = non renseigné).
+  // Compte non suivi : compte externe sans solde ni patrimoine, seulement reconnu dans les libellés de virement.
+  const accountValues = (body: Record<string, unknown>) => {
+    const v = pick(body, ACCOUNT_FIELDS);
+    if ('non_suivi' in v) {
+      v.non_suivi = v.non_suivi ? 1 : 0;
+      if (v.non_suivi) v.actif = 0;
     }
-    const id = insert(db, 'account', v);
-    reconcile(db);
-    return { id };
+    return v;
+  };
+  app.post<{ Body: Record<string, unknown> }>('/api/accounts', async (req, reply) => {
+    const v = accountValues(req.body);
+    if (!v.nom || !v.nature) return reply.code(400).send({ error: 'Nom et nature obligatoires.' });
+    if (v.non_suivi && v.nature !== 'external') return reply.code(400).send({ error: 'Seul un compte externe peut être non suivi.' });
+    if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
+    try {
+      const id = db.transaction(() => {
+        const id = insert(db, 'account', v);
+        if ('titulaires' in req.body) {
+          const r = setTitulaires(db, id, req.body.titulaires);
+          if ('error' in r) throw new Error(r.error);
+        }
+        return id;
+      })();
+      reconcile(db);
+      return { id };
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
   });
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/accounts/:id', async (req, reply) => {
-    const v = pick(req.body, ACCOUNT_FIELDS);
+    const id = Number(req.params.id);
+    const v = accountValues(req.body);
     if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
-    if ('proprietaire' in v) {
-      const p = normalizeProprietaire(db, v.proprietaire);
-      if (p && typeof p === 'object') return reply.code(400).send(p);
-      v.proprietaire = p;
+    try {
+      db.transaction(() => {
+        update(db, 'account', id, v);
+        if ('titulaires' in req.body) {
+          const r = setTitulaires(db, id, req.body.titulaires);
+          if ('error' in r) throw new Error(r.error);
+        }
+      })();
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
     }
-    update(db, 'account', Number(req.params.id), v);
     reconcile(db);
     return { ok: true };
   });
@@ -214,6 +245,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
   app.post<{ Body: Record<string, any> }>('/api/cards', async (req, reply) => {
     const b = req.body;
+    if (badPorteur(b)) return reply.code(400).send({ error: 'Porteur inconnu : ajoutez cette personne dans la configuration.' });
     const numero = String(b.numero_masque ?? '').replace(/\s/g, '');
     if (!/^\d{4}\*{4,}\d{4}$/.test(numero) || !b.account_id) return reply.code(400).send({ error: 'Numéro de carte masqué et compte obligatoires.' });
     const id = db.transaction(() => {
@@ -224,7 +256,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     reconcile(db);
     return { id };
   });
-  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/cards/:id', async (req) => {
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/cards/:id', async (req, reply) => {
+    if (badPorteur(req.body)) return reply.code(400).send({ error: 'Porteur inconnu : ajoutez cette personne dans la configuration.' });
     update(db, 'card', Number(req.params.id), pick(req.body, CARD_FIELDS));
     reconcile(db);
     return { ok: true };
@@ -261,7 +294,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     return { ok: true };
   });
 
-  // ---------------------------------------------------------------- Personnes du foyer et contributions
+  // ---------------------------------------------------------------- Personnes du foyer
   app.get('/api/personnes', async () => listPersonnes(db));
   app.post<{ Body: { nom?: string } }>('/api/personnes', async (req, reply) => {
     const r = createPersonne(db, req.body?.nom);
@@ -274,49 +307,6 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.delete<{ Params: { id: string } }>('/api/personnes/:id', async (req, reply) => {
     const r = deletePersonne(db, Number(req.params.id));
     return 'error' in r ? reply.code(400).send(r) : r;
-  });
-  app.get('/api/contributions/config', async () => ({ auto: contributionAuto(db), liens: contributionLinks(db) }));
-  app.patch<{ Body: { auto?: boolean } }>('/api/contributions/config', async (req) => {
-    setContributionAuto(db, !!req.body?.auto);
-    reconcile(db);
-    return { ok: true };
-  });
-
-  app.get('/api/contribution-rules', async () =>
-    db.prepare('SELECT r.*, a.nom AS compte_nom FROM contribution_rule r LEFT JOIN account a ON a.id = r.account_id ORDER BY r.id').all(),
-  );
-  app.post<{ Body: Record<string, any> }>('/api/contribution-rules', async (req, reply) => {
-    const b = req.body;
-    if (!b.motif || !b.contributeur) return reply.code(400).send({ error: 'Motif et contributeur obligatoires.' });
-    const contributeur = findPersonne(db, b.contributeur);
-    if (!contributeur) return reply.code(400).send({ error: 'Contributeur inconnu : ajoutez cette personne dans la configuration.' });
-    const id = insert(db, 'contribution_rule', {
-      account_id: b.account_id || null,
-      motif: String(b.motif).trim(),
-      montant: b.montant ? parseAmountFr(String(b.montant)) : null,
-      contributeur,
-    });
-    reconcile(db);
-    return { id };
-  });
-  app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/contribution-rules/:id', async (req, reply) => {
-    const b = req.body;
-    if (!b.motif || !b.contributeur) return reply.code(400).send({ error: 'Motif et contributeur obligatoires.' });
-    const contributeur = findPersonne(db, b.contributeur);
-    if (!contributeur) return reply.code(400).send({ error: 'Contributeur inconnu : ajoutez cette personne dans la configuration.' });
-    update(db, 'contribution_rule', Number(req.params.id), {
-      account_id: b.account_id || null,
-      motif: String(b.motif).trim(),
-      montant: b.montant ? parseAmountFr(String(b.montant)) : null,
-      contributeur,
-    });
-    reconcile(db);
-    return { ok: true };
-  });
-  app.delete<{ Params: { id: string } }>('/api/contribution-rules/:id', async (req) => {
-    db.prepare('DELETE FROM contribution_rule WHERE id = ?').run(Number(req.params.id));
-    reconcile(db);
-    return { ok: true };
   });
 
   // ---------------------------------------------------------------- Import
@@ -375,17 +365,21 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
         v.type_manuel = 0;
         needsReconcile = true;
       } else {
-        if (!['normal', 'transfert_interne', 'reglement_carte', 'contribution'].includes(b.type)) return reply.code(400).send({ error: 'Type inconnu.' });
+        if (!['normal', 'transfert_interne', 'reglement_carte'].includes(b.type)) return reply.code(400).send({ error: 'Type inconnu.' });
         v.type = b.type;
         v.type_manuel = 1;
       }
     }
-    if ('contributeur' in b) {
-      const c = b.contributeur ? findPersonne(db, b.contributeur) : null;
-      if (b.contributeur && !c) return reply.code(400).send({ error: 'Contributeur inconnu : ajoutez cette personne dans la configuration.' });
-      v.contributeur = c;
-      v.type_manuel = 1;
-      if (!('type' in b) && b.contributeur) v.type = 'contribution';
+    // Personne : un identifiant ou null (partagée) fixé à la main ; « auto » revient au calcul (carte, titulaire…).
+    if ('personne_id' in b) {
+      if (b.personne_id === 'auto') {
+        v.personne_manuelle = 0;
+        needsReconcile = true;
+      } else {
+        if (b.personne_id != null && !personneExists(db, Number(b.personne_id))) return reply.code(400).send({ error: 'Personne inconnue : ajoutez-la dans la configuration.' });
+        v.personne_id = b.personne_id == null ? null : Number(b.personne_id);
+        v.personne_manuelle = 1;
+      }
     }
     // Charge fixe : un rattachement à la main n'est plus recalculé ; « auto » revient au motif.
     let needsMatch = false;
@@ -481,7 +475,15 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       categories: nums(req.query.categories),
       parent: req.query.parent ? Number(req.query.parent) : undefined,
       q: req.query.q || undefined,
+      personnes: personnesParam(req.query.personnes),
     });
+  });
+  // Qui alimente les comptes partagés (plusieurs titulaires) : entrées d'argent par personne.
+  app.get<{ Querystring: Record<string, string> }>('/api/alimentation', async (req, reply) => {
+    const ok = /^\d{4}-\d{2}(-\d{2})?$/;
+    const { from, to } = req.query;
+    if (!ok.test(from ?? '') || !ok.test(to ?? '') || from > to) return reply.code(400).send({ error: 'Période invalide (AAAA-MM ou AAAA-MM-JJ).' });
+    return alimentation(db, from, to, nums(req.query.accounts));
   });
 
   // ---------------------------------------------------------------- Budgets

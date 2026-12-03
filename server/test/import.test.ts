@@ -184,16 +184,21 @@ describe('débit différé', () => {
   });
 });
 
-describe('transferts et contributions', () => {
+describe('transferts et personnes', () => {
   function setup() {
     const db = memoryDb();
-    const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Alex' });
-    const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', proprietaire: 'Commun' });
-    const livret = createAccount(db, { numero: LIVRET, nom: 'Livret A', proprietaire: 'Alex', groupe: 'epargne', type: 'livret' });
+    const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
+    const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', titulaires: ['Alex', 'Sam'] });
+    const livret = createAccount(db, { numero: LIVRET, nom: 'Livret A', titulaires: ['Alex'], groupe: 'epargne', type: 'livret' });
     return { db, perso, joint, livret };
   }
   const types = (db: ReturnType<typeof memoryDb>) =>
-    db.prepare('SELECT libelle_brut AS lib, account_id AS acc, type, sous_type AS st, contributeur AS c FROM "transaction" ORDER BY id').all();
+    db
+      .prepare(
+        `SELECT libelle_brut AS lib, account_id AS acc, type, sous_type AS st, p.nom AS p
+         FROM "transaction" t LEFT JOIN personne p ON p.id = t.personne_id ORDER BY t.id`,
+      )
+      .all();
 
   it('apparie les virements entre comptes suivis et les exclut des totaux', () => {
     const { db, perso, livret } = setup();
@@ -202,31 +207,31 @@ describe('transferts et contributions', () => {
       { name: 'livret.csv', content: csvLivret([{ op: '2026-11-15', lib: 'VIR Regularisation du compte BoursoB', amount: 50000, num: LIVRET, compte: 'LIVRET A', solde: 50000 }]) },
     ]);
     expect(types(db)).toEqual([
-      { lib: 'VIR Livret A', acc: perso, type: 'transfert_interne', st: null, c: null },
-      { lib: 'VIR Regularisation du compte BoursoB', acc: livret, type: 'transfert_interne', st: null, c: null },
+      { lib: 'VIR Livret A', acc: perso, type: 'transfert_interne', st: null, p: 'Alex' },
+      { lib: 'VIR Regularisation du compte BoursoB', acc: livret, type: 'transfert_interne', st: null, p: 'Alex' },
     ]);
     expect(listTransactions(db, {}).total).toBe(0);
   });
 
-  it('un virement perso → joint est un transfert interne et une contribution de Alex', () => {
+  it('un virement perso → joint est un transfert interne rattaché au titulaire du compte d’origine', () => {
     const { db } = setup();
     commitImport(db, [
       { name: 'perso.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Vers joint', amount: -120000, num: PERSO, compte: 'BoursoBank', solde: 0 }]) },
       { name: 'joint.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Regularisation du compte BoursoB', amount: 120000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) },
     ]);
     const t = types(db) as any[];
-    expect(t[0].type).toBe('transfert_interne');
-    expect(t[1]).toMatchObject({ type: 'contribution', c: 'Alex' });
-    expect(listTransactions(db, { contributeur: 'Alex' }).total).toBe(1);
+    expect(t.map((x) => [x.type, x.p])).toEqual([['transfert_interne', 'Alex'], ['transfert_interne', 'Alex']]);
+    const alex = db.prepare("SELECT id FROM personne WHERE nom = 'Alex'").pluck().get() as number;
+    expect(listTransactions(db, { personnes: [alex], types: ['transfert_interne'] }).total).toBe(2);
   });
 
-  it('un virement joint → perso n’est pas une contribution de « Commun »', () => {
+  it('un virement joint → perso reste partagé côté joint', () => {
     const { db } = setup();
     commitImport(db, [
       { name: 'joint.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Remboursement courses', amount: -5000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) },
       { name: 'perso.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Remboursement courses', amount: 5000, num: PERSO, compte: 'BoursoBank', solde: 0 }]) },
     ]);
-    expect((types(db) as any[]).map((t) => [t.type, t.c])).toEqual([['transfert_interne', null], ['transfert_interne', null]]);
+    expect((types(db) as any[]).map((t) => [t.type, t.p])).toEqual([['transfert_interne', null], ['transfert_interne', 'Alex']]);
   });
 
   it('signale une paire ambiguë au lieu de choisir', () => {
@@ -244,11 +249,32 @@ describe('transferts et contributions', () => {
     expect(ctx.operations).toHaveLength(3);
   });
 
-  it('reconnaît les contributions d’une autre personne par règle de libellé', () => {
-    const { db, joint } = setup();
-    db.prepare("INSERT INTO contribution_rule (account_id, motif, contributeur) VALUES (?, 'VIR Virement depuis CCP', 'Sam')").run(joint);
+  it('un virement venant d’un compte non suivi est un revenu rattaché à son titulaire', () => {
+    const { db } = setup();
+    createAccount(db, { nom: 'Compte de Sam', nature: 'external', motif: 'VIR Virement depuis CCP', titulaires: ['Sam'], nonSuivi: true });
     commitImport(db, [{ name: 'joint.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Virement depuis CCP', amount: 90000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) }]);
-    expect(types(db)[0]).toMatchObject({ type: 'contribution', c: 'Sam' });
+    expect(types(db)[0]).toMatchObject({ type: 'normal', p: 'Sam' });
+    expect(listTransactions(db, {}).totaux.revenus).toBe(90000);
+  });
+
+  it('une opération carte est rattachée au porteur, même sur un compte joint', () => {
+    const { db, joint } = setup();
+    createCard(db, joint, '4810********6465', 'immediate', 'Sam');
+    commitImport(db, [
+      {
+        name: 'joint.csv',
+        content: csvBrut([
+          { op: '2026-11-20', lib: 'CARTE 20/11/26 MONOPRIX CB*6465', amount: -3000, num: '4810********6465', compte: 'ULTIM' },
+          { op: '2026-11-21', lib: 'PRLV SEPA EDF', amount: -8000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 },
+        ]),
+      },
+    ]);
+    expect((types(db) as any[]).map((t) => t.p)).toEqual(['Sam', null]);
+    // Choix à la main : conservé au prochain rapprochement.
+    const alex = db.prepare("SELECT id FROM personne WHERE nom = 'Alex'").pluck().get();
+    db.prepare("UPDATE \"transaction\" SET personne_id = ?, personne_manuelle = 1 WHERE libelle_brut LIKE 'PRLV%'").run(alex);
+    reconcile(db);
+    expect((types(db) as any[]).map((t) => t.p)).toEqual(['Sam', 'Alex']);
   });
 
   it('reconnaît un versement vers un compte externe (épargne) par motif de libellé', () => {
