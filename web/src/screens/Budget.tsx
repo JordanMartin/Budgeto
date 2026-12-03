@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUrlState } from '../history';
-import type { ScreenProps } from '../App';
+import { vueMoi, type ScreenProps } from '../App';
 import { Alert, Button, Icon, Panel, Stat } from '../ds';
 import { formatCents, formatMonth } from '../format';
 import { useApi } from '../hooks';
@@ -28,7 +28,8 @@ const shift = (m: string, n: number) => {
  * À l'arrivée, chaque section est repliée sur une vue graphique de son état ; « Voir le détail » déplie
  * la liste complète. La section demandée par `voir` arrive dépliée.
  */
-export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
+export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
+  const prenom = vueMoi(moi) != null ? moi?.personne : null;
   const current = ym(new Date());
   const [mois, setMois] = useState(params.get('mois') || current);
   useUrlState('budget', { mois: mois === current ? undefined : mois });
@@ -88,8 +89,12 @@ export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
-          <h1 className="page-title">Budget</h1>
-          <p className="page-sub">Revenus fixes, charges fixes et enveloppes du mois. Un nouveau montant d’enveloppe vaut à partir du mois affiché.</p>
+          <h1 className="page-title">{prenom ? `Budget · ${prenom}` : 'Budget'}</h1>
+          <p className="page-sub">
+            {prenom
+              ? `Vos enveloppes, comptées sur vos seules dépenses. Dans la balance, revenus et charges fixes sont votre part, selon leur répartition.`
+              : 'Revenus fixes, charges fixes et enveloppes du mois. Un nouveau montant d’enveloppe vaut à partir du mois affiché.'}
+          </p>
         </div>
         <div className="page-actions">
           <Button size="sm" variant="quiet" icon="prev" aria-label="Mois précédent" onClick={() => setMois(shift(mois, -1))} />

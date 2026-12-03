@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { Tx } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
-import { Alert, Badge, Button, Icon, Panel, Stat } from '../ds';
+import { Alert, Badge, Button, Icon, Panel, Segmented, Stat } from '../ds';
 import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi } from '../hooks';
 import { BalanceView, type MonthBalance } from './Balance';
@@ -82,7 +82,7 @@ function ecart(total: number, moyenne: number | null): string {
   return (p > 0 ? '+' : '−') + Math.abs(p) + ' %';
 }
 
-export function Accueil({ meta, params, refreshMeta, moi }: ScreenProps) {
+export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps) {
   const [mois, setMois] = useState<string | null>(params.get('mois'));
   useUrlState('accueil', { mois });
   const [ouverte, setOuverte] = useState<Tx | null>(null);
@@ -110,6 +110,20 @@ export function Accueil({ meta, params, refreshMeta, moi }: ScreenProps) {
 
   return (
     <main className="main dash">
+      {/* Mobile : la bascule Moi / Foyer de la barre latérale est rangée dans « Plus » ; on la garde à portée ici. */}
+      {setVue && moi?.personne_id != null && (meta?.personnes.length ?? 0) > 1 ? (
+        <div className="accueil-vue">
+          <Segmented
+            label="Vue"
+            value={moi.vue}
+            onChange={setVue}
+            options={[
+              { value: 'moi', label: moi.personne ?? 'Moi' },
+              { value: 'foyer', label: 'Foyer' },
+            ]}
+          />
+        </div>
+      ) : null}
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">{prenom ? `Accueil · ${prenom}` : 'Accueil'}</h1>
@@ -196,6 +210,7 @@ export function Accueil({ meta, params, refreshMeta, moi }: ScreenProps) {
                         {data.charges.nombre ? (
                           <span className="caption">
                             {data.charges.payees} sur {data.charges.nombre} payées
+                            {prenom ? ` · votre part ${formatCents(data.charges.personnes.find((p) => p.personne?.toLowerCase() === prenom.toLowerCase())?.mois ?? 0)}` : ''}
                           </span>
                         ) : null}
                       </div>

@@ -201,7 +201,7 @@ export function App() {
     setAuth('login');
   };
 
-  const props = { meta, refreshMeta, params: route.params, moi, refreshMoi };
+  const props = { meta, refreshMeta, params: route.params, moi, refreshMoi, setVue };
   return (
     <div className="app">
       <AppNav
@@ -278,6 +278,8 @@ export interface ScreenProps {
   /** Utilisateur connecté et sa vue (null pendant le chargement). */
   moi: Moi | null;
   refreshMoi: () => void;
+  /** Bascule Moi / Foyer (aussi proposée en haut de l'accueil sur mobile). */
+  setVue?: (vue: 'moi' | 'foyer') => void;
 }
 
 /** Vue Moi active : identifiant de la personne de l'utilisateur, sinon null (vue Foyer). */

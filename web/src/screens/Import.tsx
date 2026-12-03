@@ -20,7 +20,7 @@ interface Preview {
   pret: boolean;
 }
 interface Batch {
-  id: number; nom_fichier: string; importe_le: string; periode_min: string | null; periode_max: string | null; nb_nouvelles: number; nb_ignorees: number; statut: 'imported' | 'cancelled';
+  id: number; nom_fichier: string; importe_le: string; periode_min: string | null; periode_max: string | null; nb_nouvelles: number; nb_ignorees: number; statut: 'imported' | 'cancelled'; importe_par?: string | null;
 }
 
 const FORMATS: Record<string, string> = { brut: 'Export brut', livret: 'Export brut (livret)', mixte: 'Mixte', vide: 'Vide' };
@@ -177,7 +177,10 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
                 {history.data.map((b) => (
                   <tr key={b.id}>
                     <td className="bd-tx-date">{formatDate(b.importe_le.slice(0, 10))}</td>
-                    <td><span className="bd-tx-raw">{b.nom_fichier}</span></td>
+                    <td>
+                      <span className="bd-tx-raw">{b.nom_fichier}</span>
+                      {b.importe_par && (meta?.personnes.length ?? 0) > 1 ? <span className="caption"> · par {b.importe_par}</span> : null}
+                    </td>
                     <td className="bd-tx-date">{b.periode_min ? `${formatDate(b.periode_min)} → ${formatDate(b.periode_max)}` : '—'}</td>
                     <td className="bd-num"><span className={'bd-amount' + (b.nb_nouvelles ? '' : ' bd-amount-neutral')}>{n(b.nb_nouvelles)}</span></td>
                     <td>{b.statut === 'imported' ? <Badge tone="credit">Importé</Badge> : <Badge>Annulé</Badge>}</td>

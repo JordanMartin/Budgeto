@@ -842,3 +842,9 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .vis-opt input { margin-top: 3px; accent-color: var(--brand); }
 .vis-opt > span { display: flex; flex-direction: column; }
 .foyer-orga { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.accueil-vue { display: none; }
+@media (max-width: 720px) {
+  .accueil-vue { display: block; margin-bottom: var(--space-3); }
+  .accueil-vue .bd-seg { display: flex; width: 100%; }
+  .accueil-vue .bd-seg button { flex: 1; }
+}
