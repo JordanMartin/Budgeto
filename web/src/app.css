@@ -500,7 +500,7 @@ button.rank-bars-row:hover .rank-bars-label { color: var(--brand); }
 .an-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .an-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .an-key-bar { background: var(--brand); }
-.an-key-avg { width: 16px; height: 0; border-top: 1.5px dashed var(--ink); border-radius: 0; }
+.an-key-avg { width: 16px; height: 1px; background: repeating-linear-gradient(90deg, var(--ink-faint) 0 4px, transparent 4px 8px); border-radius: 0; }
 .an-key-tick { width: 2px; height: 12px; background: var(--ink); border-radius: 1px; }
 .an-key-partial { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--brand) 55%, var(--surface)) 0 2px, var(--surface) 2px 4px); border: 1px solid color-mix(in oklab, var(--brand) 55%, var(--surface)); }
 
@@ -523,7 +523,7 @@ button.rank-bars-row:hover .rank-bars-label { color: var(--brand); }
 .an-strip-col.is-on .an-strip-bar { background: var(--brand); }
 .an-strip-col.is-dim .an-strip-bar { background: color-mix(in oklab, var(--brand) 26%, var(--surface)); }
 .an-strip-col.is-partial .an-strip-bar { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--brand) 55%, var(--surface)) 0 3px, var(--surface) 3px 6px); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand) 55%, var(--surface)); }
-.an-strip-avg { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--ink); z-index: 1; pointer-events: none; opacity: .8; }
+.an-strip-avg { position: absolute; left: 0; right: 0; height: 1px; background: repeating-linear-gradient(90deg, var(--ink-faint) 0 4px, transparent 4px 8px); z-index: 1; pointer-events: none; }
 .an-strip-ticks { display: grid; gap: 4px; text-align: center; font-size: 12px; line-height: 16px; color: var(--ink-muted); }
 .an-strip-ticks span, .an-ticks span { display: flex; justify-content: center; overflow: visible; white-space: nowrap; min-width: 0; }
 .an-strip-ticks .is-on { color: var(--ink); font-weight: 600; }
@@ -557,7 +557,7 @@ button.an-mb-col:focus-visible { outline: 2px solid var(--focus); outline-offset
 .an-mb-bar.is-focus { background: var(--brand); }
 .an-mb-bar.is-sel { background: var(--brand); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink); }
 .an-mb-bar.is-partial { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--brand) 50%, var(--surface)) 0 2px, transparent 2px 4px); }
-.an-mb-avg { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--ink); opacity: .7; z-index: 1; pointer-events: none; }
+.an-mb-avg { position: absolute; left: 0; right: 0; height: 1px; background: repeating-linear-gradient(90deg, var(--ink-faint) 0 4px, transparent 4px 8px); z-index: 1; pointer-events: none; }
 
 .an-panel { position: sticky; top: 76px; max-height: calc(100vh - 92px); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); min-width: 0; }
 .an-panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); }
@@ -649,3 +649,6 @@ button.an-mb-col:focus-visible { outline: 2px solid var(--focus); outline-offset
 .an-mb-tip b { color: var(--ink); font-weight: 600; }
 .an-mb-tip.is-start { transform: translateX(-8px); }
 .an-mb-tip.is-end { transform: translateX(calc(-100% + 8px)); }
+
+/* Une étiquette de valeur vide ne masque pas la ligne de moyenne */
+.an-strip-val:empty { background: none; box-shadow: none; }
