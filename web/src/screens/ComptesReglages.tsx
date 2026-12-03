@@ -7,10 +7,6 @@ import { Modal } from '../Modal';
 import { ownerOptions } from '../personnes';
 import { SimpleTable, useSave } from './Tables';
 
-/**
- * Réglages des comptes et des cartes, sur l'écran Comptes : comptes importés, cartes (mode de débit
- * historisé, date de fin) et comptes externes.
- */
 
 export interface Account {
   id: number; nature: 'imported' | 'external'; type: string; nom: string; institution: string | null; numero: string | null; iban: string | null;
@@ -25,42 +21,23 @@ const TYPES = [
 ];
 const GROUPS = [{ value: 'courant', label: 'Disponible' }, { value: 'epargne', label: 'Épargne réglementée' }, { value: 'placement', label: 'Placements' }];
 const typeLabel = (t: string) => TYPES.find((x) => x.value === t)?.label ?? t;
-const groupLabel = (g: string) => GROUPS.find((x) => x.value === g)?.label ?? g;
 const modeLabel = (m: string) => (m === 'deferred' ? 'Différé' : 'Immédiat');
 
 /** Nouveau compte externe : propriétaire laissé vide, à choisir. */
 export const NEW_EXTERNAL: Partial<Account> = { nature: 'external', type: 'pea', groupe_360: 'placement', proprietaire: null };
 
-export function ComptesReglages({ personnes, onAddExternal, onChange, version }: { personnes: string[]; onAddExternal: () => void; onChange: () => void; version: number }) {
-  const accounts = useApi<Account[]>(`/api/accounts?v=${version}`);
+/**
+ * Bas de l'écran Comptes : les cartes (mode de débit historisé, date de fin) et les comptes masqués
+ * de la vue 360. Les comptes eux-mêmes se modifient depuis leur ligne, en haut de l'écran.
+ */
+export function ComptesReglages({ accounts, onEditAccount, onChange, version }: { accounts: Account[]; onEditAccount: (a: Account) => void; onChange: () => void; version: number }) {
   const cards = useApi<Card[]>(`/api/cards?v=${version}`);
-  const [editAccount, setEditAccount] = useState<Partial<Account> | null>(null);
   const [editCard, setEditCard] = useState<Card | null>(null);
-  const refresh = () => {
-    accounts.reload();
-    cards.reload();
-    onChange();
-  };
-  const imported = accounts.data?.filter((a) => a.nature === 'imported') ?? [];
-  const externals = accounts.data?.filter((a) => a.nature === 'external') ?? [];
+  const imported = accounts.filter((a) => a.nature === 'imported');
+  const hidden = accounts.filter((a) => a.actif !== 1);
 
   return (
-    <section className="stack-lg" aria-labelledby="reglages-comptes">
-      <h2 id="reglages-comptes" className="section-title">Comptes et cartes</h2>
-      <Panel title="Comptes importés" subtitle="Créés à l’import d’un export bancaire. Le propriétaire sert aux contributions et à la répartition des charges." flush>
-        <SimpleTable
-          head={['Compte', 'Type', 'Propriétaire', 'Vue 360', '']}
-          empty="Aucun compte : importez un export CSV pour les créer."
-          rows={imported.map((a) => [
-            <><b>{a.nom}</b><span className="bd-tx-sub raw">{a.numero}</span></>,
-            typeLabel(a.type),
-            a.proprietaire ?? <span className="muted">Non renseigné</span>,
-            groupLabel(a.groupe_360),
-            <Button size="sm" variant="quiet" onClick={() => setEditAccount(a)}>Modifier</Button>,
-          ])}
-        />
-      </Panel>
-
+    <>
       <Panel title="Cartes" subtitle="Le mode de débit est historisé : un passage en immédiat s’applique à partir de sa date d’effet" flush>
         <SimpleTable
           head={['Carte', 'Compte', 'Mode de débit', '']}
@@ -84,28 +61,23 @@ export function ComptesReglages({ personnes, onAddExternal, onChange, version }:
         />
       </Panel>
 
-      <Panel
-        title="Comptes externes"
-        subtitle="PEA, assurance-vie, CTO… sans transactions : leur solde vient des relevés saisis ou des positions"
-        actions={<Button size="sm" icon="plus" onClick={onAddExternal}>Ajouter un compte externe</Button>}
-        flush
-      >
-        <SimpleTable
-          head={['Compte', 'Type', 'Reconnaissance des virements', 'Vue 360', '']}
-          empty="Aucun compte externe."
-          rows={externals.map((a) => [
-            <><b>{a.nom}</b><span className="bd-tx-sub">{a.institution ?? 'Établissement inconnu'}{a.proprietaire ? ` · ${a.proprietaire}` : ''}</span></>,
-            typeLabel(a.type),
-            a.iban || a.motif_libelle ? <span className="raw">{[a.iban, a.motif_libelle].filter(Boolean).join(' · ')}</span> : <span className="muted">Inconnue</span>,
-            groupLabel(a.groupe_360),
-            <Button size="sm" variant="quiet" onClick={() => setEditAccount(a)}>Modifier</Button>,
-          ])}
-        />
-      </Panel>
+      {hidden.length ? (
+        <Panel title="Comptes masqués" subtitle="Absents de la vue 360. Les transactions des comptes importés restent comptées." flush>
+          <SimpleTable
+            head={['Compte', 'Type', 'Propriétaire', '']}
+            empty=""
+            rows={hidden.map((a) => [
+              <><b>{a.nom}</b><span className="bd-tx-sub">{a.institution ?? (a.numero ? <span className="raw">{a.numero}</span> : '')}</span></>,
+              typeLabel(a.type),
+              a.proprietaire ?? <span className="muted">Non renseigné</span>,
+              <Button size="sm" variant="quiet" onClick={() => onEditAccount(a)}>Modifier</Button>,
+            ])}
+          />
+        </Panel>
+      ) : null}
 
-      {editAccount ? <AccountDialog account={editAccount} personnes={personnes} onClose={() => setEditAccount(null)} onSaved={() => (setEditAccount(null), refresh())} /> : null}
-      {editCard ? <CardDialog card={editCard} accounts={imported} onClose={() => setEditCard(null)} onSaved={() => (setEditCard(null), refresh())} /> : null}
-    </section>
+      {editCard ? <CardDialog card={editCard} accounts={imported} onClose={() => setEditCard(null)} onSaved={() => (setEditCard(null), cards.reload(), onChange())} /> : null}
+    </>
   );
 }
 
