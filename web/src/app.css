@@ -537,7 +537,8 @@ button.rank-bars-row:hover .rank-bars-label { color: var(--brand); }
 .an-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .an-tile.is-active { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand), var(--shadow-pop); }
 .an-tile-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
-.an-tile-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-tile-name { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-tile-head > .caption { flex: none; white-space: nowrap; }
 .an-tile-amount { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
 .an-tile-total { font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .an-tile-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
