@@ -33,6 +33,9 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
   const [category, setCategory] = useState(tx.category_id ? String(tx.category_id) : '');
   const [type, setType] = useState(tx.type_manuel ? tx.type : 'auto');
   const [contributeur, setContributeur] = useState(tx.contributeur ?? '');
+  // Charge fixe : « auto » suit le motif de la charge ; sinon rattachement à la main (ou « none »).
+  const initialCharge = tx.recurring_manuel ? (tx.recurring_id ? String(tx.recurring_id) : 'none') : 'auto';
+  const [charge, setCharge] = useState(initialCharge);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Correction = nouvelle règle : proposée dès que la catégorie change.
@@ -102,6 +105,7 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
       const typeChanged = type !== (tx.type_manuel ? tx.type : 'auto');
       if (typeChanged) body.type = type;
       if ((contributeur || null) !== (tx.contributeur || null) && type !== 'auto') body.contributeur = contributeur || null;
+      if (charge !== initialCharge) body.recurring_id = charge === 'auto' ? 'auto' : charge === 'none' ? null : Number(charge);
       await api(`/api/transactions/${tx.id}`, { method: 'PATCH', body });
       if (partsChanged)
         await api(`/api/transactions/${tx.id}/splits`, {
@@ -242,6 +246,19 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
               <option key={c} value={c} />
             ))}
           </datalist>
+          {tx.montant < 0 && (meta?.charges.length || tx.recurring_id) ? (
+            <SelectField
+              label="Charge fixe"
+              value={charge}
+              onChange={(e) => setCharge(e.target.value)}
+              options={[
+                { value: 'auto', label: `Automatique${!tx.recurring_manuel ? ` (${tx.charge_nom ?? 'aucune'})` : ''}` },
+                { value: 'none', label: 'Aucune charge fixe' },
+                ...(meta?.charges ?? []).map((c) => ({ value: String(c.id), label: c.actif ? c.nom : `${c.nom} (arrêtée)` })),
+              ]}
+              hint={charge === 'auto' ? 'Rattachée par le motif de libellé de la charge.' : 'Rattachement fixé à la main.'}
+            />
+          ) : null}
           <div className="bd-field">
             <label className="bd-field-label" htmlFor="tx-note">Note</label>
             <textarea id="tx-note" className="bd-input" value={note} onChange={(e) => setNote(e.target.value)} />

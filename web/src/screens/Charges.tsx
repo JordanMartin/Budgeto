@@ -1,0 +1,814 @@
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import type { ScreenProps } from '../App';
+import { navigate } from '../App';
+import { CategoryField } from '../CategoryPicker';
+import { LABEL_OPS } from '../categories';
+import { Alert, Badge, Button, CategoryTag, Field, Panel, SelectField, Stat } from '../ds';
+import { formatCents, formatDate, formatMonth, parseCents } from '../format';
+import { useApi } from '../hooks';
+import { ym } from './Analyse';
+
+// ---------------------------------------------------------------- Types de l'API
+
+type Periodicite = 'mensuel' | 'trimestriel' | 'semestriel' | 'annuel';
+type Statut = 'payee' | 'montant_different' | 'a_venir' | 'non_importee' | 'absente' | 'externe';
+
+interface Echeance {
+  mois: string;
+  prevue: string;
+  statut: Statut;
+  transaction: { id: number; date: string; montant: number; libelle: string } | null;
+  paye: number | null;
+  ecart: number | null;
+}
+interface Charge {
+  id: number;
+  nom: string;
+  libelle_op: 'contient' | 'commence' | 'egal';
+  libelle_valeur: string | null;
+  account_id: number | null;
+  category_id: number | null;
+  montant_attendu: number | null;
+  tolerance: number | null;
+  jour: number | null;
+  periodicite: Periodicite;
+  mois_debut: string | null;
+  mois_fin: string | null;
+  actif: boolean;
+  repartition: Record<string, number> | null;
+  note: string | null;
+  jourEffectif: number;
+  moisDebutEffectif: string;
+  toleranceEffective: number;
+  compte: string | null;
+  categorie: { nom: string; parent: string | null; couleur: string | null } | null;
+  nbTransactions: number;
+  dernierMontant: number | null;
+  mensuel: number;
+  enCours: boolean;
+  echeance: Echeance | null;
+  historique: Echeance[];
+}
+interface Overview {
+  mois: string;
+  charges: Charge[];
+  total: { attendu: number; paye: number; aVenir: number; mensuel: number; alertes: number };
+  personnes: { personne: string | null; mois: number; mensuel: number; charges: number }[];
+}
+interface Detected {
+  cle: string;
+  nom: string;
+  motif: string;
+  accountId: number;
+  compte: string;
+  proprietaire: string | null;
+  periodicite: Periodicite;
+  jour: number;
+  montant: number;
+  dernierMontant: number;
+  derniereDate: string;
+  nb: number;
+  moisDebut: string;
+  categoryId: number | null;
+  tolerance: number;
+  exemple: string;
+}
+interface Preview {
+  total: number;
+  autres: number;
+  jour: number | null;
+  montant: number | null;
+  premierMois: string | null;
+  categoryId: number | null;
+  exemples: { id: number; date: string; libelle: string; montant: number; compte: string }[];
+}
+
+// ---------------------------------------------------------------- Libellés
+
+const PERIODICITES: { value: Periodicite; label: string; court: string }[] = [
+  { value: 'mensuel', label: 'Tous les mois', court: 'mensuelle' },
+  { value: 'trimestriel', label: 'Tous les 3 mois', court: 'trimestrielle' },
+  { value: 'semestriel', label: 'Tous les 6 mois', court: 'semestrielle' },
+  { value: 'annuel', label: 'Tous les ans', court: 'annuelle' },
+];
+const periodLabel = (p: Periodicite) => PERIODICITES.find((x) => x.value === p)?.court ?? p;
+
+const STATUTS: Record<Statut, { label: string; tone: 'credit' | 'warning' | 'neutral' }> = {
+  payee: { label: 'Payée', tone: 'credit' },
+  montant_different: { label: 'Montant changé', tone: 'warning' },
+  absente: { label: 'Absente', tone: 'warning' },
+  a_venir: { label: 'À venir', tone: 'neutral' },
+  non_importee: { label: 'Pas encore importée', tone: 'neutral' },
+  externe: { label: 'Non suivie', tone: 'neutral' },
+};
+
+const shift = (m: string, n: number) => {
+  const [y, mm] = m.split('-').map(Number);
+  return ym(new Date(y, mm - 1 + n, 1));
+};
+const euros = (cents: number | null) =>
+  cents == null ? '' : (cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2, useGrouping: false });
+const pct = (n: number) => `${String(Math.round(n * 100) / 100).replace('.', ',')} %`;
+
+/** « Jordan 70 % · Conjointe 30 % », ou « Non répartie ». */
+function repartitionLabel(r: Record<string, number> | null) {
+  if (!r) return 'Non répartie';
+  const e = Object.entries(r);
+  if (e.length === 1) return e[0][0];
+  return e.map(([p, v]) => `${p} ${pct(v)}`).join(' · ');
+}
+
+// ---------------------------------------------------------------- Formulaire
+
+interface Part {
+  personne: string;
+  part: string;
+}
+interface Form {
+  id?: number;
+  nom: string;
+  libelle_op: Charge['libelle_op'];
+  libelle_valeur: string;
+  account_id: string;
+  category_id: string;
+  montant: string;
+  tolerance: string;
+  jour: string;
+  periodicite: Periodicite;
+  mois_debut: string;
+  mois_fin: string;
+  actif: boolean;
+  parts: Part[];
+  note: string;
+  /** Clé de la charge détectée dont vient le formulaire (écartée une fois suivie). */
+  cle?: string;
+}
+
+const partsOf = (r: Record<string, number> | null): Part[] => Object.entries(r ?? {}).map(([personne, v]) => ({ personne, part: String(v).replace('.', ',') }));
+
+function fromCharge(c: Charge): Form {
+  return {
+    id: c.id,
+    nom: c.nom,
+    libelle_op: c.libelle_op,
+    libelle_valeur: c.libelle_valeur ?? '',
+    account_id: c.account_id ? String(c.account_id) : '',
+    category_id: c.category_id ? String(c.category_id) : '',
+    montant: euros(c.montant_attendu),
+    tolerance: euros(c.tolerance),
+    jour: c.jour ? String(c.jour) : '',
+    periodicite: c.periodicite,
+    mois_debut: c.mois_debut ?? '',
+    mois_fin: c.mois_fin ?? '',
+    actif: c.actif,
+    parts: partsOf(c.repartition),
+    note: c.note ?? '',
+  };
+}
+
+const EMPTY: Form = {
+  nom: '', libelle_op: 'contient', libelle_valeur: '', account_id: '', category_id: '', montant: '', tolerance: '', jour: '',
+  periodicite: 'mensuel', mois_debut: '', mois_fin: '', actif: true, parts: [], note: '',
+};
+
+// ---------------------------------------------------------------- Écran
+
+export function ChargesScreen({ meta, refreshMeta, params }: ScreenProps) {
+  const current = ym(new Date());
+  const [mois, setMois] = useState(params.get('mois') || current);
+  const { data, error, reload } = useApi<Overview>(`/api/recurring?mois=${mois}`);
+  const detected = useApi<Detected[]>('/api/recurring/detect');
+  const [form, setForm] = useState<Form | null>(null);
+
+  const personnes = useMemo(() => {
+    const s = new Set(meta?.contributeurs ?? []);
+    for (const c of data?.charges ?? []) for (const p of Object.keys(c.repartition ?? {})) s.add(p);
+    return [...s].sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [meta, data]);
+
+  /** Répartition proposée pour un compte : son propriétaire, ou parts égales pour un compte commun. */
+  const defaultParts = (accountId: number | null): Part[] => {
+    const owner = meta?.accounts.find((a) => a.id === accountId)?.proprietaire;
+    if (owner && owner !== 'Commun' && personnes.includes(owner)) return [{ personne: owner, part: '100' }];
+    const people = meta?.contributeurs ?? [];
+    if (!people.length) return [];
+    const share = Math.floor(10000 / people.length) / 100;
+    return people.map((p, i) => ({ personne: p, part: String(i === 0 ? Math.round((100 - share * (people.length - 1)) * 100) / 100 : share).replace('.', ',') }));
+  };
+
+  const refresh = () => {
+    reload();
+    detected.reload();
+    refreshMeta();
+  };
+
+  const follow = (d: Detected) =>
+    setForm({
+      ...EMPTY,
+      nom: d.nom,
+      libelle_valeur: d.motif,
+      account_id: String(d.accountId),
+      category_id: d.categoryId ? String(d.categoryId) : '',
+      montant: euros(d.montant),
+      tolerance: euros(d.tolerance),
+      jour: String(d.jour),
+      periodicite: d.periodicite,
+      mois_debut: d.moisDebut,
+      parts: defaultParts(d.accountId),
+      cle: d.cle,
+    });
+
+  const ignore = async (d: Detected) => {
+    await api('/api/recurring/ignore', { body: { cle: d.cle } });
+    detected.reload();
+  };
+
+  const charges = data?.charges ?? [];
+  const dues = charges.filter((c) => c.echeance).sort((a, b) => a.echeance!.prevue.localeCompare(b.echeance!.prevue) || a.nom.localeCompare(b.nom, 'fr'));
+  const autres = charges.filter((c) => !c.echeance);
+  const t = data?.total;
+  const sansRepartition = charges.filter((c) => c.enCours && !c.repartition).length;
+
+  return (
+    <main className="main">
+      <header className="page-head">
+        <div className="page-head-text">
+          <h1 className="page-title">Charges fixes</h1>
+          <p className="page-sub">Prélèvements et abonnements attendus, rapprochés des opérations réelles et répartis entre les personnes.</p>
+        </div>
+        <div className="page-actions">
+          <Button size="sm" variant="quiet" icon="prev" aria-label="Mois précédent" onClick={() => setMois(shift(mois, -1))} />
+          <span className="month-label">{formatMonth(mois)}</span>
+          <Button size="sm" variant="quiet" icon="next" aria-label="Mois suivant" onClick={() => setMois(shift(mois, 1))} />
+          {mois !== current ? (
+            <Button size="sm" onClick={() => setMois(current)}>
+              Ce mois-ci
+            </Button>
+          ) : null}
+          <Button variant="primary" icon="plus" onClick={() => {
+              // Par défaut, le premier compte suivi ; « Externe (non suivi) » reste au choix.
+              const first = meta?.accounts.find((a) => a.nature === 'imported' && a.actif);
+              setForm({ ...EMPTY, account_id: first ? String(first.id) : '', parts: [] });
+            }}>
+            Ajouter une charge
+          </Button>
+        </div>
+      </header>
+
+      {error ? <Alert tone="danger" title="Charges fixes indisponibles">{error}</Alert> : null}
+
+      <div className="stats">
+        <Stat label="Charges du mois" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.attendu ?? 0)}</span>} hint={`${dues.length} échéance${dues.length > 1 ? 's' : ''}`} />
+        <Stat label="Déjà payé" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.paye ?? 0)}</span>} />
+        <Stat label="Reste à venir" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.aVenir ?? 0)}</span>} hint={t?.alertes ? `${t.alertes} échéance${t.alertes > 1 ? 's' : ''} à vérifier` : undefined} />
+        <Stat label="Moyenne mensuelle" value={<span className="bd-amount bd-amount-lg">{formatCents(t?.mensuel ?? 0)}</span>} hint="charges trimestrielles et annuelles lissées" />
+      </div>
+
+      {form ? (
+        <ChargeForm
+          key={form.id ?? form.cle ?? 'new'}
+          initial={form}
+          meta={meta}
+          personnes={personnes}
+          charge={charges.find((c) => c.id === form.id) ?? null}
+          defaultParts={defaultParts}
+          onClose={() => setForm(null)}
+          onSaved={() => {
+            setForm(null);
+            refresh();
+          }}
+        />
+      ) : null}
+
+      <Panel title={`Échéances de ${formatMonth(mois)}`} subtitle="Montants à payer ; une échéance cherche son opération autour de sa date prévue." flush>
+        {dues.length ? (
+          <div className="bd-table-wrap">
+            <table className="bd-table simple-table charges-table">
+              <thead>
+                <tr>
+                  <th>Charge</th>
+                  <th>Prévue</th>
+                  <th>Opération</th>
+                  <th className="bd-num">Attendu</th>
+                  <th className="bd-num">Payé</th>
+                  <th>Statut</th>
+                  <th>Répartition</th>
+                  <th aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {dues.map((c) => {
+                  const e = c.echeance!;
+                  const s = STATUTS[e.statut];
+                  return (
+                    <tr key={c.id}>
+                      <td>
+                        <div className="charge-name">
+                          <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
+                            {c.nom}
+                          </button>
+                          <span className="caption">
+                            {[c.compte ?? 'Externe (non suivi)', c.periodicite !== 'mensuel' ? periodLabel(c.periodicite) : null].filter(Boolean).join(' · ')}
+                          </span>
+                        </div>
+                      </td>
+                      <td>{formatDate(e.prevue, true)}</td>
+                      <td>{e.transaction ? formatDate(e.transaction.date, true) : <span className="muted">—</span>}</td>
+                      <td className="bd-num">{c.montant_attendu != null ? formatCents(c.montant_attendu) : <span className="muted">—</span>}</td>
+                      <td className="bd-num">{e.paye != null ? formatCents(e.paye) : <span className="muted">—</span>}</td>
+                      <td>
+                        <Badge tone={s.tone}>{s.label}</Badge>
+                        {e.statut === 'montant_different' && e.ecart != null ? (
+                          <span className="caption"> {e.ecart > 0 ? '+' : '−'}{formatCents(Math.abs(e.ecart))}</span>
+                        ) : null}
+                      </td>
+                      <td className="caption">{repartitionLabel(c.repartition)}</td>
+                      <td className="bd-num">
+                        {c.account_id ? (
+                          <Button size="sm" variant="quiet" onClick={() => navigate('transactions', { recurring: String(c.id), accounts: String(c.account_id) })}>
+                            Opérations
+                          </Button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="empty">
+            <p>{charges.length ? `Aucune échéance en ${formatMonth(mois)}.` : 'Aucune charge fixe suivie pour l’instant.'}</p>
+            {charges.length ? null : (
+              <p className="caption">Suivez une charge détectée ci-dessous, ou déclarez-la avec son motif de libellé.</p>
+            )}
+          </div>
+        )}
+      </Panel>
+
+      {data?.personnes.length ? (
+        <Panel
+          title="Ce que chacun paie"
+          subtitle={
+            sansRepartition
+              ? `Selon la répartition de chaque charge. ${sansRepartition} charge${sansRepartition > 1 ? 's' : ''} sans répartition.`
+              : 'Selon la répartition de chaque charge.'
+          }
+          flush
+        >
+          <div className="bd-table-wrap">
+            <table className="bd-table simple-table">
+              <thead>
+                <tr>
+                  <th>Personne</th>
+                  <th className="bd-num">{`En ${formatMonth(mois)}`}</th>
+                  <th className="bd-num">Moyenne mensuelle</th>
+                  <th className="bd-num">Charges</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.personnes.map((p) => (
+                  <tr key={p.personne ?? '—'}>
+                    <td>{p.personne ?? <span className="muted">Non réparti</span>}</td>
+                    <td className="bd-num">{formatCents(p.mois)}</td>
+                    <td className="bd-num">{formatCents(p.mensuel)}</td>
+                    <td className="bd-num">{p.charges}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      ) : null}
+
+      {detected.data?.length ? (
+        <Panel title="Charges détectées" subtitle="Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant." flush>
+          <div className="bd-table-wrap">
+            <table className="bd-table simple-table">
+              <thead>
+                <tr>
+                  <th>Libellé</th>
+                  <th>Compte</th>
+                  <th>Rythme</th>
+                  <th className="bd-num">Montant</th>
+                  <th aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {detected.data.map((d) => (
+                  <tr key={d.cle}>
+                    <td>
+                      <div className="charge-name">
+                        <span>{d.nom}</span>
+                        <span className="raw">{d.motif}</span>
+                      </div>
+                    </td>
+                    <td>{d.compte}</td>
+                    <td>
+                      <span>{periodLabel(d.periodicite)}, vers le {d.jour}</span>
+                      <span className="caption"> · {d.nb} fois depuis {formatMonth(d.moisDebut)}</span>
+                    </td>
+                    <td className="bd-num">
+                      {formatCents(d.montant)}
+                      {d.dernierMontant !== d.montant ? <span className="caption"> (dernier {formatCents(d.dernierMontant)})</span> : null}
+                    </td>
+                    <td className="bd-num">
+                      <span className="row row-end">
+                        <Button size="sm" onClick={() => follow(d)}>
+                          Suivre cette charge
+                        </Button>
+                        <Button size="sm" variant="quiet" onClick={() => ignore(d)}>
+                          Écarter
+                        </Button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      ) : null}
+
+      {autres.length ? (
+        <Panel title="Autres charges" subtitle={`Sans échéance en ${formatMonth(mois)}, ou arrêtées.`} flush>
+          <div className="bd-table-wrap">
+            <table className="bd-table simple-table">
+              <tbody>
+                {autres.map((c) => (
+                  <tr key={c.id} className={c.enCours ? undefined : 'row-off'}>
+                    <td>
+                      <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
+                        {c.nom}
+                      </button>
+                    </td>
+                    <td>{c.compte ?? <span className="muted">Externe (non suivi)</span>}</td>
+                    <td>{c.enCours ? `${periodLabel(c.periodicite)}, vers le ${c.jourEffectif}` : c.actif ? 'Hors période' : 'Arrêtée'}</td>
+                    <td className="bd-num">{formatCents(c.montant_attendu ?? c.dernierMontant ?? 0)}</td>
+                    <td className="caption">{repartitionLabel(c.repartition)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      ) : null}
+    </main>
+  );
+}
+
+// ---------------------------------------------------------------- Formulaire d'une charge
+
+type OptionKey = 'montant' | 'tolerance' | 'jour' | 'categorie' | 'debut' | 'fin' | 'repartition';
+const OPTION_LIST: { key: OptionKey; label: string }[] = [
+  { key: 'montant', label: 'Montant attendu' },
+  { key: 'tolerance', label: 'Tolérance' },
+  { key: 'jour', label: 'Jour du prélèvement' },
+  { key: 'categorie', label: 'Catégorie' },
+  { key: 'repartition', label: 'Répartition entre les personnes' },
+  { key: 'debut', label: 'Première échéance' },
+  { key: 'fin', label: 'Dernière échéance' },
+];
+
+function ChargeForm({
+  initial, meta, personnes, charge, defaultParts, onClose, onSaved,
+}: {
+  initial: Form;
+  meta: ScreenProps['meta'];
+  personnes: string[];
+  charge: Charge | null;
+  defaultParts: (accountId: number | null) => Part[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [f, setF] = useState<Form>(initial);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
+  const isNew = f.id == null;
+  const externe = !f.account_id;
+
+  // Critères facultatifs : repliés derrière un lien tant qu'ils sont vides.
+  const [opened, setOpened] = useState<Set<OptionKey>>(() => {
+    const v: Record<OptionKey, boolean> = {
+      montant: !!initial.montant, tolerance: !!initial.tolerance, jour: !!initial.jour, categorie: !!initial.category_id,
+      debut: !!initial.mois_debut, fin: !!initial.mois_fin, repartition: initial.parts.length > 0,
+    };
+    return new Set((Object.keys(v) as OptionKey[]).filter((k) => v[k]));
+  });
+  const reveal = (...keys: OptionKey[]) => setOpened((o) => new Set([...o, ...keys]));
+  const OPTIONS = OPTION_LIST.filter((o) => !(externe && (o.key === 'montant' || o.key === 'tolerance')) && !(o.key === 'tolerance' && !f.montant.trim() && !opened.has('tolerance')));
+  const shown = (k: OptionKey) => opened.has(k);
+
+  // Aperçu des opérations reconnues par le motif ; une nouvelle charge reprend leur jour, montant et catégorie.
+  useEffect(() => {
+    if (externe || !f.libelle_valeur.trim()) return setPreview(null);
+    const h = setTimeout(async () => {
+      try {
+        const p = await api<Preview>('/api/recurring/preview', {
+          body: { libelle_op: f.libelle_op, libelle_valeur: f.libelle_valeur, account_id: f.account_id ? Number(f.account_id) : null, id: f.id },
+        });
+        setPreview(p);
+        if (isNew && p.total) {
+          reveal(...([p.jour ? 'jour' : null, p.montant ? 'montant' : null, p.categoryId ? 'categorie' : null, p.premierMois ? 'debut' : null].filter(Boolean) as OptionKey[]));
+          setF((x) => ({
+            ...x,
+            jour: x.jour || (p.jour ? String(p.jour) : ''),
+            montant: x.montant || euros(p.montant),
+            category_id: x.category_id || (p.categoryId ? String(p.categoryId) : ''),
+            mois_debut: x.mois_debut || p.premierMois || '',
+          }));
+        }
+      } catch {
+        setPreview(null);
+      }
+    }, 300);
+    return () => clearTimeout(h);
+  }, [f.libelle_op, f.libelle_valeur, f.account_id, f.id, isNew, externe]);
+
+  const partsTotal = f.parts.reduce((s, p) => s + (Number(p.part.replace(',', '.')) || 0), 0);
+  const partsOk = !f.parts.length || Math.abs(partsTotal - 100) < 0.01;
+  const libres = personnes.filter((p) => !f.parts.some((x) => x.personne === p));
+
+  const save = async () => {
+    setError(null);
+    const montant = f.montant.trim() ? parseCents(f.montant) : null;
+    const tolerance = f.tolerance.trim() ? parseCents(f.tolerance) : null;
+    if (f.montant.trim() && montant === null) return setError('Montant attendu illisible.');
+    if (f.tolerance.trim() && tolerance === null) return setError('Tolérance illisible.');
+    if (!partsOk) return setError(`La répartition fait ${pct(partsTotal)} au lieu de 100 %.`);
+    const repartition = f.parts.length ? Object.fromEntries(f.parts.filter((p) => p.personne.trim()).map((p) => [p.personne.trim(), Number(p.part.replace(',', '.'))])) : null;
+    const body = {
+      nom: f.nom,
+      libelle_op: f.libelle_op,
+      libelle_valeur: externe ? null : f.libelle_valeur,
+      account_id: f.account_id ? Number(f.account_id) : null,
+      category_id: f.category_id ? Number(f.category_id) : null,
+      montant_attendu: montant == null ? null : Math.abs(montant),
+      tolerance: externe || tolerance == null ? null : Math.abs(tolerance),
+      jour: f.jour ? Number(f.jour) : null,
+      periodicite: f.periodicite,
+      mois_debut: f.mois_debut || null,
+      mois_fin: f.mois_fin || null,
+      actif: f.actif,
+      repartition,
+      note: f.note || null,
+      ...(isNew && f.cle ? { ignorer: f.cle } : {}),
+    };
+    setBusy(true);
+    try {
+      if (isNew) await api('/api/recurring', { body });
+      else await api(`/api/recurring/${f.id}`, { method: 'PATCH', body });
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    await api(`/api/recurring/${f.id}`, { method: 'DELETE' });
+    onSaved();
+  };
+
+  const accounts = (meta?.accounts ?? []).filter((a) => a.nature === 'imported');
+
+  // Échap ferme la fenêtre, sauf quand un sélecteur ouvert (catégorie) l'a déjà consommé.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.dialog .popover, .dialog [aria-expanded="true"]')) onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <>
+    <div className="dialog-scrim" onClick={onClose} />
+    <div className="dialog dialog-lg" role="dialog" aria-modal="true" aria-label={isNew ? 'Nouvelle charge fixe' : `Modifier ${initial.nom}`}>
+    <Panel
+      title={isNew ? 'Nouvelle charge fixe' : `Modifier « ${initial.nom} »`}
+      subtitle={isNew && !externe ? 'Le motif de libellé reconnaît ses opérations, comme une règle de catégorisation.' : undefined}
+      actions={<Button variant="quiet" size="sm" icon="x" aria-label="Fermer" onClick={onClose} />}
+    >
+      <div className="stack">
+        <div className="form-grid">
+          <Field label="Nom" placeholder="Électricité" value={f.nom} onChange={(e) => set('nom', e.target.value)} />
+          <SelectField
+            label="Compte"
+            value={f.account_id}
+            onChange={(e) => {
+              const v = e.target.value;
+              setF((x) => ({ ...x, account_id: v, parts: x.parts.length || !shown('repartition') ? x.parts : defaultParts(v ? Number(v) : null) }));
+            }}
+            options={[...accounts.map((a) => ({ value: String(a.id), label: a.nom })), { value: '', label: 'Externe (non suivi)' }]}
+            hint={externe ? 'Payée depuis un compte non suivi : comptée pour son montant attendu, sans rapprochement.' : undefined}
+          />
+          <SelectField label="Périodicité" value={f.periodicite} onChange={(e) => set('periodicite', e.target.value as Periodicite)} options={PERIODICITES} />
+          {externe ? <Field label="Montant attendu" amount placeholder="45" value={f.montant} onChange={(e) => set('montant', e.target.value)} hint="Par échéance." /> : null}
+        </div>
+
+        {externe ? null : (
+          <div className="bd-field">
+            <span className="bd-field-label">Motif de libellé</span>
+            <div className="charge-motif">
+              <select className="bd-input" aria-label="Condition" value={f.libelle_op} onChange={(e) => set('libelle_op', e.target.value as Form['libelle_op'])}>
+                {LABEL_OPS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    Libellé {o.label}
+                  </option>
+                ))}
+              </select>
+              <input className="bd-input raw-input" aria-label="Motif" placeholder="PRLV SEPA EDF" value={f.libelle_valeur} onChange={(e) => set('libelle_valeur', e.target.value)} />
+            </div>
+            <span className="bd-field-hint">
+              {preview
+                ? preview.total
+                  ? `${preview.total} opération${preview.total > 1 ? 's' : ''} au débit reconnue${preview.total > 1 ? 's' : ''}${preview.autres ? `, dont ${preview.autres} déjà rattachée${preview.autres > 1 ? 's' : ''} à une autre charge` : ''}.`
+                  : 'Aucune opération au débit ne correspond pour l’instant.'
+                : 'Reconnaît les opérations de la charge, sans tenir compte de la casse ni des accents.'}
+            </span>
+            {preview?.exemples.length ? (
+              <ul className="charge-examples">
+                {preview.exemples.slice(0, 3).map((x) => (
+                  <li key={x.id}>
+                    <span className="caption">{formatDate(x.date)}</span>
+                    <span className="raw">{x.libelle}</span>
+                    <span className="bd-num">{formatCents(-x.montant)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        )}
+
+        {OPTIONS.some((o) => shown(o.key)) ? (
+          <div className="form-grid">
+            {shown('montant') && !externe ? (
+              <Field label="Montant attendu" amount placeholder="80" value={f.montant} onChange={(e) => set('montant', e.target.value)} hint="Par échéance, pour signaler un changement de montant." />
+            ) : null}
+            {shown('tolerance') && !externe ? (
+              <Field
+                label="Tolérance"
+                amount
+                placeholder={f.montant && parseCents(f.montant) ? euros(Math.max(100, Math.round(Math.abs(parseCents(f.montant)!) * 0.05))) : '1'}
+                value={f.tolerance}
+                onChange={(e) => set('tolerance', e.target.value)}
+                hint="Écart accepté. Vide : 5 %, au moins 1 €."
+              />
+            ) : null}
+            {shown('jour') ? (
+              <Field label="Jour du prélèvement" inputMode="numeric" placeholder={charge ? String(charge.jourEffectif) : '5'} value={f.jour} onChange={(e) => set('jour', e.target.value.replace(/\D/g, '').slice(0, 2))} hint={externe ? undefined : 'Vide : jour habituel des opérations.'} />
+            ) : null}
+            {shown('categorie') ? (
+              <CategoryField label="Catégorie" meta={meta} value={f.category_id} onChange={(v) => set('category_id', v)} hint="Pour mémoire ; la catégorie des opérations reste celle des règles." />
+            ) : null}
+            {shown('debut') ? (
+              <Field
+                label="Première échéance"
+                type="month"
+                value={f.mois_debut}
+                onChange={(e) => set('mois_debut', e.target.value)}
+                hint={externe ? undefined : !f.mois_debut && charge ? `Vide : ${formatMonth(charge.moisDebutEffectif)}, première opération.` : 'Vide : première opération reconnue.'}
+              />
+            ) : null}
+            {shown('fin') ? <Field label="Dernière échéance" type="month" value={f.mois_fin} onChange={(e) => set('mois_fin', e.target.value)} hint="Pour une charge résiliée." /> : null}
+          </div>
+        ) : null}
+
+        {shown('repartition') ? (
+        <fieldset className="charge-parts">
+          <legend className="bd-field-label">Répartition entre les personnes</legend>
+          {f.parts.map((p, i) => (
+            <div key={i} className="charge-part">
+              <input
+                className="bd-input"
+                aria-label={`Personne ${i + 1}`}
+                list="charge-personnes"
+                value={p.personne}
+                onChange={(e) => set('parts', f.parts.map((x, j) => (j === i ? { ...x, personne: e.target.value } : x)))}
+              />
+              <span className="charge-part-pct">
+                <input
+                  className="bd-input bd-input-amount"
+                  inputMode="decimal"
+                  aria-label={`Part de ${p.personne || `la personne ${i + 1}`} en %`}
+                  value={p.part}
+                  onChange={(e) => set('parts', f.parts.map((x, j) => (j === i ? { ...x, part: e.target.value } : x)))}
+                />
+                <span aria-hidden="true">%</span>
+              </span>
+              <Button size="sm" variant="quiet" icon="x" aria-label={`Retirer ${p.personne || `la personne ${i + 1}`}`} onClick={() => set('parts', f.parts.filter((_, j) => j !== i))} />
+            </div>
+          ))}
+          <datalist id="charge-personnes">
+            {personnes.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <Button
+              size="sm"
+              variant="quiet"
+              icon="plus"
+              onClick={() => set('parts', [...f.parts, { personne: libres[0] ?? '', part: f.parts.length ? String(Math.max(0, Math.round((100 - partsTotal) * 100) / 100)).replace('.', ',') : '100' }])}
+            >
+              Ajouter une personne
+            </Button>
+            {personnes.length > 1 ? (
+              <Button size="sm" variant="quiet" onClick={() => set('parts', defaultParts(null))}>
+                Parts égales
+              </Button>
+            ) : null}
+            {personnes.map((p) => (
+              <Button key={p} size="sm" variant="quiet" onClick={() => set('parts', [{ personne: p, part: '100' }])}>
+                100 % {p}
+              </Button>
+            ))}
+            <span className={partsOk ? 'caption' : 'error-text'}>
+              {f.parts.length ? (partsOk ? 'Total 100 %' : `Total ${pct(partsTotal)}`) : 'Non répartie : la charge compte dans « Non réparti ».'}
+            </span>
+          </div>
+        </fieldset>
+        ) : null}
+
+        {OPTIONS.some((o) => !shown(o.key)) ? (
+          <div className="charge-optional">
+            {OPTIONS.filter((o) => !shown(o.key)).map((o) => (
+              <button
+                key={o.key}
+                type="button"
+                className="link-btn charge-optional-link"
+                onClick={() => {
+                  if (o.key === 'repartition' && !f.parts.length) set('parts', defaultParts(f.account_id ? Number(f.account_id) : null));
+                  reveal(o.key);
+                }}
+              >
+                + {o.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        <label className="row">
+          <input type="checkbox" checked={f.actif} onChange={(e) => set('actif', e.target.checked)} />
+          Charge suivie (décochée, elle n’a plus d’échéance ni d’alerte)
+        </label>
+
+        {charge?.historique.length ? (
+          <div className="stack" style={{ gap: 'var(--space-2)' }}>
+            <span className="bd-field-label">Dernières échéances</span>
+            <div className="bd-table-wrap">
+              <table className="bd-table simple-table">
+                <tbody>
+                  {charge.historique.map((e) => (
+                    <tr key={e.mois}>
+                      <td>{formatMonth(e.mois)}</td>
+                      <td className="caption">prévue le {formatDate(e.prevue, true)}</td>
+                      <td>{e.transaction ? formatDate(e.transaction.date, true) : <span className="muted">—</span>}</td>
+                      <td className="bd-num">{e.paye != null ? formatCents(e.paye) : <span className="muted">—</span>}</td>
+                      <td>
+                        <Badge tone={STATUTS[e.statut].tone}>{STATUTS[e.statut].label}</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+
+        {error ? <Alert tone="danger" title="Charge non enregistrée">{error}</Alert> : null}
+        <div className="row row-end" style={{ flexWrap: 'wrap' }}>
+          {!isNew ? (
+            confirmDelete ? (
+              <>
+                <span className="caption">Ses opérations ne seront plus rattachées.</span>
+                <Button variant="danger" onClick={remove}>
+                  Supprimer définitivement
+                </Button>
+              </>
+            ) : (
+              <Button variant="quiet" onClick={() => setConfirmDelete(true)}>
+                Supprimer la charge
+              </Button>
+            )
+          ) : null}
+          <span style={{ flex: 1 }} />
+          <Button variant="quiet" onClick={onClose}>
+            Annuler
+          </Button>
+          <Button variant="primary" onClick={save} disabled={busy}>
+            {isNew ? 'Suivre cette charge' : 'Enregistrer la charge'}
+          </Button>
+        </div>
+      </div>
+    </Panel>
+    </div>
+    </>
+  );
+}

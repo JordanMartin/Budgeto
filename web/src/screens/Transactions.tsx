@@ -37,6 +37,8 @@ interface Filters {
   contributeur: string;
   /** Origine de la catégorie (V2) : rule, bourso, manual, llm, aucune. */
   sources: string[];
+  /** Charges fixes (V3) : transactions rattachées. */
+  charges: number[];
 }
 
 function monthRange(offset: number): [string, string] {
@@ -84,6 +86,7 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
     types: p.get('types') ? (p.get('types')!.split(',') as TypeKey[]) : DEFAULT_TYPES,
     contributeur: p.get('contributeur') ?? '',
     sources: p.get('sources') ? p.get('sources')!.split(',') : [],
+    charges: ids('recurring'),
   };
 }
 
@@ -128,6 +131,7 @@ export function Transactions({ meta, params }: ScreenProps) {
     types: f.types,
     contributeur: f.contributeur,
     sources: f.sources,
+    recurring: f.charges,
     sort,
     dir,
     page,
@@ -175,7 +179,7 @@ export function Transactions({ meta, params }: ScreenProps) {
     f.types.includes('reglement_carte') || f.types.includes('transfert_interne') ? 'mouvements internes affichés' : 'hors règlements carte et transferts internes',
   ].join(' · ');
 
-  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.contributeur || f.sources.length || f.types.join() !== DEFAULT_TYPES.join();
+  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.contributeur || f.sources.length || f.charges.length || f.types.join() !== DEFAULT_TYPES.join();
   const clear = () => {
     setQ('');
     setF((x) => ({ ...initialFilters(new URLSearchParams(), false), accounts: x.accounts }));
@@ -277,6 +281,11 @@ export function Transactions({ meta, params }: ScreenProps) {
             {meta?.contributeurs.length ? null : <span className="caption">Aucun contributeur : ajoutez une règle dans Configuration.</span>}
           </div>
         </ChipPopover>
+        {meta?.charges.length || f.charges.length ? (
+          <ChipPopover label="Charge fixe" value={nameOf(meta?.charges ?? [], f.charges, (c) => c.nom)} onRemove={f.charges.length ? () => set('charges', []) : undefined}>
+            <CheckList items={(meta?.charges ?? []).map((c) => ({ id: c.id, label: c.actif ? c.nom : `${c.nom} (arrêtée)` }))} value={f.charges} onChange={(v) => set('charges', v)} />
+          </ChipPopover>
+        ) : null}
         {hasFilters ? <Button variant="quiet" size="sm" onClick={clear}>Effacer les filtres</Button> : null}
       </section>
 

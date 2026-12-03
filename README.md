@@ -4,6 +4,8 @@ Outil personnel de finances : import des exports CSV Boursorama, transactions fi
 
 V2 : catégorisation automatique (règles, puis catégorie Bourso, puis LLM sur les libellés inconnus ; une correction devient une règle), écran Analyse (dépenses et revenus par mois, par catégorie, épargne, contributions), budgets mensuels par catégorie, découpage d'une transaction en plusieurs catégories.
 
+V3 : charges fixes. Chaque charge (loyer, électricité, abonnements…) est reconnue par un motif de libellé, comme une règle, puis rapprochée de ses opérations réelles échéance par échéance : payée, montant changé, à venir, pas encore importée ou absente. Les absences et changements de montant des 3 derniers mois remontent dans Anomalies. La détection propose les débits réguliers non suivis. Une répartition en % par personne montre ce que chacun paie, ce mois-ci et en moyenne mensuelle.
+
 ## Démarrer en local
 
 ```bash
@@ -23,7 +25,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 
 | Commande | Rôle |
 | --- | --- |
-| `npm test` | Tests de l'API (parseur, dédoublonnage, débit différé, transferts, soldes, authentification, règles, LLM simulé, découpage, statistiques, budgets) |
+| `npm test` | Tests de l'API (parseur, dédoublonnage, débit différé, transferts, soldes, authentification, règles, LLM simulé, découpage, statistiques, budgets, charges fixes) |
 | `npm run typecheck` | Types de l'API et du front |
 | `npm run build` | Build du front (`web/dist`) et de l'API (`server/dist`) |
 
@@ -36,6 +38,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
   - `src/domain/reconcile.ts` : recalcul idempotent des types (règlement carte, transfert interne, contribution, intérêts).
   - `src/domain/rules.ts` : règles de catégorisation et recalcul idempotent des catégories (`categorize`).
   - `src/domain/llm.ts` : suggestions de catégorie par l'API Claude pour les libellés inconnus (libellés masqués, une seule demande par libellé).
+  - `src/domain/recurring.ts` : charges fixes (V3) : rattachement des transactions par motif (recalculé par `reconcile`, sauf rattachement manuel), échéances et statuts, alertes, détection, répartition entre les personnes.
   - `src/domain/stats.ts`, `src/domain/budgets.ts`, `src/domain/splits.ts` : statistiques, budgets mensuels historisés, découpage. Tous lisent la vue SQL `ligne_budget` (une ligne par transaction, ou par part).
   - `src/auth.ts` : passkeys WebAuthn, codes de récupération, sessions. Toutes les routes métier exigent une session.
 - `web/` : React + Vite. `src/ds/` reprend le design system V1 (tokens et composants), icônes Lucide.

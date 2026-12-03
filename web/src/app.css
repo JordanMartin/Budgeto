@@ -94,6 +94,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
 
 /* Dialogue */
 .dialog { position: fixed; z-index: 51; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
+.dialog-lg { width: min(880px, calc(100vw - 32px)); }
+.dialog > .bd-panel { border: 0; }
 .dialog-scrim { position: fixed; inset: 0; background: rgba(15, 17, 21, 0.36); z-index: 50; }
 
 /* Répartition de la vue 360 */
@@ -181,6 +183,21 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
 .rule-box { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); background: var(--surface-sunken); border-radius: var(--radius-md); }
 .rule-box .form-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: var(--space-2); }
 
+/* Charges fixes */
+.charge-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.charges-table td { vertical-align: middle; }
+.charge-motif { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: var(--space-2); }
+.charge-examples { list-style: none; margin: 0; padding: var(--space-2) var(--space-3); background: var(--surface-sunken); border-radius: var(--radius-md); display: flex; flex-direction: column; gap: 4px; }
+.charge-examples li { display: grid; grid-template-columns: 80px minmax(0, 1fr) auto; gap: var(--space-3); align-items: baseline; }
+.charge-examples .raw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.charge-parts { display: flex; flex-direction: column; gap: var(--space-2); border: 0; margin: 0; padding: 0; }
+.charge-parts legend { margin-bottom: var(--space-2); }
+.charge-part { display: grid; grid-template-columns: minmax(0, 240px) 120px auto; gap: var(--space-2); align-items: center; }
+.charge-optional { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.charge-optional-link { font-size: 13px; color: var(--ink-muted); }
+.charge-optional-link:hover { color: var(--brand); }
+.charge-part-pct { display: flex; align-items: center; gap: 6px; color: var(--ink-muted); }
+
 /* Mobile : navigation en bas, tableaux qui défilent dans leur panneau */
 @media (max-width: 720px) {
   .app { flex-direction: column; }
@@ -197,6 +214,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
   .app > .bd-nav { overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
   .app > .bd-nav .bd-nav-item { flex: 1 0 auto; min-width: 64px; }
   .split-part { grid-template-columns: minmax(0, 1fr) 100px auto; }
+  .charge-motif { grid-template-columns: minmax(0, 1fr); }
+  .charge-part { grid-template-columns: minmax(0, 1fr) 100px auto; }
   .popover { position: fixed; left: 16px; right: 16px; top: auto; bottom: 88px; max-width: none; }
 }
 

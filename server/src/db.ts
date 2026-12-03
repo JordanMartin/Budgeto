@@ -30,4 +30,28 @@ export function migrate(db: DB): void {
       db.prepare("INSERT INTO schema_migration (version, applied_at) VALUES (?, datetime('now'))").run(f);
     })();
   }
+  repairSchema(db);
+}
+
+/**
+ * Colonnes que des bases créées avec une version de travail de 001_init.sql peuvent ne pas avoir :
+ * la migration avait été modifiée avant sa fusion. Ajoutées si absentes (idempotent).
+ */
+const EXPECTED_COLUMNS: Record<string, [string, string][]> = {
+  recurring: [
+    ['montant_attendu', 'INTEGER'],
+    ['jour', 'INTEGER'],
+    ['tolerance', 'INTEGER'],
+    ['category_id', 'INTEGER REFERENCES category(id)'],
+    ['account_id', 'INTEGER REFERENCES account(id)'],
+    ['repartition', 'TEXT'],
+  ],
+};
+
+export function repairSchema(db: DB): void {
+  for (const [table, cols] of Object.entries(EXPECTED_COLUMNS)) {
+    const have = new Set((db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((c) => c.name));
+    if (!have.size) continue;
+    for (const [name, decl] of cols) if (!have.has(name)) db.exec(`ALTER TABLE "${table}" ADD COLUMN ${name} ${decl}`);
+  }
 }
