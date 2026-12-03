@@ -256,6 +256,7 @@ export const ChargesSection = forwardRef<
   const sansRepartition = charges.filter((c) => c.enCours && !c.repartition).length;
   const aVerifier = dues.filter((c) => GROUP[c.echeance!.statut] === 'check');
   const detectes = detected.data ?? [];
+  const prochaine = dues.find((c) => GROUP[c.echeance!.statut] === 'todo');
   const autresEnCours = autres.filter((c) => c.enCours).length;
 
   return (
@@ -306,6 +307,11 @@ export const ChargesSection = forwardRef<
                     </li>
                   ))}
                 </ul>
+              ) : null}
+              {prochaine ? (
+                <p className="caption fold-next">
+                  Prochaine échéance : <b>{prochaine.nom}</b> le {formatDate(prochaine.echeance!.prevue, true)} · {formatCents(dueAmount(prochaine))}
+                </p>
               ) : null}
             </div>
           }

@@ -46,7 +46,7 @@ export function FoldPanel({
       actions={
         <>
           {actions}
-          <button type="button" className="fold-toggle" aria-expanded={open} aria-controls={`${id}-corps`} onClick={() => toggle(id)}>
+          <button type="button" className="fold-toggle" aria-label={`${open ? 'Replier' : detailLabel} : ${title}`} aria-expanded={open} aria-controls={`${id}-corps`} onClick={() => toggle(id)}>
             <span>{open ? 'Replier' : detailLabel}</span>
             <Icon name="expand" className="fold-chevron" />
           </button>
