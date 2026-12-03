@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Icon } from '../ds';
 import { formatCents, formatDate, formatMonth } from '../format';
 
@@ -59,6 +59,11 @@ export function TxMinimap({ serie, from, to, onPick, onHide }: { serie: SeriePoi
   const data = useMemo(() => (serie.length ? buckets(serie, from, to) : null), [serie, from, to]);
   const max = data ? Math.max(1, ...data.list.map((b) => Math.max(b.revenus, -b.depenses))) : 1;
   const pct = (v: number) => `${Math.round((Math.abs(v) / max) * 100)}%`;
+  const [hover, setHover] = useState<number | null>(null);
+  const h = data && hover != null ? data.list[hover] : null;
+  // Bulle au-dessus de la colonne survolée, gardée dans la frise près des bords.
+  const tipLeft = data && hover != null ? ((hover + 0.5) / data.list.length) * 100 : 0;
+  const tipAlign = tipLeft < 15 ? 'is-start' : tipLeft > 85 ? 'is-end' : '';
   return (
     <section className="minimap" aria-label="Montants dans le temps">
       <div className="minimap-head">
@@ -73,13 +78,24 @@ export function TxMinimap({ serie, from, to, onPick, onHide }: { serie: SeriePoi
       </div>
       {data ? (
         <>
-          <div className="minimap-bars">
-            {data.list.map((b) => (
+          <div className="minimap-bars" onMouseLeave={() => setHover(null)}>
+            {h ? (
+              <div className={'minimap-tip ' + tipAlign} style={{ left: `${tipLeft}%` }} role="status">
+                <strong>{h.label[0].toUpperCase() + h.label.slice(1)}</strong>
+                <span className="minimap-tip-in">Revenus {formatCents(h.revenus, { signed: true })}</span>
+                <span className="minimap-tip-out">Dépenses {formatCents(h.depenses)}</span>
+                <span className="minimap-tip-net">Solde {formatCents(h.revenus + h.depenses, { signed: true })}</span>
+                <span className="minimap-tip-hint">Cliquer pour filtrer cette période</span>
+              </div>
+            ) : null}
+            {data.list.map((b, i) => (
               <button
                 key={b.from}
                 type="button"
-                className="minimap-col"
-                title={`${b.label[0].toUpperCase() + b.label.slice(1)}\nRevenus ${formatCents(b.revenus, { signed: true })}\nDépenses ${formatCents(b.depenses)}\nCliquer pour filtrer cette période`}
+                className={'minimap-col' + (hover === i ? ' is-hover' : '')}
+                onMouseEnter={() => setHover(i)}
+                onFocus={() => setHover(i)}
+                onBlur={() => setHover(null)}
                 aria-label={`${b.label} : revenus ${formatCents(b.revenus)}, dépenses ${formatCents(b.depenses)}`}
                 onClick={() => onPick(b.from, b.to)}
               >
