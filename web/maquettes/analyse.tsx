@@ -1,7 +1,7 @@
 /* Maquettes statiques de la refonte de l'écran Analyse (non livrées dans l'app). ?v=a1|a2|b1|b2 [&theme=dark] */
 import { createRoot } from 'react-dom/client';
 import type { ReactNode } from 'react';
-import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Minus, Plus, X } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Minus, Plus, Search, X } from "lucide-react";
 import '../src/ds/tokens.css';
 import '../src/ds/components.css';
 import '../src/app.css';
@@ -670,6 +670,415 @@ function B2() {
   );
 }
 
-const SCREENS: Record<string, () => JSX.Element> = { a0: A0, a1: A1, a2: A2, b1: B1, b2: B2 };
+// ================================================================== Nouvelle version : barre d'outils + récap + 3 vues
+const REV = [5210, 3680, 3680, 3720, 3690, 3700, 3910, 3680, 3680, 3700, 3720, 3760];
+
+function Toolbar({ popover, filter }: { popover?: boolean; filter?: boolean }) {
+  return (
+    <div className="nx-top">
+      <div className="nx-toolbar">
+        <h1 className="nx-title">Analyse</h1>
+        <div className="nx-period pop-anchor">
+          <button className="bd-btn bd-btn-quiet nx-icon-btn" aria-label="Période précédente"><ChevronLeft size={16} /></button>
+          <button className={popover ? 'nx-period-btn nx-period-btn-open' : 'nx-period-btn'}>
+            <CalendarRange size={16} />
+            <b>12 derniers mois</b>
+            <span className="muted">déc. 2025 – nov. 2026</span>
+            <ChevronDown size={14} />
+          </button>
+          <button className="bd-btn bd-btn-quiet nx-icon-btn" aria-label="Période suivante" disabled><ChevronRight size={16} /></button>
+          {popover ? <PeriodPopover /> : null}
+        </div>
+        <Segmented label="Sens" options={[{ value: 'd', label: 'Dépenses' }, { value: 'r', label: 'Revenus' }]} value="d" onChange={() => {}} />
+        <span className="mq-spacer" />
+        {filter ? (
+          <span className="bd-chip bd-chip-active">Compte : <b>Compte joint</b> <X size={14} /></span>
+        ) : (
+          <span className="bd-chip">Tous les comptes <ChevronDown size={14} /></span>
+        )}
+        <span className="bd-chip">Catégories <ChevronDown size={14} /></span>
+        <button className="nx-search-btn" title="Chercher une opération ( / )" aria-label="Chercher une opération">
+          <Search size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PeriodPopover() {
+  const presets = ['Ce mois-ci', 'Mois dernier', '3 derniers mois', '6 derniers mois', '12 derniers mois', 'Cette année', 'Année 2025'];
+  const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  const inRange = (y: number, m: number) => (y === 2025 && m === 11) || (y === 2026 && m <= 10);
+  return (
+    <div className="popover nx-popover" role="dialog" aria-label="Période">
+      <ul className="nx-presets">
+        {presets.map((p) => (
+          <li key={p} className={p === '12 derniers mois' ? 'on' : undefined}>
+            {p}
+            {p === '12 derniers mois' ? <Check size={14} /> : null}
+          </li>
+        ))}
+      </ul>
+      <div className="nx-cal">
+        {[2025, 2026].map((y) => (
+          <div key={y}>
+            <div className="label nx-cal-year">{y}</div>
+            <div className="nx-cal-grid">
+              {months.map((m, i) => {
+                const on = inRange(y, i);
+                const edge = (y === 2025 && i === 11) || (y === 2026 && i === 10);
+                const future = y === 2026 && i === 11;
+                return (
+                  <span key={m} className={[on ? 'on' : '', edge ? 'edge' : '', future ? 'off' : ''].join(' ')}>
+                    {m}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+        <div className="nx-compare">
+          <span className="caption">Écarts calculés par rapport à</span>
+          <Segmented label="Référence" options={[{ value: 'moy', label: 'Moyenne de la période' }, { value: 'n1', label: 'Année précédente' }]} value="moy" onChange={() => {}} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Récap : chiffres clés à gauche, frise des mois cliquable à droite (elle sert aussi de sélecteur de mois). */
+function Recap({ sel }: { sel?: number }) {
+  const dep = sum(TOTAUX);
+  const rev = sum(REV);
+  const max = Math.max(...TOTAUX) * 1.1;
+  const a = avg(TOTAUX);
+  return (
+    <section className="nx-recap">
+      <div className="nx-kpis">
+        <div className="nx-kpi-main">
+          <span className="bd-stat-label">Dépenses</span>
+          <span className="amount-xl">{e0(dep)}</span>
+          <span className="caption">
+            {e0(a)} / mois · 3 derniers mois <Delta v={avg(TOTAUX.slice(9))} base={a} short />
+          </span>
+        </div>
+        <div className="nx-kpi-row">
+          <div><span className="caption">Revenus</span><b className="bd-amount bd-amount-credit">+{e0(rev).replace(' €', ' €')}</b></div>
+          <div><span className="caption">Solde</span><b className="bd-amount">+{e0(rev - dep)}</b></div>
+          <div><span className="caption">Charges fixes</span><b className="bd-amount">42 %</b></div>
+        </div>
+      </div>
+      <div className="nx-strip">
+        <div className="nx-strip-bars">
+          <span className="nx-strip-avg" style={{ bottom: `${(a / max) * 100}%` }} />
+          {TOTAUX.map((t, i) => (
+            <button key={i} className={['nx-strip-col', sel === i ? 'on' : '', sel !== undefined && sel !== i ? 'dim' : ''].join(' ')} title={`${MOIS_LONG[i]} : ${e0(t)}`}>
+              <span className="nx-strip-val">{sel === i || (sel === undefined && t === Math.max(...TOTAUX)) ? e0(t) : ''}</span>
+              <span className="nx-strip-bar" style={{ height: `${(t / max) * 100}%` }} />
+            </button>
+          ))}
+        </div>
+        <div className="nx-strip-ticks">
+          {MOIS.map((m, i) => (
+            <span key={m} className={sel === i ? 'on' : undefined}>{m}</span>
+          ))}
+        </div>
+        <div className="mq-chart-legend caption">
+          <span className="mq-key mq-key-bar" /> Dépenses du mois · cliquez un mois pour l’ouvrir <span className="mq-key mq-key-avg" /> Moyenne {e0(a)}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function MiniBarsAvg({ values, hi, height = 44, cellHi }: { values: number[]; hi?: number; height?: number; cellHi?: number }) {
+  const max = Math.max(...values) * 1.05 || 1;
+  const a = avg(values);
+  return (
+    <div className="nx-mb" style={{ height }}>
+      <span className="nx-mb-avg" style={{ bottom: `${(a / max) * 100}%` }} />
+      {values.map((v, i) => (
+        <span key={i} className="nx-mb-col">
+          <span className={['nx-mb-bar', i === hi ? 'hi' : '', i === cellHi ? 'sel' : ''].join(' ')} style={{ height: `${Math.max(v ? 3 : 0, (v / max) * 100)}%` }} />
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function MonthPanel() {
+  const month = RANKED.map((c) => ({ c, v: c.v[NOV], a: avg(c.v.slice(0, 11)) })).filter((x) => x.v > 0);
+  const max = Math.max(...month.map((x) => Math.max(x.v, x.a)));
+  return (
+    <Drawer title="Novembre 2026" nav sub={<>{e0(TOTAUX[NOV])} de dépenses · <Delta v={TOTAUX[NOV]} base={avg(TOTAUX.slice(0, 11))} /></>}>
+      <div className="mq-legend-row caption">
+        <span className="mq-key mq-key-bar" /> novembre <span className="mq-key mq-key-tick" /> moyenne des 11 mois précédents
+      </div>
+      <ul className="mq-mlist">
+        {month.map(({ c, v, a }) => (
+          <li key={c.nom} className={c.nom === 'Alimentation' ? 'mq-mlist-open' : undefined}>
+            <div className="mq-mlist-row">
+              <span className="mq-mlist-name">
+                {c.nom === 'Alimentation' ? <ChevronDown size={14} className="mq-chev" /> : <ChevronRight size={14} className="mq-chev" />}
+                {c.nom}
+              </span>
+              <MonthBar v={v} a={a} max={max} />
+              <span className="bd-amount mq-mlist-v">{e0(v)}</span>
+              <Delta v={v} base={a} short />
+            </div>
+            {c.nom === 'Alimentation' ? (
+              <div className="mq-mlist-detail">
+                <TxList rows={TX_ALIM.slice(0, 5)} sub />
+                <div className="mq-more">
+                  <span className="caption">5 sur 23 opérations</span>
+                  <button className="bd-btn bd-btn-quiet bd-btn-sm">Tout afficher</button>
+                </div>
+              </div>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </Drawer>
+  );
+}
+
+function CellPanel() {
+  const c = CATS[1];
+  return (
+    <Drawer title="Alimentation · novembre 2026" nav sub={<>{e0(c.v[NOV])} · <Delta v={c.v[NOV]} base={avg(c.v.slice(0, 11))} /> · 23 opérations</>}>
+      <div className="stack">
+        <div className="mq-mini-evo">
+          <span className="caption">Alimentation sur 12 mois</span>
+          <MiniBarsAvg values={c.v} hi={NOV} height={40} />
+        </div>
+        {c.subs!.map((s) => {
+          const rows = TX_ALIM.filter((t) => t.s === s.nom);
+          return (
+            <div key={s.nom} className="mq-group">
+              <div className="mq-group-head">
+                <span className="label">{s.nom}</span>
+                <span className="bd-amount">{e0(s.v[NOV])}</span>
+                <Delta v={s.v[NOV]} base={avg(s.v.slice(0, 11))} short />
+              </div>
+              <TxList rows={rows.slice(0, 3)} />
+              {s.nom === 'Courses' ? <button className="bd-btn bd-btn-quiet bd-btn-sm mq-more-btn">+ 11 autres opérations</button> : null}
+            </div>
+          );
+        })}
+        <button className="bd-btn bd-btn-secondary bd-btn-sm nx-open-tx"><ExternalLink size={14} /> Ouvrir dans Transactions</button>
+      </div>
+    </Drawer>
+  );
+}
+
+function Page({ children, panel, popover, sel, filter }: { children: ReactNode; panel?: ReactNode; popover?: boolean; sel?: number; filter?: boolean }) {
+  return (
+    <Shell wide>
+      <Toolbar popover={popover} filter={filter} />
+      <Recap sel={sel} />
+      {panel ? <div className="mq-with-drawer">{children}{panel}</div> : children}
+    </Shell>
+  );
+}
+
+// ---------------------------------------------------------------- Proposition 1 : tuiles
+function Tiles({ cols }: { cols?: number }) {
+  const total = sum(TOTAUX);
+  return (
+    <section>
+      <div className="nx-section-head">
+        <h2 className="heading mq-m0">Postes de dépense</h2>
+        <span className="caption">Triés par montant · la barre foncée est le dernier mois, le pointillé la moyenne</span>
+        <span className="mq-spacer" />
+        <Segmented label="Tri" options={[{ value: 'm', label: 'Montant' }, { value: 'e', label: 'Écart' }, { value: 'a', label: 'A → Z' }]} value="m" onChange={() => {}} />
+      </div>
+      <div className="nx-tiles" style={cols ? { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` } : undefined}>
+        {RANKED.map((c) => {
+          const a = avg(c.v);
+          return (
+            <article key={c.nom} className={c.nom === 'Alimentation' ? 'nx-tile nx-tile-hover' : 'nx-tile'}>
+              <header>
+                <span className={c.nom === 'Sans catégorie' ? 'bd-cat-none' : 'nx-tile-name'}>{c.nom}</span>
+                <span className="caption">{Math.round((sum(c.v) / total) * 100)} %</span>
+              </header>
+              <div className="nx-tile-amount">
+                <span className="amount-lg">{e0(sum(c.v))}</span>
+                <span className="caption">{e0(a)} / mois</span>
+              </div>
+              <MiniBarsAvg values={c.v} hi={NOV} />
+              <footer className="caption">
+                nov. {e0(c.v[NOV])} <Delta v={c.v[NOV]} base={avg(c.v.slice(0, 11))} short />
+              </footer>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function N1() {
+  return (
+    <Page popover>
+      <Tiles />
+    </Page>
+  );
+}
+function N1p() {
+  return (
+    <Page sel={NOV} panel={<MonthPanel />}>
+      <Tiles cols={3} />
+    </Page>
+  );
+}
+
+// ---------------------------------------------------------------- Proposition 2 : mosaïque
+interface Rect { x: number; y: number; w: number; h: number }
+function squarify(values: number[], r: Rect): Rect[] {
+  const total = sum(values);
+  const scale = (r.w * r.h) / total;
+  const areas = values.map((v) => v * scale);
+  const out: Rect[] = [];
+  let rect = { ...r };
+  let i = 0;
+  const worst = (row: number[], side: number) => {
+    const s = sum(row);
+    return Math.max(...row.map((a) => Math.max((side * side * a) / (s * s), (s * s) / (side * side * a))));
+  };
+  while (i < areas.length) {
+    const side = Math.min(rect.w, rect.h);
+    const row = [areas[i++]];
+    while (i < areas.length && worst([...row, areas[i]], side) <= worst(row, side)) row.push(areas[i++]);
+    const s = sum(row);
+    if (rect.w >= rect.h) {
+      const w = s / rect.h;
+      let y = rect.y;
+      for (const a of row) { out.push({ x: rect.x, y, w, h: a / w }); y += a / w; }
+      rect = { x: rect.x + w, y: rect.y, w: rect.w - w, h: rect.h };
+    } else {
+      const h = s / rect.w;
+      let x = rect.x;
+      for (const a of row) { out.push({ x, y: rect.y, w: a / h, h }); x += a / h; }
+      rect = { x: rect.x, y: rect.y + h, w: rect.w, h: rect.h - h };
+    }
+  }
+  return out;
+}
+
+function Mosaic() {
+  const total = sum(TOTAUX);
+  const W = 100, H = 34;
+  const big5 = RANKED.slice(0, 5);
+  const small = RANKED.slice(5);
+  const items = [...big5.map((c) => ({ nom: c.nom, v: c.v })), { nom: `${small.length} autres postes`, v: MOIS.map((_, i) => sum(small.map((c) => c.v[i]))) }];
+  const rects = squarify(items.map((c) => sum(c.v)), { x: 0, y: 0, w: W, h: H });
+  return (
+    <section className="bd-panel">
+      <header className="bd-panel-head">
+        <div>
+          <h2 className="bd-panel-title">Où part l’argent</h2>
+          <p className="bd-panel-sub">La surface suit le montant de la période. Cliquez un poste pour son évolution et ses opérations.</p>
+        </div>
+        <Segmented label="Niveau" options={[{ value: 'c', label: 'Catégories' }, { value: 's', label: 'Sous-catégories' }]} value="c" onChange={() => {}} />
+      </header>
+      <div className="bd-panel-body">
+        <div className="nx-mosaic" style={{ aspectRatio: `${W} / ${H}` }}>
+          {items.map((c, i) => {
+            const r = rects[i];
+            const others = i === items.length - 1;
+            const d = pct(avg(c.v.slice(9)), avg(c.v));
+            return (
+              <button
+                key={c.nom}
+                className={['nx-tm', c.nom === 'Alimentation' ? 'nx-tm-hover' : '', others ? 'nx-tm-others' : '', !others && d > 15 ? 'nx-tm-up' : ''].join(' ')}
+                style={{ left: `${(r.x / W) * 100}%`, top: `${(r.y / H) * 100}%`, width: `${(r.w / W) * 100}%`, height: `${(r.h / H) * 100}%` }}
+              >
+                <span className="nx-tm-name">{c.nom}</span>
+                <span className="nx-tm-amount">{e0(sum(c.v))}</span>
+                <span className="caption">{Math.round((sum(c.v) / total) * 100)} % · {e0(avg(c.v))} / mois</span>
+                {others ? (
+                  <span className="nx-tm-list caption">
+                    {small.map((s) => (
+                      <span key={s.nom}>{s.nom} <b>{e0(sum(s.v))}</b></span>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="nx-tm-spark"><MiniBarsAvg values={c.v} hi={NOV} height={r.h > 16 ? 40 : 28} /></span>
+                )}
+                {!others ? <span className="nx-tm-delta"><Delta v={avg(c.v.slice(9))} base={avg(c.v)} short /></span> : null}
+              </button>
+            );
+          })}
+          <div className="nx-tip" style={{ left: '50%', top: '44%' }}>
+            <b>Alimentation</b>
+            <span>{e0(sum(CATS[1].v))} · 21 % des dépenses</span>
+            <span className="caption">Courses 6 170 € · Restaurants 1 797 € · Boulangerie 463 €</span>
+            <span className="caption">Clic : évolution et opérations</span>
+          </div>
+        </div>
+        <div className="mq-chart-legend caption nx-mosaic-legend">
+          <span className="nx-key-up" /> Hausse de plus de 15 % sur les 3 derniers mois · la barre foncée est novembre, le pointillé la moyenne du poste
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function N2() {
+  return (
+    <Page>
+      <Mosaic />
+    </Page>
+  );
+}
+
+// ---------------------------------------------------------------- Proposition 3 : lignes d'évolution
+function Rows({ sel }: { sel?: { cat: string; m: number } }) {
+  const rows: { nom: string; v: number[]; sub?: boolean; open?: boolean; parent?: boolean }[] = [];
+  for (const c of RANKED) {
+    rows.push({ nom: c.nom, v: c.v, open: c.nom === 'Alimentation', parent: !!c.subs });
+    if (c.nom === 'Alimentation') for (const s of c.subs!) rows.push({ nom: s.nom, v: s.v, sub: true });
+  }
+  return (
+    <section className="bd-panel">
+      <header className="bd-panel-head">
+        <div>
+          <h2 className="bd-panel-title">Évolution par poste</h2>
+          <p className="bd-panel-sub">Chaque ligne a sa propre échelle ; le pointillé est sa moyenne. Cliquez une barre pour les opérations du mois.</p>
+        </div>
+        <Segmented label="Tri" options={[{ value: 'm', label: 'Montant' }, { value: 'e', label: 'Écart' }]} value="m" onChange={() => {}} />
+      </header>
+      <div className="nx-rows">
+        <div className="nx-row nx-row-head caption">
+          <span>Poste</span>
+          <span className="nx-row-months">{MOIS.map((m, i) => <span key={m} className={sel?.m === i ? 'on' : undefined}>{m}</span>)}</span>
+          <span className="bd-num">Total</span>
+          <span className="bd-num">3 der. mois</span>
+        </div>
+        {rows.map((r) => (
+          <div key={r.nom} className={['nx-row', r.sub ? 'nx-row-sub' : '', r.open ? 'nx-row-open' : ''].join(' ')}>
+            <span className="nx-row-name">
+              {r.sub ? null : r.parent ? (r.open ? <ChevronDown size={14} className="mq-chev" /> : <ChevronRight size={14} className="mq-chev" />) : <span className="mq-chev-sp" />}
+              <span className={r.nom === 'Sans catégorie' ? 'bd-cat-none' : undefined}>{r.nom}</span>
+            </span>
+            <MiniBarsAvg values={r.v} height={r.sub ? 26 : 34} cellHi={sel && sel.cat === r.nom ? sel.m : undefined} />
+            <span className="bd-amount bd-num">{e0(sum(r.v))}</span>
+            <span className="bd-num"><Delta v={avg(r.v.slice(9))} base={avg(r.v)} short /></span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function N3() {
+  return (
+    <Page panel={<CellPanel />} filter>
+      <Rows sel={{ cat: 'Alimentation', m: NOV }} />
+    </Page>
+  );
+}
+
+const SCREENS: Record<string, () => JSX.Element> = { a0: A0, a1: A1, a2: A2, b1: B1, b2: B2, n1: N1, n1p: N1p, n2: N2, n3: N3 };
 const S = SCREENS[V] ?? A1;
 createRoot(document.getElementById('root')!).render(<S />);
