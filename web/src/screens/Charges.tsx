@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useState, type ReactNode } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
@@ -7,7 +7,7 @@ import { LABEL_OPS } from '../categories';
 import { Alert, Badge, Button, CategoryTag, Field, Icon, Panel, SelectField, type IconName } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents } from '../format';
 import { useApi } from '../hooks';
-import { FoldPanel, RankBars, StatusBar, useFold, type StatusSegment } from './BudgetFold';
+import { FoldPanel, StatusBar, useFold, type StatusSegment } from './BudgetFold';
 import { Modal, OptionalLinks } from '../Modal';
 import { nomPersonne, personnesOf } from '../personnes';
 
@@ -130,19 +130,13 @@ const TXT = {
     fait: 'Payé',
     faits: 'payés',
     id: 'charges-fixes',
-    idChacun: 'chacun-paie',
     idDetectes: 'charges-detectees',
-    idAutres: 'autres-charges',
     sousTitre: 'Prélèvements et abonnements attendus, rapprochés des opérations réelles.',
     vide: 'Aucune charge fixe suivie pour l’instant.',
-    videAide: 'Suivez une charge détectée plus bas, ou déclarez-la avec son motif de libellé.',
-    chacun: 'Ce que chacun paie',
-    chacunSous: 'Charges fixes, selon la répartition de chacune.',
+    videAide: 'Suivez une charge détectée, ou déclarez-la avec son motif de libellé.',
     sansRep: (n: number) => `${n} charge${n > 1 ? 's' : ''} sans répartition.`,
-    colElements: 'Charges',
     detectes: 'Charges détectées',
     detectesSous: 'Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant.',
-    detectesLigne: (n: number) => (n > 1 ? 'débits réguliers à suivre ou écarter' : 'débit régulier à suivre ou écarter'),
     suivre: 'Suivre cette charge',
     autres: 'Autres charges fixes',
     arretee: (n: number) => `arrêtée${n > 1 ? 's' : ''}`,
@@ -157,20 +151,14 @@ const TXT = {
     fait: 'Reçu',
     faits: 'reçus',
     id: 'revenus-fixes',
-    idChacun: 'revenus-chacun',
     idDetectes: 'revenus-detectes',
-    idAutres: 'autres-revenus',
     sousTitre: 'Salaires, allocations et autres crédits attendus, rapprochés des opérations réelles.',
     vide: 'Aucun revenu fixe suivi pour l’instant.',
-    videAide: 'Suivez un revenu détecté plus bas, ou déclarez-le avec son motif de libellé.',
-    chacun: 'Revenus de chacun',
-    chacunSous: 'Revenus fixes, selon l’attribution de chacun.',
+    videAide: 'Suivez un revenu détecté, ou déclarez-le avec son motif de libellé.',
     sansRep: (n: number) => `${n} revenu${n > 1 ? 's' : ''} sans attribution.`,
-    colElements: 'Revenus',
     detectes: 'Revenus détectés',
     detectesSous:
       'Crédits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant. Les virements venant de vos comptes suivis n’en font pas partie.',
-    detectesLigne: (n: number) => (n > 1 ? 'crédits réguliers à suivre ou écarter' : 'crédit régulier à suivre ou écarter'),
     suivre: 'Suivre ce revenu',
     autres: 'Autres revenus fixes',
     arretee: () => 'arrêtés',
@@ -264,13 +252,14 @@ export interface ChargesHandle {
 }
 
 /**
- * Charges fixes du mois, dans l'écran Budget : échéances, puis (après le bloc `children`, les enveloppes)
- * ce que chacun paie, les charges détectées et les autres charges. Les données viennent de l'écran.
+ * Charges fixes (ou revenus fixes) du mois, dans l'écran Budget : les échéances du mois, puis dans le
+ * détail celles sans échéance ce mois-ci ou arrêtées. Les éléments détectés s'ouvrent dans une fenêtre
+ * depuis l'en-tête de la section. Les données viennent de l'écran.
  */
 export const ChargesSection = forwardRef<
   ChargesHandle,
-  { mois: string; data: Overview | null; reload: () => void; meta: ScreenProps['meta']; refreshMeta: () => void; children?: ReactNode; sens?: Sens }
->(function ChargesSection({ mois, data, reload, meta, refreshMeta, children, sens = 'debit' }, ref) {
+  { mois: string; data: Overview | null; reload: () => void; meta: ScreenProps['meta']; refreshMeta: () => void; sens?: Sens }
+>(function ChargesSection({ mois, data, reload, meta, refreshMeta, sens = 'debit' }, ref) {
   const detected = useApi<Detected[]>(`/api/recurring/detect?sens=${sens}`);
   const T = TXT[sens];
   const STATUTS = statutsOf(sens);
@@ -294,11 +283,14 @@ export const ChargesSection = forwardRef<
     setForm({ ...EMPTY, account_id: first ? String(first.id) : '', parts: [] });
   };
   useImperativeHandle(ref, () => ({ add }));
-  const { toggle } = useFold();
-  const voirDetectes = () => {
-    toggle(T.idDetectes, true);
-    requestAnimationFrame(() => document.getElementById(T.idDetectes)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
-  };
+  // Fenêtre des éléments détectés ; un lien `voir=charges-detectees` l'ouvre à l'arrivée.
+  const [detOpen, setDetOpen] = useState(false);
+  const { isOpen, toggle } = useFold();
+  useEffect(() => {
+    if (!detected.data?.length || !isOpen(T.idDetectes)) return;
+    toggle(T.idDetectes, false);
+    setDetOpen(true);
+  }, [detected.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refresh = () => {
     reload();
@@ -306,7 +298,8 @@ export const ChargesSection = forwardRef<
     refreshMeta();
   };
 
-  const follow = (d: Detected) =>
+  const follow = (d: Detected) => {
+    setDetOpen(false);
     setForm({
       ...EMPTY,
       nom: d.nom,
@@ -321,6 +314,7 @@ export const ChargesSection = forwardRef<
       parts: defaultParts(d.accountId),
       cle: d.cle,
     });
+  };
 
   const ignore = async (d: Detected) => {
     await api('/api/recurring/ignore', { body: { cle: d.cle } });
@@ -331,7 +325,6 @@ export const ChargesSection = forwardRef<
   const dues = charges.filter((c) => c.echeance).sort((a, b) => a.echeance!.prevue.localeCompare(b.echeance!.prevue) || a.nom.localeCompare(b.nom, 'fr'));
   const autres = charges.filter((c) => !c.echeance);
   const t = data?.total;
-  const sansRepartition = charges.filter((c) => c.enCours && !c.repartition).length;
   const aVerifier = dues.filter((c) => GROUP[c.echeance!.statut] === 'check');
   const detectes = detected.data ?? [];
   const prochaine = dues.find((c) => GROUP[c.echeance!.statut] === 'todo');
@@ -356,12 +349,21 @@ export const ChargesSection = forwardRef<
         />
       ) : null}
 
+      {detOpen && detectes.length ? <DetectesModal sens={sens} items={detectes} onFollow={follow} onIgnore={ignore} onClose={() => setDetOpen(false)} /> : null}
+
       <section id={T.id} className="budget-section">
         <FoldPanel
           id={T.id}
           title={T.titre}
           icon={T.icone}
           foldable={dues.length > 0}
+          actions={
+            detectes.length ? (
+              <Button size="sm" variant="quiet" icon="sparkles" onClick={() => setDetOpen(true)} aria-label={`${T.detectes} : ${detectes.length}`}>
+                {T.detectes} <Badge tone="neutral">{detectes.length}</Badge>
+              </Button>
+            ) : null
+          }
           detailLabel={`Voir les ${dues.length} échéance${dues.length > 1 ? 's' : ''}`}
           summary={
             <div className="fold-body">
@@ -392,6 +394,12 @@ export const ChargesSection = forwardRef<
               {prochaine ? (
                 <p className="caption fold-next">
                   Prochaine échéance : <b>{prochaine.nom}</b> le {formatDate(prochaine.echeance!.prevue, true)} · {formatCents(dueAmount(prochaine))}
+                </p>
+              ) : null}
+              {autres.length ? (
+                <p className="caption fold-next">
+                  {T.autres} : {autresEnCours} en cours hors échéance
+                  {autres.length - autresEnCours ? ` · ${autres.length - autresEnCours} ${T.arretee(autres.length - autresEnCours)} ou hors période` : ''}
                 </p>
               ) : null}
             </div>
@@ -470,161 +478,188 @@ export const ChargesSection = forwardRef<
               {charges.length ? null : (
                 <div className="row empty-actions">
                   <Button size="sm" icon="plus" onClick={add}>{T.declarer}</Button>
-                  {detected.data?.length ? <Button size="sm" variant="quiet" icon="sparkles" onClick={voirDetectes}>{`Voir ${T.detectes.toLowerCase()} (${detected.data.length})`}</Button> : null}
+                  {detectes.length ? <Button size="sm" variant="quiet" icon="sparkles" onClick={() => setDetOpen(true)}>{`Voir ${T.detectes.toLowerCase()} (${detectes.length})`}</Button> : null}
                 </div>
               )}
             </div>
           )}
+          {autres.length ? (
+            <div className="charges-autres">
+              <h3 className="charges-subhead">
+                {T.autres}
+                <span className="caption"> · sans échéance en {formatMonth(mois)}, ou {T.arretee(2)}</span>
+              </h3>
+              <div className="bd-table-wrap">
+                <table className="bd-table simple-table">
+                  <tbody>
+                    {autres.map((c) => (
+                      <tr key={c.id} className={c.enCours ? undefined : 'row-off'}>
+                        <td>
+                          <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
+                            {c.nom}
+                          </button>
+                        </td>
+                        <td>{c.compte ?? <span className="muted">Externe (non suivi)</span>}</td>
+                        <td>{c.enCours ? `${periodLabel(c.periodicite)}, vers le ${c.jourEffectif}` : c.actif ? 'Hors période' : T.arreteeSeule}</td>
+                        <td className="bd-num">{formatCents(c.montant_attendu ?? c.dernierMontant ?? 0)}</td>
+                        <td className="caption">{repartitionLabel(c.repartition)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
         </FoldPanel>
       </section>
-
-      {children}
-
-      {data?.personnes.length ? (
-        <FoldPanel
-          id={T.idChacun}
-          title={T.chacun}
-          icon="users"
-          subtitle={sansRepartition ? `${T.chacunSous} ${T.sansRep(sansRepartition)}` : T.chacunSous}
-          summary={
-            <div className="fold-body">
-              <RankBars rows={data.personnes.map((p) => ({ key: p.personne ?? '—', label: p.personne ?? <span className="muted">Non réparti</span>, value: p.mois }))} />
-            </div>
-          }
-        >
-          <div className="bd-table-wrap">
-            <table className="bd-table simple-table">
-              <thead>
-                <tr>
-                  <th>Personne</th>
-                  <th className="bd-num">{`En ${formatMonth(mois)}`}</th>
-                  <th className="bd-num">Moyenne mensuelle</th>
-                  <th className="bd-num">{T.colElements}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.personnes.map((p) => (
-                  <tr key={p.personne ?? '—'}>
-                    <td>{p.personne ?? <span className="muted">Non réparti</span>}</td>
-                    <td className="bd-num">{formatCents(p.mois)}</td>
-                    <td className="bd-num">{formatCents(p.mensuel)}</td>
-                    <td className="bd-num">{p.charges}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </FoldPanel>
-      ) : null}
-
-      {detected.data?.length ? (
-        <section id={T.idDetectes} className="budget-section">
-          <FoldPanel
-            id={T.idDetectes}
-            title={T.detectes}
-            icon="sparkles"
-            subtitle={T.detectesSous}
-            detailLabel="Examiner"
-            summary={
-              <p className="fold-line">
-                <Badge tone="neutral">{detectes.length}</Badge>
-                <span>
-                  {T.detectesLigne(detectes.length)} :{' '}
-                  {detectes.slice(0, 3).map((d) => d.nom).join(', ')}
-                  {detectes.length > 3 ? '…' : ''}
-                </span>
-              </p>
-            }
-          >
-            <div className="bd-table-wrap">
-              <table className="bd-table simple-table">
-                <thead>
-                  <tr>
-                    <th>Libellé</th>
-                    <th>Compte</th>
-                    <th>Rythme</th>
-                    <th className="bd-num">Montant</th>
-                    <th aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {detected.data.map((d) => (
-                    <tr key={d.cle}>
-                      <td>
-                        <div className="charge-name">
-                          <span>{d.nom}</span>
-                          <span className="raw">{d.motif}</span>
-                        </div>
-                      </td>
-                      <td>{d.compte}</td>
-                      <td>
-                        <span>{periodLabel(d.periodicite)}, vers le {d.jour}</span>
-                        <span className="caption"> · {d.nb} fois depuis {formatMonth(d.moisDebut)}</span>
-                      </td>
-                      <td className="bd-num">
-                        {formatCents(d.montant)}
-                        {d.dernierMontant !== d.montant ? <span className="caption"> (dernier {formatCents(d.dernierMontant)})</span> : null}
-                      </td>
-                      <td className="bd-num">
-                        <span className="row row-end">
-                          <Button size="sm" onClick={() => follow(d)}>
-                            {T.suivre}
-                          </Button>
-                          <Button size="sm" variant="quiet" onClick={() => ignore(d)}>
-                            Écarter
-                          </Button>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </FoldPanel>
-        </section>
-      ) : null}
-
-      {autres.length ? (
-        <FoldPanel
-          id={T.idAutres}
-          title={T.autres}
-          icon="layers"
-          subtitle={`Sans échéance en ${formatMonth(mois)}, ou arrêtées.`}
-          detailLabel="Voir la liste"
-          summary={
-            <p className="fold-line">
-              <span>
-                {autresEnCours} en cours hors échéance
-                {autres.length - autresEnCours ? ` · ${autres.length - autresEnCours} ${T.arretee(autres.length - autresEnCours)} ou hors période` : ''}
-              </span>
-            </p>
-          }
-        >
-          <div className="bd-table-wrap">
-            <table className="bd-table simple-table">
-              <tbody>
-                {autres.map((c) => (
-                  <tr key={c.id} className={c.enCours ? undefined : 'row-off'}>
-                    <td>
-                      <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
-                        {c.nom}
-                      </button>
-                    </td>
-                    <td>{c.compte ?? <span className="muted">Externe (non suivi)</span>}</td>
-                    <td>{c.enCours ? `${periodLabel(c.periodicite)}, vers le ${c.jourEffectif}` : c.actif ? 'Hors période' : T.arreteeSeule}</td>
-                    <td className="bd-num">{formatCents(c.montant_attendu ?? c.dernierMontant ?? 0)}</td>
-                    <td className="caption">{repartitionLabel(c.repartition)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </FoldPanel>
-      ) : null}
     </>
   );
 });
 
+// ---------------------------------------------------------------- Revenus et charges de chacun
+
+/**
+ * Revenus fixes et charges fixes de chaque personne du mois, en barres symétriques : les revenus à
+ * gauche (vert), les charges à droite (rouge), sur une même échelle. « Non réparti » regroupe ce qui
+ * n'a ni attribution ni répartition.
+ */
+export function PersonnesPanel({ mois, revenus, charges }: { mois: string; revenus: Overview | null; charges: Overview | null }) {
+  const rows = useMemo(() => {
+    const map = new Map<string | null, { personne: string | null; rev: number; chg: number; revMoy: number; chgMoy: number }>();
+    const get = (p: string | null) => map.get(p) ?? map.set(p, { personne: p, rev: 0, chg: 0, revMoy: 0, chgMoy: 0 }).get(p)!;
+    for (const p of revenus?.personnes ?? []) Object.assign(get(p.personne), { rev: p.mois, revMoy: p.mensuel });
+    for (const p of charges?.personnes ?? []) Object.assign(get(p.personne), { chg: p.mois, chgMoy: p.mensuel });
+    // Personnes nommées d'abord (ordre d'arrivée), « Non réparti » en dernier.
+    return [...map.values()].sort((a, b) => Number(a.personne == null) - Number(b.personne == null));
+  }, [revenus, charges]);
+  if (!rows.length) return null;
+  const top = Math.max(1, ...rows.flatMap((r) => [r.rev, r.chg]));
+  const w = (v: number) => `${v > 0 ? Math.max(1, (v / top) * 100) : 0}%`;
+  const nom = (p: string | null) => p ?? <span className="muted">Non réparti</span>;
+  const sansRev = (revenus?.charges ?? []).filter((c) => c.enCours && !c.repartition).length;
+  const sansChg = (charges?.charges ?? []).filter((c) => c.enCours && !c.repartition).length;
+  const manque = [sansRev ? TXT.credit.sansRep(sansRev) : '', sansChg ? TXT.debit.sansRep(sansChg) : ''].filter(Boolean).join(' ');
+
+  return (
+    <section id="chacun" className="budget-section">
+      <FoldPanel
+        id="chacun"
+        title="Revenus et charges de chacun"
+        icon="users"
+        subtitle={`Revenus fixes selon l’attribution, charges fixes selon la répartition.${manque ? ` ${manque}` : ''}`}
+        summary={
+          <div className="fold-body">
+            <div className="duo-bars" role="img" aria-label={rows.map((r) => `${r.personne ?? 'Non réparti'} : ${formatCents(r.rev)} de revenus, ${formatCents(r.chg)} de charges`).join(' ; ')}>
+              <div className="duo-head caption" aria-hidden="true">
+                <span />
+                <span />
+                <span className="duo-axis">
+                  <span className="duo-head-rev">Revenus</span>
+                  <span className="duo-head-chg">Charges</span>
+                </span>
+              </div>
+              {rows.map((r) => (
+                <div key={r.personne ?? '—'} className="duo-row">
+                  <span className="duo-label">{nom(r.personne)}</span>
+                  <span className="bd-amount duo-val duo-val-rev">{r.rev ? formatCents(r.rev) : '—'}</span>
+                  <span className="duo-axis">
+                    <span className="duo-track duo-track-rev">
+                      <span className="duo-fill" style={{ width: w(r.rev) }} />
+                    </span>
+                    <span className="duo-track duo-track-chg">
+                      <span className="duo-fill" style={{ width: w(r.chg) }} />
+                    </span>
+                  </span>
+                  <span className="bd-amount duo-val">{r.chg ? formatCents(r.chg) : '—'}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        }
+      >
+        <div className="bd-table-wrap">
+          <table className="bd-table simple-table">
+            <thead>
+              <tr>
+                <th>Personne</th>
+                <th className="bd-num">{`Revenus en ${formatMonth(mois)}`}</th>
+                <th className="bd-num">{`Charges en ${formatMonth(mois)}`}</th>
+                <th className="bd-num">Reste</th>
+                <th className="bd-num">Revenus moyens</th>
+                <th className="bd-num">Charges moyennes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.personne ?? '—'}>
+                  <td>{nom(r.personne)}</td>
+                  <td className="bd-num">{formatCents(r.rev)}</td>
+                  <td className="bd-num">{formatCents(r.chg)}</td>
+                  <td className="bd-num">{formatCents(r.rev - r.chg)}</td>
+                  <td className="bd-num">{formatCents(r.revMoy)}</td>
+                  <td className="bd-num">{formatCents(r.chgMoy)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </FoldPanel>
+    </section>
+  );
+}
+
+/** Fenêtre des débits (ou crédits) réguliers non suivis : les suivre ou les écarter. */
+function DetectesModal({ sens, items, onFollow, onIgnore, onClose }: { sens: Sens; items: Detected[]; onFollow: (d: Detected) => void; onIgnore: (d: Detected) => void; onClose: () => void }) {
+  const T = TXT[sens];
+  return (
+    <Modal large title={`${T.detectes} (${items.length})`} subtitle={T.detectesSous} onClose={onClose}>
+      <div className="bd-table-wrap">
+        <table className="bd-table simple-table">
+          <thead>
+            <tr>
+              <th>Libellé</th>
+              <th>Compte</th>
+              <th>Rythme</th>
+              <th className="bd-num">Montant</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((d) => (
+              <tr key={d.cle}>
+                <td>
+                  <div className="charge-name">
+                    <span>{d.nom}</span>
+                    <span className="raw">{d.motif}</span>
+                  </div>
+                </td>
+                <td>{d.compte}</td>
+                <td>
+                  <span>{periodLabel(d.periodicite)}, vers le {d.jour}</span>
+                  <span className="caption"> · {d.nb} fois depuis {formatMonth(d.moisDebut)}</span>
+                </td>
+                <td className="bd-num">
+                  {formatCents(d.montant)}
+                  {d.dernierMontant !== d.montant ? <span className="caption"> (dernier {formatCents(d.dernierMontant)})</span> : null}
+                </td>
+                <td className="bd-num">
+                  <span className="row row-end">
+                    <Button size="sm" onClick={() => onFollow(d)}>
+                      {T.suivre}
+                    </Button>
+                    <Button size="sm" variant="quiet" onClick={() => onIgnore(d)}>
+                      Écarter
+                    </Button>
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Modal>
+  );
+}
 
 // ---------------------------------------------------------------- Formulaire d'une charge
 

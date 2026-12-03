@@ -7,7 +7,7 @@ import { useApi } from '../hooks';
 import { ym } from './Analyse';
 import { BalanceView, type MonthBalance } from './Balance';
 import { FoldContext, type FoldState } from './BudgetFold';
-import { ChargesSection, type ChargesHandle, type Overview } from './Charges';
+import { ChargesSection, PersonnesPanel, type ChargesHandle, type Overview } from './Charges';
 import { EnveloppesSection, type Budgets, type EnveloppesHandle } from './Enveloppes';
 
 const shift = (m: string, n: number) => {
@@ -22,7 +22,8 @@ const shift = (m: string, n: number) => {
  * dans les enveloppes, pour ne rien compter deux fois.
  *
  * Paramètres : `mois` (AAAA-MM) et `voir` (identifiant d'une section à afficher : revenus-fixes,
- * charges-fixes, enveloppes, charges-detectees, revenus-detectes).
+ * charges-fixes, enveloppes, chacun ; charges-detectees et revenus-detectes ouvrent la fenêtre des
+ * éléments détectés de leur section).
  *
  * À l'arrivée, chaque section est repliée sur une vue graphique de son état ; « Voir le détail » déplie
  * la liste complète. La section demandée par `voir` arrive dépliée.
@@ -65,7 +66,8 @@ export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
   useEffect(() => {
     if (!voir || !loaded || scrolled.current) return;
     scrolled.current = true;
-    requestAnimationFrame(() => document.getElementById(voir)?.scrollIntoView({ block: 'start' }));
+    const cible = voir === 'charges-detectees' ? 'charges-fixes' : voir === 'revenus-detectes' ? 'revenus-fixes' : voir;
+    requestAnimationFrame(() => document.getElementById(cible)?.scrollIntoView({ block: 'start' }));
   }, [voir, loaded]);
 
   useEffect(() => {
@@ -190,12 +192,10 @@ export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
       ) : null}
 
       <FoldContext.Provider value={fold}>
-        {/* Revenus fixes en tête ; leurs panneaux secondaires (attribution, détection, autres) viennent en fin d'écran. */}
-        <ChargesSection ref={revenusRef} sens="credit" mois={mois} data={revenus.data} reload={reloadRevenus} meta={meta} refreshMeta={refreshMeta}>
-          <ChargesSection ref={chargesRef} mois={mois} data={charges.data} reload={reloadCharges} meta={meta} refreshMeta={refreshMeta}>
-            <EnveloppesSection ref={enveloppesRef} mois={mois} data={budgets.data} reload={reloadBudgets} meta={meta} />
-          </ChargesSection>
-        </ChargesSection>
+        <ChargesSection ref={revenusRef} sens="credit" mois={mois} data={revenus.data} reload={reloadRevenus} meta={meta} refreshMeta={refreshMeta} />
+        <ChargesSection ref={chargesRef} mois={mois} data={charges.data} reload={reloadCharges} meta={meta} refreshMeta={refreshMeta} />
+        <EnveloppesSection ref={enveloppesRef} mois={mois} data={budgets.data} reload={reloadBudgets} meta={meta} />
+        <PersonnesPanel mois={mois} revenus={revenus.data} charges={charges.data} />
       </FoldContext.Provider>
     </main>
   );
