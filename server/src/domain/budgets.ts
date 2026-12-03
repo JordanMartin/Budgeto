@@ -6,7 +6,15 @@ import { addMonths, DEPENSE_SQL, monthEnd } from './stats.js';
  * ses sous-catégories. Le montant est historisé : il vaut à partir de son mois de début.
  * La dépense suit les mêmes conventions que les statistiques (parts des transactions découpées,
  * avoirs carte déduits, règlements carte et transferts internes exclus).
+ *
+ * Écran Budget unique : les budgets par catégorie sont des « enveloppes » à côté des charges fixes.
+ * Une opération rattachée à une charge fixe active est déjà suivie par sa charge : elle ne compte ni dans
+ * une enveloppe ni dans les dépenses hors budget, pour ne pas la compter deux fois.
  */
+
+/** Exclut les lignes dont l'opération est rattachée à une charge fixe active (alias de ligne_budget : l). */
+export const HORS_CHARGES_SQL = `NOT EXISTS (SELECT 1 FROM "transaction" tr JOIN recurring r ON r.id = tr.recurring_id
+  WHERE tr.id = l.transaction_id AND r.actif = 1)`;
 
 export interface BudgetLine {
   categoryId: number;
@@ -16,7 +24,7 @@ export interface BudgetLine {
   budget: number;
   depense: number;
   reste: number;
-  /** Dépense moyenne des 3 mois précédents. */
+  /** Dépense moyenne des 3 mois précédents (hors charges fixes, comme la dépense). */
   moyenne3: number;
   depuis: string;
 }
@@ -36,7 +44,7 @@ export function activeBudgets(db: DB, mois: string) {
 function spentStmt(db: DB) {
   return db.prepare(
     `SELECT COALESCE(-SUM(l.montant), 0) FROM ligne_budget l LEFT JOIN category c ON c.id = l.category_id
-     WHERE l.date_budget BETWEEN ? AND ? AND (l.category_id = ? OR c.parent_id = ?) AND ${DEPENSE_SQL}`,
+     WHERE l.date_budget BETWEEN ? AND ? AND (l.category_id = ? OR c.parent_id = ?) AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL}`,
   ).pluck();
 }
 
@@ -79,7 +87,7 @@ export function budgetsForMonth(db: DB, mois: string) {
   const rows = db
     .prepare(
       `SELECT l.category_id AS id, -SUM(l.montant) AS s FROM ligne_budget l LEFT JOIN category c ON c.id = l.category_id
-       WHERE l.date_budget BETWEEN ? AND ? AND ${DEPENSE_SQL} GROUP BY l.category_id`,
+       WHERE l.date_budget BETWEEN ? AND ? AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL} GROUP BY l.category_id`,
     )
     .all(start, end) as { id: number | null; s: number }[];
   const hors = new Map<number | null, { categoryId: number | null; nom: string; couleur: string | null; depense: number }>();
