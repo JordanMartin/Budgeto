@@ -106,6 +106,15 @@ export function stats(db: DB, q: StatsQuery) {
     if (i !== undefined) Object.assign(totaux[i], { depenses: r.depenses, revenus: r.revenus });
   }
 
+  // Dépenses rattachées à une charge fixe active (V3) : la part peu pilotable des dépenses.
+  const fixes = db
+    .prepare(
+      `SELECT COALESCE(-SUM(l.montant), 0) ${base} AND ${DEPENSE_SQL}
+        AND EXISTS (SELECT 1 FROM "transaction" tr JOIN recurring r ON r.id = tr.recurring_id WHERE tr.id = l.transaction_id AND r.actif = 1)`,
+    )
+    .pluck()
+    .get(...params) as number;
+
   // Épargne du mois : transferts des comptes courants vers les livrets et placements, moins les retours.
   const linkParams: unknown[] = [du, au];
   let linkAccounts = '';
@@ -196,7 +205,7 @@ export function stats(db: DB, q: StatsQuery) {
     pas,
     mois,
     totaux,
-    total: { depenses: sum('depenses'), revenus: sum('revenus'), epargne: sum('epargne') },
+    total: { depenses: sum('depenses'), revenus: sum('revenus'), epargne: sum('epargne'), fixes },
     depenses: byCat(DEPENSE_SQL),
     revenus: byCat(REVENU_SQL),
     contributions: [...contributions.values()].sort((a, b) => b.total - a.total),
