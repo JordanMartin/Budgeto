@@ -60,7 +60,7 @@ export interface AccountPositions {
   liquiditesDate: string | null;
   valeurTitres: number;
   total: number;
-  /** Date du plus ancien cours utilisé par une ligne détenue. */
+  /** Date du plus ancien cours utilisé par une ligne détenue ; null si une ligne n'a aucun cours. */
   coursAu: string | null;
   ancien: boolean;
 }
@@ -110,7 +110,8 @@ export function accountPositions(db: DB, accountId: number, ref = today()): Acco
     liquiditesDate: a.liquidites_date,
     valeurTitres,
     total: valeurTitres + liquidites,
-    coursAu: dates[0] ?? null,
+    // Une ligne détenue sans cours : pas de date de cours à afficher, le compte est à mettre à jour.
+    coursAu: held.some((l) => !l.cours) ? null : dates[0] ?? null,
     ancien: held.some((l) => l.ancien),
   };
 }
