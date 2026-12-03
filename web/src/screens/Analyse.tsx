@@ -4,7 +4,7 @@
  * des mois, une tuile par poste ; le détail (mois, poste, poste × mois) s'ouvre dans un panneau à droite.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ChevronRight, ZoomIn } from 'lucide-react';
+import { ChevronDown, ChevronRight, ExternalLink, ZoomIn } from 'lucide-react';
 import { qs, type Tx } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
@@ -12,7 +12,7 @@ import { Alert, Segmented } from '../ds';
 import { useApi } from '../hooks';
 import { AnalysePanel, type PanelContext, type Volet } from './AnalysePanel';
 import {
-  avg, Delta, endDay, firstDay, minusYear, trimLeading, euros, focusIndex, isPartial, keyLabel, MiniBars, referenceAt, tickLabels,
+  avg, Delta, endDay, firstDay, minusYear, trimLeading, euros, focusIndex, isPartial, keyLabel, MiniBars, referenceAt, tickLabels, TxRows,
   type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
 import { AnalyseToolbar, presetPeriode, type Periode, type Preset } from './AnalyseToolbar';
@@ -158,6 +158,14 @@ export function Analyse({ meta, params }: ScreenProps) {
         <div className={shown && ctx ? 'an-layout has-panel' : 'an-layout'}>
           <div className={loading ? 'an-content refetching' : 'an-content'}>
             <Recap filtered={categories.length > 0} data={data} previous={previous} reference={reference} sens={sens} selected={selectedKey} onSelect={(k) => setVolet({ kind: 'mois', key: k })} />
+            {search.length >= 2 ? (
+              <SearchMatches
+                key={search}
+                params={{ from: firstDay(ctx?.from ?? from), to: endDay(to), accounts: account, categories, q: search, sens: sens === 'depenses' ? 'debit' : 'credit' }}
+                version={version}
+                onOpen={setEditTx}
+              />
+            ) : null}
 
             <section className="an-section" aria-labelledby="an-postes">
               <div className="an-section-head">
@@ -487,5 +495,48 @@ function Tile(props: {
       <MiniBars values={props.values} keys={props.keys} focus={props.focus} selected={props.selected} label={`${props.title} par période`} onBar={props.onBar} />
       {props.footer ? <footer className="an-tile-foot caption">{props.footer}</footer> : null}
     </article>
+  );
+}
+
+/**
+ * Opérations qui correspondent à la recherche, en liste repliable et compacte : pour contrôler d'un coup d'œil
+ * ce que les chiffres comptent. Les plus gros montants d'abord ; la liste complète s'ouvre dans Transactions.
+ */
+function SearchMatches({ params, version, onOpen }: { params: Record<string, unknown>; version: number; onOpen: (t: Tx) => void }) {
+  const [open, setOpen] = useState(true);
+  const [more, setMore] = useState(false);
+  const sort = { sort: 'montant', dir: params.sens === 'debit' ? 'asc' : 'desc' };
+  const { data } = useApi<{ rows: Tx[]; total: number }>(`/api/transactions?${qs({ ...params, ...sort, pageSize: more ? 50 : 6 })}&_v=${version}`);
+  const n = data?.total ?? 0;
+  const goTransactions = () => {
+    const p: Record<string, string> = {};
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)) p[k] = Array.isArray(v) ? v.join(',') : String(v);
+    navigate('transactions', p);
+  };
+  return (
+    <section className="an-matches" aria-label="Opérations trouvées">
+      <div className="an-matches-head">
+        <button type="button" className="link-btn an-matches-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          {data ? `${n} opération${n > 1 ? 's' : ''} trouvée${n > 1 ? 's' : ''}` : 'Recherche…'}
+        </button>
+        <span className="an-spacer" />
+        {n ? (
+          <button type="button" className="link-btn caption" onClick={goTransactions}>
+            <ExternalLink size={12} aria-hidden="true" /> Voir dans Transactions
+          </button>
+        ) : null}
+      </div>
+      {open && data?.rows.length ? (
+        <>
+          <TxRows rows={data.rows} showCategory onOpen={onOpen} />
+          {n > data.rows.length && !more ? (
+            <button type="button" className="link-btn caption" onClick={() => setMore(true)}>
+              Afficher plus ({Math.min(n, 50) - data.rows.length} de plus)
+            </button>
+          ) : null}
+        </>
+      ) : null}
+    </section>
   );
 }

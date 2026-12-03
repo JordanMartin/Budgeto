@@ -665,3 +665,10 @@ button.an-mb-col:focus-visible { outline: 2px solid var(--focus); outline-offset
 .an-tile:hover .an-tile-zoom, .an-tile:focus-within .an-tile-zoom, .an-tile-zoom:focus-visible { opacity: 1; }
 .an-tile-zoom:hover { background: var(--surface-sunken); color: var(--brand); }
 @media (hover: none) { .an-tile-zoom { opacity: 1; } }
+
+/* Analyse : opérations trouvées par la recherche, en liste compacte */
+.an-matches { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.an-matches-head { display: flex; align-items: center; gap: var(--space-2); }
+.an-matches-toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); font-weight: 500; font-size: 14px; }
+.an-matches .link-btn.caption { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; }
+.an-matches .an-tx button { padding: 3px 4px; font-size: 13px; }
