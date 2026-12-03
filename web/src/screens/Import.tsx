@@ -9,15 +9,13 @@ import { TitulairesField } from './ComptesReglages';
 
 interface Preview {
   fichiers: {
-    name: string; format: string; banque: string; periodeMin: string | null; periodeMax: string | null; nouvelles: number; ignorees: number;
-    /** Le fichier ne dit pas à quel compte il appartient : accountId est le choix (ou la suggestion). */
-    compteAChoisir: boolean; accountId: number | null; ecartees: number;
+    name: string; format: string; periodeMin: string | null; periodeMax: string | null; nouvelles: number; ignorees: number;
     comptes: { numero: string; libelleCompte: string; accountId: number | null; nom: string | null }[];
     cartes: { numero: string; last4: string; cardId: number | null; nom: string | null }[];
     erreurs: { line: number; message: string }[];
   }[];
   total: { nouvelles: number; ignorees: number; periodeMin: string | null; periodeMax: string | null };
-  comptesInconnus: { numero: string; libelleCompte: string; fichier: string; institution: string }[];
+  comptesInconnus: { numero: string; libelleCompte: string; fichier: string }[];
   cartesInconnues: { numero: string; last4: string; libelleCompte: string; fichier: string; parentNumero: string | null; parentAccountId: number | null }[];
   pret: boolean;
 }
@@ -25,10 +23,7 @@ interface Batch {
   id: number; nom_fichier: string; importe_le: string; periode_min: string | null; periode_max: string | null; nb_nouvelles: number; nb_ignorees: number; statut: 'imported' | 'cancelled';
 }
 
-const FORMATS: Record<string, string> = { brut: 'Export brut', livret: 'Export brut (livret)', mixte: 'Mixte', vide: 'Vide', qonto: 'Export CSV' };
-const NEW_ACCOUNT = 'nouveau';
-
-type Upload = { name: string; content: string; accountId?: number | null };
+const FORMATS: Record<string, string> = { brut: 'Export brut', livret: 'Export brut (livret)', mixte: 'Mixte', vide: 'Vide' };
 const n = (x: number) => x.toLocaleString('fr-FR');
 
 async function readFiles(files: File[]) {
@@ -37,35 +32,20 @@ async function readFiles(files: File[]) {
 
 export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
   const history = useApi<Batch[]>('/api/imports');
-  const [files, setFiles] = useState<Upload[]>([]);
+  const [files, setFiles] = useState<{ name: string; content: string }[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [configuring, setConfiguring] = useState<
-    { kind: 'account'; item: Preview['comptesInconnus'][number]; forFile?: number } | { kind: 'card'; item: Preview['cartesInconnues'][number] } | null
-  >(null);
-  const importedAccounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif) ?? [];
-
-  const chooseAccount = (index: number, value: string) => {
-    const f = preview!.fichiers[index];
-    if (value === NEW_ACCOUNT)
-      return setConfiguring({ kind: 'account', item: { numero: '', libelleCompte: f.banque, fichier: f.name, institution: f.banque }, forFile: index });
-    const fs = files.map((x, i) => (i === index ? { ...x, accountId: value ? Number(value) : null } : x));
-    setFiles(fs);
-    analyse(fs);
-  };
+  const [configuring, setConfiguring] = useState<{ kind: 'account'; item: Preview['comptesInconnus'][number] } | { kind: 'card'; item: Preview['cartesInconnues'][number] } | null>(null);
   const [confirmCancel, setConfirmCancel] = useState<Batch | null>(null);
 
-  const analyse = async (fs: Upload[]) => {
+  const analyse = async (fs: { name: string; content: string }[]) => {
     setError(null);
     setDone(null);
     setBusy(true);
     try {
-      const p = await api<Preview>('/api/import/preview', { body: { files: fs } });
-      // Le compte proposé pour un fichier sans compte devient le choix envoyé à l'import.
-      setFiles(fs.map((f, i) => (p.fichiers[i]?.compteAChoisir && f.accountId == null ? { ...f, accountId: p.fichiers[i].accountId } : f)));
-      setPreview(p);
+      setPreview(await api<Preview>('/api/import/preview', { body: { files: fs } }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -106,20 +86,18 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
         : null
     : null;
   const unknownCount = preview ? preview.comptesInconnus.length + preview.cartesInconnues.length : 0;
-  const detected = preview
-    ? [...new Set(preview.fichiers.flatMap((f) => f.comptes.filter((c) => !f.compteAChoisir || c.nom).map((c) => c.nom ?? c.libelleCompte)))]
-    : [];
+  const detected = preview ? [...new Set(preview.fichiers.flatMap((f) => f.comptes.map((c) => c.nom ?? c.libelleCompte)))] : [];
 
   return (
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Import</h1>
-          <p className="page-sub">Déposez les exports CSV de votre banque (Boursorama, Qonto). Rien n’est enregistré avant validation.</p>
+          <p className="page-sub">Déposez les exports CSV de Boursorama. Rien n’est enregistré avant validation.</p>
         </div>
       </header>
 
-      <Dropzone onFiles={onFiles} title="Glissez vos exports CSV" hint="ou cliquez pour choisir · plusieurs fichiers acceptés · la banque est reconnue d’après le contenu" />
+      <Dropzone onFiles={onFiles} hint="ou cliquez pour choisir · plusieurs fichiers acceptés · export brut ou réenregistré par Excel" />
       {done ? <Alert tone="success" title="Import terminé">{done} Les règlements carte et transferts ont été rapprochés.</Alert> : null}
       {error ? <Alert tone="danger" title="Import impossible">{error}</Alert> : null}
 
@@ -138,37 +116,20 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
             <div className="bd-table-wrap">
               <table className="bd-table simple-table">
                 <thead>
-                  <tr><th>Fichier</th><th>Compte</th><th>Banque</th><th>Période</th><th className="bd-num">Nouvelles</th><th className="bd-num">Ignorées</th></tr>
+                  <tr><th>Fichier</th><th>Compte</th><th>Format</th><th>Période</th><th className="bd-num">Nouvelles</th><th className="bd-num">Ignorées</th></tr>
                 </thead>
                 <tbody>
-                  {preview.fichiers.map((f, index) => (
-                    <tr key={f.name + index}>
+                  {preview.fichiers.map((f) => (
+                    <tr key={f.name}>
                       <td>
                         <span className="bd-tx-raw">{f.name}</span>
                         {f.erreurs.length ? <span className="bd-tx-sub error-text">{f.erreurs.length} ligne{f.erreurs.length > 1 ? 's' : ''} illisible{f.erreurs.length > 1 ? 's' : ''}</span> : null}
-                        {f.ecartees ? <span className="bd-tx-sub">{n(f.ecartees)} en cours ou refusée{f.ecartees > 1 ? 's' : ''}, non importée{f.ecartees > 1 ? 's' : ''}</span> : null}
                       </td>
                       <td>
-                        {f.compteAChoisir ? (
-                          <select
-                            className="bd-input"
-                            aria-label={`Compte du fichier ${f.name}`}
-                            value={f.accountId ?? ''}
-                            onChange={(e) => chooseAccount(index, e.target.value)}
-                          >
-                            <option value="">Choisir le compte…</option>
-                            {importedAccounts.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}
-                            <option value={NEW_ACCOUNT}>Nouveau compte…</option>
-                          </select>
-                        ) : (
-                          f.comptes.map((c) => c.nom ?? `${c.libelleCompte} (inconnu)`).join(', ') || '—'
-                        )}
+                        {f.comptes.map((c) => c.nom ?? `${c.libelleCompte} (inconnu)`).join(', ') || '—'}
                         {f.cartes.length ? <span className="bd-tx-sub">+ cartes {f.cartes.map((c) => '… ' + c.last4).join(', ')}</span> : null}
                       </td>
-                      <td>
-                        <Badge>{f.format === 'vide' ? 'Vide' : f.banque}</Badge>
-                        {f.format !== 'vide' && FORMATS[f.format] ? <span className="bd-tx-sub">{FORMATS[f.format]}</span> : null}
-                      </td>
+                      <td><Badge>{FORMATS[f.format] ?? f.format}</Badge></td>
                       <td className="bd-tx-date">{f.periodeMin ? `${formatDate(f.periodeMin)} → ${formatDate(f.periodeMax)}` : '—'}</td>
                       <td className="bd-num"><span className="bd-amount">{n(f.nouvelles)}</span></td>
                       <td className="bd-num"><span className="bd-amount bd-amount-neutral">{n(f.ignorees)}</span></td>
@@ -180,16 +141,9 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
             {preview.fichiers.flatMap((f) => f.erreurs.slice(0, 3).map((e) => ({ f: f.name, ...e }))).map((e) => (
               <Alert key={e.f + e.line} tone="danger" title={`${e.f}, ligne ${e.line} ignorée`}>{e.message}</Alert>
             ))}
-            {preview.fichiers.map((f) =>
-              f.compteAChoisir && f.accountId === null && f.nouvelles > 0 ? (
-                <Alert key={'choix' + f.name} tone="info" title={`À quel compte appartient ${f.name} ?`}>
-                  Cet export {f.banque} ne précise pas le compte. Choisissez-le dans le tableau ; il sera proposé par défaut aux prochains imports.
-                </Alert>
-              ) : null,
-            )}
             {preview.comptesInconnus.map((c) => (
               <Alert key={c.numero} tone="info" title={`Nouveau compte détecté : ${c.libelleCompte}`}>
-                N° <span className="raw">{c.numero}</span> dans {c.fichier} ({c.institution}). Configurez-le avant d’importer.
+                N° <span className="raw">{c.numero}</span> dans {c.fichier}. Configurez-le avant d’importer.
               </Alert>
             ))}
             {preview.cartesInconnues.map((c) => (
@@ -245,11 +199,10 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
           target={configuring}
           meta={meta}
           onClose={() => setConfiguring(null)}
-          onSaved={async (id) => {
-            const forFile = configuring.kind === 'account' ? configuring.forFile : undefined;
+          onSaved={async () => {
             setConfiguring(null);
             refreshMeta();
-            await analyse(forFile === undefined ? files : files.map((x, i) => (i === forFile ? { ...x, accountId: id } : x)));
+            await analyse(files);
           }}
         />
       ) : null}
@@ -300,15 +253,13 @@ function ConfigureDialog({
   target: { kind: 'account'; item: Preview['comptesInconnus'][number] } | { kind: 'card'; item: Preview['cartesInconnues'][number] };
   meta: ScreenProps['meta'];
   onClose: () => void;
-  onSaved: (id: number) => void;
+  onSaved: () => void;
 }) {
   const isAccount = target.kind === 'account';
   const guessLivret = isAccount && /livret|ldd|lep|cel|pel/i.test(target.item.libelleCompte);
   const joint = isAccount && /joint/i.test(target.item.libelleCompte);
   const [nom, setNom] = useState(
-    isAccount
-      ? joint ? 'Compte joint' : guessLivret ? titleCase(target.item.libelleCompte) : target.item.numero ? 'Compte perso' : `Compte ${target.item.institution}`
-      : `Carte … ${target.item.last4}`,
+    isAccount ? (joint ? 'Compte joint' : guessLivret ? titleCase(target.item.libelleCompte) : 'Compte perso') : `Carte … ${target.item.last4}`,
   );
   const [type, setType] = useState(guessLivret ? 'livret' : 'courant');
   const foyer = foyerOf(meta);
@@ -324,20 +275,18 @@ function ConfigureDialog({
     setError(null);
     try {
       if (target.kind === 'account') {
-        const iban = /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(target.item.numero) ? target.item.numero : null;
-        const r = await api<{ id: number }>('/api/accounts', {
+        await api('/api/accounts', {
           body: {
-            nature: 'imported', nom, type, numero: target.item.numero || null, iban, libelle_compte: target.item.libelleCompte, institution: target.item.institution,
+            nature: 'imported', nom, type, numero: target.item.numero, libelle_compte: target.item.libelleCompte, institution: 'BoursoBank',
             groupe_360: type === 'livret' ? 'epargne' : 'courant', titulaires,
           },
         });
-        onSaved(r.id);
       } else {
-        const r = await api<{ id: number }>('/api/cards', {
+        await api('/api/cards', {
           body: { numero_masque: target.item.numero, nom, account_id: Number(accountId), mode, date_effet: dateEffet || '1900-01-01', libelle_compte: target.item.libelleCompte },
         });
-        onSaved(r.id);
       }
+      onSaved();
     } catch (e) {
       setError((e as Error).message);
     }
@@ -349,7 +298,7 @@ function ConfigureDialog({
       <div className="dialog" role="dialog" aria-label="Configurer">
         <Panel
           title={isAccount ? `Configurer le compte ${target.item.libelleCompte}` : `Configurer la carte … ${target.item.last4}`}
-          subtitle={target.item.numero ? <span className="raw">{target.item.numero}</span> : target.kind === 'account' ? `Pour ${target.item.fichier}` : null}
+          subtitle={<span className="raw">{target.item.numero}</span>}
         >
           <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
             <Field label="Nom" value={nom} onChange={(e) => setNom(e.target.value)} />

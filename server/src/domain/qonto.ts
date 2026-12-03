@@ -1,218 +1,275 @@
 /**
- * Parseur des exports CSV de transactions Qonto (« Exporter » depuis la liste des transactions).
+ * Synchronisation des comptes Qonto par leur API (« Business API », clé API du client).
  *
- * Qonto exporte en anglais ou en français selon la langue du compte, avec des colonnes qu'on
- * peut choisir (export personnalisé) : les colonnes sont donc repérées par leur en-tête, jamais
- * par leur position. Séparateur `,` ou `;` (détecté sur l'en-tête), dates JJ-MM-AAAA ou
- * JJ/MM/AAAA avec heure, ou ISO ; montants signés à point ou virgule décimale.
+ * Doc : https://docs.qonto.com — authentification `Authorization: {identifiant}:{clé secrète}`,
+ * GET /v2/organization (comptes et soldes), GET /v2/transactions (opérations réglées, paginées).
  *
- * Tout ce qui est propre à Qonto s'arrête ici : chaque ligne devient une CsvRow ordinaire,
- * avec un libellé brut aux préfixes usuels (CARTE, PRLV, VIR, CHQ, FRAIS) dérivés du moyen
- * de paiement, pour que règles et rapprochements la traitent comme n'importe quelle opération.
+ * Tout ce qui est propre à Qonto s'arrête ici : chaque opération devient une CsvRow ordinaire
+ * (libellé brut aux préfixes usuels CARTE, PRLV, VIR…, solde après opération, identifiant
+ * Qonto pour le dédoublonnage), puis suit le même chemin qu'un import de fichier.
  */
-import { checkDateIso, logicalLines, nullIfEmpty, splitLine, type CsvRow, type ParseResult } from './csv.js';
+import type { DB } from '../db.js';
+import type { CsvRow } from './csv.js';
+import { commitSources, previewSources, type ImportPreview, type ImportSource } from './importer.js';
 
-/** Minuscules, sans accents ni espaces superflus, apostrophes unifiées. */
-export function normHeader(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[’`]/g, "'")
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
+export const QONTO_API = 'https://thirdparty.qonto.com';
+const BANQUE = 'Qonto';
+const FORMAT = 'qonto-api';
+/** Marge de recouvrement d'une synchronisation à la suivante (opérations réglées en retard). */
+const OVERLAP_DAYS = 10;
+
+export interface QontoBankAccount {
+  id: string;
+  slug?: string;
+  iban: string;
+  name: string;
+  currency: string;
+  balance_cents: number;
+  status?: 'active' | 'closed';
+  is_external_account?: boolean;
+  updated_at?: string;
 }
 
-type Col =
-  | 'statut' | 'dateOp' | 'dateOpLocal' | 'dateReglement' | 'dateReglementLocal' | 'montant' | 'debit' | 'credit' | 'sens'
-  | 'devise' | 'contrepartie' | 'moyen' | 'categorie' | 'note' | 'reference' | 'id' | 'iban' | 'nomCompte';
-
-/** En-têtes reconnus (normalisés), anglais puis français. Le premier qui correspond l'emporte. */
-const COLUMNS: { col: Col; test: (h: string) => boolean }[] = [
-  { col: 'statut', test: (h) => h === 'status' || h === 'statut' },
-  { col: 'dateReglementLocal', test: (h) => /^(settlement date|date de (la )?valeur|date de reglement)/.test(h) && h.includes('local') },
-  { col: 'dateReglement', test: (h) => /^(settlement date|date de (la )?valeur|date de reglement)/.test(h) },
-  { col: 'dateOpLocal', test: (h) => /^(operation date|date de l'operation|date d'operation|date de la transaction)/.test(h) && h.includes('local') },
-  { col: 'dateOp', test: (h) => /^(operation date|date de l'operation|date d'operation|date de la transaction|date)( \(utc\))?$/.test(h) },
-  {
-    col: 'montant',
-    test: (h) => /^(total amount|montant total|amount|montant)\b/.test(h) && !/local|excl|\(ht\)|hors tax/.test(h) && !/^montant (total )?(de |de la )?tva/.test(h),
-  },
-  { col: 'debit', test: (h) => h === 'debit' || h === 'debit (eur)' },
-  { col: 'credit', test: (h) => h === 'credit' || h === 'credit (eur)' },
-  { col: 'sens', test: (h) => h === 'side' || h === 'sens' || h === 'debit/credit' },
-  { col: 'devise', test: (h) => h === 'currency' || h === 'devise' },
-  { col: 'contrepartie', test: (h) => /^(counterparty name|nom de la contrepartie|counterparty|contrepartie|label|libelle)$/.test(h) },
-  { col: 'moyen', test: (h) => /^(payment method|moyen de paiement|methode de paiement|mode de paiement|type d'operation|operation type)$/.test(h) },
-  { col: 'categorie', test: (h) => /^(category|categorie)$/.test(h) },
-  { col: 'note', test: (h) => /^(note|internal note|note interne|commentaire)$/.test(h) },
-  { col: 'reference', test: (h) => /^(reference|reference\/message|message|motif)$/.test(h) },
-  { col: 'id', test: (h) => /^(transaction id|id de (la )?transaction|identifiant de (la )?transaction|id)$/.test(h) },
-  { col: 'iban', test: (h) => /\biban\b/.test(h) && !/counterparty|contrepartie|beneficiaire|emetteur/.test(h) },
-  { col: 'nomCompte', test: (h) => /^(account name|nom du compte|account|compte|bank account|compte bancaire)$/.test(h) },
-];
-
-function mapHeader(cells: string[]): Partial<Record<Col, number>> {
-  const map: Partial<Record<Col, number>> = {};
-  cells.forEach((raw, i) => {
-    const h = normHeader(raw);
-    const hit = COLUMNS.find((c) => map[c.col] === undefined && c.test(h));
-    if (hit) map[hit.col] = i;
-  });
-  return map;
+export interface QontoTransaction {
+  id: string;
+  amount_cents: number;
+  settled_balance_cents?: number | null;
+  side: 'credit' | 'debit';
+  operation_type: string;
+  currency: string;
+  label: string | null;
+  clean_counterparty_name?: string | null;
+  settled_at: string | null;
+  emitted_at: string | null;
+  status: string;
+  note?: string | null;
+  reference?: string | null;
+  category?: string | null;
+  cashflow_category?: { id?: string; name?: string } | null;
 }
 
-/** Séparateur de l'en-tête : celui qui découpe le plus de cellules. */
-function detectSeparator(header: string): string {
-  const count = (sep: string) => splitLine(header, sep).cells.length;
-  return count(';') >= count(',') ? ';' : ',';
-}
+export type Fetcher = (url: string, init: { headers: Record<string, string> }) => Promise<{ ok: boolean; status: number; json(): Promise<any>; text(): Promise<string> }>;
 
-/** L'en-tête ressemble-t-il à un export Qonto ? (statut + contrepartie + montant total) */
-export function looksLikeQonto(content: string): boolean {
-  const first = content.replace(/^﻿/, '').split(/\r?\n/, 1)[0] ?? '';
-  const h = mapHeader(splitLine(first, detectSeparator(first)).cells);
-  return h.statut !== undefined && h.contrepartie !== undefined && (h.montant !== undefined || h.debit !== undefined);
-}
-
-/** "12.50", "-1,234.56", "1 234,56", "-29,9 €" → centimes. */
-export function parseAmountAny(input: string): number {
-  let s = input.replace(/[\s  €]|EUR/gi, '').replace(/^\+/, '');
-  if (s === '') throw new Error('Montant vide');
-  const lastComma = s.lastIndexOf(',');
-  const lastDot = s.lastIndexOf('.');
-  if (lastComma >= 0 && lastDot >= 0) {
-    // Le dernier séparateur est le séparateur décimal, l'autre sert aux milliers.
-    s = lastComma > lastDot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
-  } else if (lastComma >= 0) {
-    s = /,\d{1,2}$/.test(s) && s.indexOf(',') === lastComma ? s.replace(',', '.') : s.replace(/,/g, '');
+export class QontoError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
   }
-  if (!/^-?\d+(\.\d+)?$/.test(s)) throw new Error(`Montant illisible : « ${input} »`);
-  return Math.round(Number(s) * 100);
 }
 
-/** "31-01-2026 09:30:00", "31/01/2026", "2026-01-31T09:30:00.000Z", "2026-01-31 09:30" → "2026-01-31". */
-export function parseDateAny(input: string): string {
-  const s = input.trim();
-  let m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b/.exec(s);
-  if (m) return checkDateIso(`${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, input);
-  m = /^(\d{4})-(\d{2})-(\d{2})(?![\d])/.exec(s);
-  if (m) return checkDateIso(`${m[1]}-${m[2]}-${m[3]}`, input);
-  throw new Error(`Date illisible : « ${input} »`);
+// ---------------------------------------------------------------------------
+// Identifiants (table setting ; les variables d'environnement l'emportent)
+// ---------------------------------------------------------------------------
+
+export interface QontoCredentials {
+  login: string;
+  secret: string;
 }
 
-/** Statuts d'opérations pas (ou plus) comptabilisées : en cours, refusées, annulées. */
-const SKIPPED_STATUS = /pending|processing|en cours|en attente|declin|refus|revers|revert|annul|cancel|rejet|reject|failed|echou/;
-
-/** Préfixe de libellé selon le moyen de paiement (valeurs anglaises de Qonto ou libellés français). */
-function prefixOf(moyen: string): string {
-  const m = normHeader(moyen);
-  if (!m) return '';
-  if (/card|carte/.test(m)) return 'CARTE';
-  if (/direct.?debit|prelevement/.test(m)) return 'PRLV';
-  if (/transfer|virement/.test(m)) return 'VIR';
-  if (/check|cheque/.test(m)) return 'CHQ';
-  if (/withdraw|retrait/.test(m)) return 'RETRAIT';
-  if (/fee|frais|subscription|abonnement/.test(m)) return 'FRAIS';
-  return '';
+export function qontoCredentials(db: DB, env = process.env): (QontoCredentials & { source: 'env' | 'config' }) | null {
+  if (env.QONTO_LOGIN && env.QONTO_SECRET_KEY) return { login: env.QONTO_LOGIN, secret: env.QONTO_SECRET_KEY, source: 'env' };
+  const get = db.prepare('SELECT value FROM setting WHERE key = ?').pluck();
+  const login = get.get('qonto_login') as string | undefined;
+  const secret = get.get('qonto_secret') as string | undefined;
+  return login && secret ? { login, secret, source: 'config' } : null;
 }
 
-/** Catégorie du fichier : "restaurant_and_bar" → "Restaurant and bar" ; « autre » ou vide → aucune. */
-function categoryOf(raw: string | undefined): string | null {
-  const t = nullIfEmpty(raw);
-  if (!t) return null;
-  if (/^(other|others|autre|autres|other_expense|other_income|uncategorized|non categorise|non cat[ée]goris[ée]e?)$/i.test(normHeader(t).replace(/ /g, '_')) || /^non cat/i.test(normHeader(t)))
-    return null;
-  if (/^[a-z0-9_]+$/.test(t)) {
-    const words = t.replace(/_/g, ' ');
-    return words.charAt(0).toUpperCase() + words.slice(1);
-  }
-  return t;
-}
-
-export function parseQontoCsv(content: string): ParseResult {
-  const text = content.replace(/^﻿/, '');
-  const rows: CsvRow[] = [];
-  const errors: ParseResult['errors'] = [];
-  let ecartees = 0;
-  const lines = logicalLines(text);
-  const headerIdx = lines.findIndex((l) => l.text.trim() !== '');
-  if (headerIdx < 0) return { rows, errors, format: 'vide', ecartees };
-  const sep = detectSeparator(lines[headerIdx].text);
-  const h = mapHeader(splitLine(lines[headerIdx].text, sep).cells);
-  if (h.montant === undefined && h.debit === undefined) {
-    errors.push({ line: lines[headerIdx].line, message: 'Colonne de montant introuvable dans l’en-tête' });
-    return { rows, errors, format: 'qonto', ecartees };
-  }
-  const dateCols = [h.dateReglementLocal, h.dateReglement, h.dateOpLocal, h.dateOp];
-  if (dateCols.every((c) => c === undefined)) {
-    errors.push({ line: lines[headerIdx].line, message: 'Colonne de date introuvable dans l’en-tête' });
-    return { rows, errors, format: 'qonto', ecartees };
-  }
-
-  for (const { text: raw, line } of lines.slice(headerIdx + 1)) {
-    if (raw.replace(new RegExp(`[${sep}\\s"]`, 'g'), '') === '') continue;
-    const c = splitLine(raw, sep).cells.map((x) => x.trim());
-    const get = (col: Col) => (h[col] === undefined ? '' : (c[h[col]!] ?? ''));
-    try {
-      if (SKIPPED_STATUS.test(normHeader(get('statut')))) {
-        ecartees++;
-        continue;
-      }
-      const devise = get('devise');
-      if (devise && !/^(eur|€)$/i.test(devise)) throw new Error(`Devise non prise en charge : ${devise}`);
-      const reglement = get('dateReglementLocal') || get('dateReglement');
-      const operation = get('dateOpLocal') || get('dateOp');
-      if (!reglement && !operation) throw new Error('Date manquante');
-      const dateValeur = reglement ? parseDateAny(reglement) : null;
-      const dateOperation = operation ? parseDateAny(operation) : null;
-      const dateOp = dateValeur ?? dateOperation!;
-
-      let montant: number;
-      if (h.montant !== undefined && get('montant') !== '') {
-        montant = parseAmountAny(get('montant'));
-        const sens = normHeader(get('sens'));
-        if (/^(debit|sortie|out)/.test(sens)) montant = -Math.abs(montant);
-        else if (/^(credit|entree|in)/.test(sens)) montant = Math.abs(montant);
-      } else {
-        const debit = get('debit') ? Math.abs(parseAmountAny(get('debit'))) : 0;
-        const credit = get('credit') ? Math.abs(parseAmountAny(get('credit'))) : 0;
-        montant = credit - debit;
-      }
-      if (montant === 0) {
-        ecartees++;
-        continue;
-      }
-
-      const contrepartie = get('contrepartie').replace(/\s+/g, ' ');
-      const reference = get('reference').replace(/\s+/g, ' ');
-      const prefix = prefixOf(get('moyen'));
-      const libelle = [prefix, contrepartie, reference && reference !== contrepartie ? reference : ''].filter(Boolean).join(' ') || '(sans libellé)';
-      const iban = get('iban').replace(/\s/g, '').toUpperCase();
-      const nomCompte = get('nomCompte');
-      rows.push({
-        line,
-        dateOp,
-        dateValeur,
-        libelle,
-        libelleSuggere: contrepartie || null,
-        categorie: categoryOf(get('categorie')),
-        categorieParente: null,
-        montant,
-        commentaire: nullIfEmpty(get('note')),
-        numero: iban || nomCompte,
-        libelleCompte: nomCompte || (iban ? `Qonto ${iban.slice(-4)}` : 'Qonto'),
-        solde: null,
-        pointage: null,
-        isCard: false,
-        last4: null,
-        // Date du paiement quand il est réglé plus tard (paiement carte) : elle porte le budget.
-        dateAchat: dateOperation && dateValeur && dateOperation !== dateValeur ? dateOperation : null,
-        idExterne: nullIfEmpty(get('id')),
-      });
-    } catch (e) {
-      errors.push({ line, message: (e as Error).message });
+export function saveQontoCredentials(db: DB, c: QontoCredentials | null): void {
+  const set = db.prepare('INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
+  db.transaction(() => {
+    if (!c) db.prepare("DELETE FROM setting WHERE key IN ('qonto_login', 'qonto_secret')").run();
+    else {
+      set.run('qonto_login', c.login.trim());
+      set.run('qonto_secret', c.secret.trim());
     }
+  })();
+}
+
+// ---------------------------------------------------------------------------
+// Client
+// ---------------------------------------------------------------------------
+
+async function call(fetcher: Fetcher, creds: QontoCredentials, path: string, params: [string, string][] = []): Promise<any> {
+  const url = new URL(path, QONTO_API);
+  for (const [k, v] of params) url.searchParams.append(k, v);
+  let res;
+  try {
+    res = await fetcher(url.toString(), { headers: { Authorization: `${creds.login}:${creds.secret}`, Accept: 'application/json' } });
+  } catch (e) {
+    throw new QontoError(`Qonto injoignable : ${(e as Error).message}`);
   }
-  return { rows, errors, format: rows.length || errors.length ? 'qonto' : 'vide', ecartees };
+  if (res.status === 401 || res.status === 403) throw new QontoError('Identifiant ou clé secrète Qonto refusés.', res.status);
+  if (res.status === 429) throw new QontoError('Trop de requêtes vers Qonto : réessayez dans quelques minutes.', 429);
+  if (!res.ok) throw new QontoError(`Qonto a répondu ${res.status} : ${(await res.text()).slice(0, 200)}`, res.status);
+  return res.json();
+}
+
+export async function fetchBankAccounts(fetcher: Fetcher, creds: QontoCredentials): Promise<QontoBankAccount[]> {
+  const body = await call(fetcher, creds, '/v2/organization');
+  const accounts = (body?.organization?.bank_accounts ?? []) as QontoBankAccount[];
+  return accounts.filter((a) => !a.is_external_account && a.status !== 'closed');
+}
+
+/**
+ * Opérations réglées d'un compte, de la plus ancienne à la plus récente. L'API refuse d'aller
+ * au-delà de 10 000 résultats par recherche : on repart alors de la dernière date de règlement lue.
+ */
+export async function fetchTransactions(fetcher: Fetcher, creds: QontoCredentials, accountId: string, settledFrom: string | null): Promise<QontoTransaction[]> {
+  const out = new Map<string, QontoTransaction>();
+  let from = settledFrom;
+  for (;;) {
+    let last: string | null = null;
+    let page = 1;
+    let more = false;
+    for (;;) {
+      const params: [string, string][] = [
+        ['bank_account_id', accountId],
+        ['status[]', 'completed'],
+        ['sort_by', 'settled_at:asc'],
+        ['per_page', '100'],
+        ['page', String(page)],
+      ];
+      if (from) params.push(['settled_at_from', from]);
+      const body = await call(fetcher, creds, '/v2/transactions', params);
+      const list = (body?.transactions ?? []) as QontoTransaction[];
+      for (const t of list) {
+        out.set(t.id, t);
+        if (t.settled_at) last = t.settled_at;
+      }
+      const next = body?.meta?.next_page as number | null | undefined;
+      if (!next || list.length === 0) break;
+      if (next * 100 > 10_000) {
+        more = true;
+        break;
+      }
+      page = next;
+    }
+    if (!more || !last || last === from) break;
+    from = last;
+  }
+  return [...out.values()].sort((a, b) => (a.settled_at ?? '').localeCompare(b.settled_at ?? ''));
+}
+
+// ---------------------------------------------------------------------------
+// Conversion en lignes d'import
+// ---------------------------------------------------------------------------
+
+/** Date du jour (AAAA-MM-JJ) d'un instant, dans le fuseau du foyer. */
+export function localDate(iso: string, timeZone = process.env.TZ || 'Europe/Paris'): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+}
+
+const PREFIXES: Record<string, string> = {
+  card: 'CARTE',
+  direct_debit: 'PRLV',
+  direct_debit_hold: 'PRLV',
+  direct_debit_collection: 'PRLV',
+  transfer: 'VIR',
+  income: 'VIR',
+  swift_income: 'VIR',
+  recall: 'VIR',
+  cheque: 'CHQ',
+  qonto_fee: 'FRAIS',
+};
+
+function categoryOf(t: QontoTransaction): string | null {
+  const named = t.cashflow_category?.name?.trim();
+  if (named) return named;
+  const slug = t.category?.trim();
+  if (!slug || /^(other|other_expense|other_income|uncategorized)$/i.test(slug)) return null;
+  const words = slug.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Opérations d'un compte Qonto → lignes d'import. Le solde n'est gardé que sur la dernière opération de chaque jour. */
+export function toRows(account: QontoBankAccount, txs: QontoTransaction[], timeZone?: string): CsvRow[] {
+  const settled = txs.filter((t) => t.status === 'completed' && t.settled_at && t.amount_cents !== 0);
+  const rows = settled.map((t, i): CsvRow => {
+    if (t.currency && t.currency !== 'EUR') throw new QontoError(`Devise non prise en charge : ${t.currency}`);
+    const dateOp = localDate(t.settled_at!, timeZone);
+    const emitted = t.emitted_at ? localDate(t.emitted_at, timeZone) : null;
+    const contrepartie = (t.clean_counterparty_name || t.label || '').replace(/\s+/g, ' ').trim();
+    const brut = (t.label || contrepartie).replace(/\s+/g, ' ').trim();
+    const reference = (t.reference ?? '').replace(/\s+/g, ' ').trim();
+    const prefix = PREFIXES[t.operation_type] ?? '';
+    return {
+      line: i + 1,
+      dateOp,
+      dateValeur: dateOp,
+      libelle: [prefix, brut, reference && reference !== brut ? reference : ''].filter(Boolean).join(' ') || '(sans libellé)',
+      libelleSuggere: contrepartie || null,
+      categorie: categoryOf(t),
+      categorieParente: null,
+      montant: t.side === 'debit' ? -Math.abs(t.amount_cents) : Math.abs(t.amount_cents),
+      commentaire: t.note?.trim() || null,
+      numero: account.iban.replace(/\s/g, '').toUpperCase(),
+      libelleCompte: account.name,
+      solde: null,
+      pointage: null,
+      isCard: false,
+      last4: null,
+      // Date du paiement quand il est réglé plus tard (paiement carte) : elle porte le budget.
+      dateAchat: emitted && emitted !== dateOp ? emitted : null,
+      idExterne: `qonto:${t.id}`,
+    };
+  });
+  // Solde de fin de journée : celui de la dernière opération réglée du jour (tri par date de règlement).
+  const lastOfDay = new Map<string, number>();
+  rows.forEach((r, i) => lastOfDay.set(r.dateOp, i));
+  for (const i of lastOfDay.values()) {
+    const s = settled[i].settled_balance_cents;
+    if (typeof s === 'number') rows[i].solde = s;
+  }
+  return rows;
+}
+
+// ---------------------------------------------------------------------------
+// Synchronisation
+// ---------------------------------------------------------------------------
+
+export interface QontoSync {
+  sources: ImportSource[];
+  comptes: { iban: string; nom: string; solde: number }[];
+}
+
+/** Lit les comptes et les opérations depuis la dernière synchronisation (moins une marge), ou tout l'historique. */
+export async function fetchQonto(db: DB, fetcher: Fetcher = fetch as unknown as Fetcher, creds = qontoCredentials(db)): Promise<QontoSync> {
+  if (!creds) throw new QontoError('Qonto n’est pas connecté : renseignez l’identifiant et la clé secrète.');
+  const accounts = await fetchBankAccounts(fetcher, creds);
+  const lastDate = db.prepare(
+    `SELECT MAX(t.date_op) FROM "transaction" t JOIN import_batch b ON b.id = t.import_batch_id
+     JOIN account a ON a.id = t.account_id
+     WHERE b.format = ? AND b.statut = 'imported' AND (a.numero = @n OR UPPER(REPLACE(a.iban, ' ', '')) = @n)`,
+  ).pluck();
+  const sources: ImportSource[] = [];
+  for (const a of accounts) {
+    const iban = a.iban.replace(/\s/g, '').toUpperCase();
+    const last = lastDate.get(FORMAT, { n: iban }) as string | null;
+    const from = last ? new Date(Date.parse(last + 'T00:00:00Z') - OVERLAP_DAYS * 86_400_000).toISOString() : null;
+    const txs = await fetchTransactions(fetcher, creds, a.id, from);
+    sources.push({ name: `Qonto · ${a.name}`, banque: BANQUE, parsed: { rows: toRows(a, txs), errors: [], format: FORMAT } });
+  }
+  return { sources, comptes: accounts.map((a) => ({ iban: a.iban.replace(/\s/g, '').toUpperCase(), nom: a.name, solde: a.balance_cents })) };
+}
+
+export async function previewQonto(db: DB, fetcher?: Fetcher): Promise<ImportPreview> {
+  return previewSources(db, (await fetchQonto(db, fetcher)).sources);
+}
+
+/** Importe les nouvelles opérations, puis enregistre le solde actuel de chaque compte. */
+export async function syncQonto(db: DB, fetcher?: Fetcher, today = localDate(new Date().toISOString())) {
+  const { sources, comptes } = await fetchQonto(db, fetcher);
+  // Une synchronisation sans nouveauté sur un compte n'ajoute pas de ligne à l'historique des imports.
+  const preview = previewSources(db, sources);
+  if (!preview.pret) throw new QontoError('Des comptes Qonto ne sont pas encore configurés dans Budgeto.', 409);
+  const kept = sources.filter((_, i) => preview.fichiers[i].nouvelles > 0);
+  const result = kept.length ? commitSources(db, kept) : { batches: [] as number[], preview };
+  const batchOf = new Map(kept.map((s, i) => [s, result.batches[i]]));
+  const byIban = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
+  const snap = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id) VALUES (?, ?, ?, 'csv', ?)
+    ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`);
+  comptes.forEach((c, i) => {
+    const id = byIban.get({ n: c.iban }) as number | undefined;
+    if (id) snap.run(id, today, c.solde, batchOf.get(sources[i]) ?? null);
+  });
+  return { batches: result.batches, preview, nouvelles: preview.total.nouvelles };
 }

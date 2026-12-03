@@ -1,152 +1,120 @@
 import { describe, expect, it } from 'vitest';
-import { looksLikeQonto, parseAmountAny, parseDateAny, parseQontoCsv } from '../src/domain/qonto.js';
-import { detectFormat } from '../src/domain/formats.js';
-import { commitImport, previewImport } from '../src/domain/importer.js';
-import { listTransactions } from '../src/domain/queries.js';
-import { createAccount, csvBrut, memoryDb } from './helpers.js';
+import { fetchTransactions, localDate, previewQonto, qontoCredentials, saveQontoCredentials, syncQonto, toRows, type Fetcher, type QontoTransaction } from '../src/domain/qonto.js';
+import { cancelImport } from '../src/domain/importer.js';
+import { accounts360, anomalies } from '../src/domain/queries.js';
+import { createAccount, memoryDb } from './helpers.js';
 
-/** Export complet Qonto en anglais (séparateur virgule), tel que décrit par l'aide Qonto. */
-const EN = [
-  'Status,Settlement date (UTC),Operation date (UTC),Total amount (incl. VAT),Currency,Counterparty name,Payment method,Initiator,Team,Category,Note,Reference,Attachment,Transaction ID',
-  'settled,02-12-2026 08:14:02,30-11-2026 19:42:10,-42.90,EUR,Carrefour Market,card,Sam Doe,,groceries,,,,tx-0001',
-  'settled,01-12-2026 09:00:00,01-12-2026 09:00:00,"2,500.00",EUR,ACME SAS,transfer,,,,Salaire novembre,SALAIRE NOV,,tx-0002',
-  'settled,03-12-2026 06:00:00,03-12-2026 06:00:00,-61.20,EUR,EDF,direct_debit,,,utility,,FACTURE 123,,tx-0003',
-  'processing,,03-12-2026 12:00:00,-15.00,EUR,Uber,card,Sam Doe,,transport,,,,tx-0004',
-  'declined,,02-12-2026 12:00:00,-99.00,EUR,Boutique,card,Sam Doe,,other_expense,,,,tx-0005',
-  'settled,04-12-2026 10:00:00,04-12-2026 10:00:00,-9.00,EUR,Qonto,subscription_fees,,,fees,,,,tx-0006',
-].join('\n');
+const IBAN = 'FR7616958000010000000000001';
+const ACCOUNT = { id: 'acc-1', slug: 'acme-bank-account-1', iban: 'FR76 1695 8000 0100 0000 0000 001', name: 'Compte principal', currency: 'EUR', balance_cents: 512345, status: 'active' as const };
 
-/** Même chose en français (point-virgule, virgule décimale), avec un IBAN de compte. */
-const FR = [
-  "﻿Statut;Date de la valeur (UTC);Date de l'opération (UTC);Montant total (TTC);Devise;Nom de la contrepartie;Moyen de paiement;Catégorie;Note;Référence;ID de la transaction;IBAN;Nom du compte",
-  'Exécuté;02/12/2026 08:14;30/11/2026 19:42;-42,90;EUR;Carrefour Market;Carte;Courses;;;tx-0001;FR76 1695 8000 0100 0000 0000 001;Compte principal',
-  'Exécuté;01/12/2026 09:00;01/12/2026 09:00;2 500,00;EUR;ACME SAS;Virement;;;SALAIRE NOV;tx-0002;FR76 1695 8000 0100 0000 0000 001;Compte principal',
-  'En cours;;03/12/2026 12:00;-15,00;EUR;Uber;Carte;Transport;;;tx-0004;FR76 1695 8000 0100 0000 0000 001;Compte principal',
-].join('\r\n');
+const tx = (id: string, o: Partial<QontoTransaction>): QontoTransaction => ({
+  id, amount_cents: 1000, settled_balance_cents: null, side: 'debit', operation_type: 'card', currency: 'EUR', label: 'X', clean_counterparty_name: null,
+  settled_at: '2026-12-02T08:00:00.000Z', emitted_at: '2026-12-02T08:00:00.000Z', status: 'completed', note: null, reference: null, category: null, ...o,
+});
 
-describe('lecture des exports Qonto', () => {
-  it('reconnaît le format sur l’en-tête, pas sur le nom', () => {
-    expect(looksLikeQonto(EN)).toBe(true);
-    expect(looksLikeQonto(FR)).toBe(true);
-    expect(detectFormat(EN).id).toBe('qonto');
-    expect(detectFormat(csvBrut([{ op: '2026-12-01', lib: 'VIR X', amount: 100, num: '1', compte: 'x' }])).id).toBe('boursorama');
+const TXS: QontoTransaction[] = [
+  tx('t1', { amount_cents: 250000, side: 'credit', operation_type: 'income', label: 'ACME SAS', reference: 'SALAIRE NOV', settled_at: '2026-12-01T09:00:00.000Z', emitted_at: '2026-12-01T09:00:00.000Z', settled_balance_cents: 520000 }),
+  tx('t2', { amount_cents: 4290, label: 'CARREFOUR MARKET 1234', clean_counterparty_name: 'Carrefour Market', settled_at: '2026-12-02T07:00:00.000Z', emitted_at: '2026-11-30T18:42:00.000Z', settled_balance_cents: 515710, cashflow_category: { name: 'Courses' } }),
+  tx('t3', { amount_cents: 6120, operation_type: 'direct_debit', label: 'EDF', reference: 'FACTURE 123', settled_at: '2026-12-02T10:00:00.000Z', emitted_at: '2026-12-02T10:00:00.000Z', settled_balance_cents: 509590, category: 'utility' }),
+  tx('t4', { amount_cents: 900, operation_type: 'qonto_fee', label: 'Qonto', settled_at: '2026-12-02T23:30:00.000Z', emitted_at: '2026-12-02T23:30:00.000Z', settled_balance_cents: 508690, category: 'other_expense' }),
+];
+
+/** Faux serveur Qonto : vérifie l'en-tête d'authentification, pagine par 2. */
+function fakeQonto(txs: QontoTransaction[], calls: string[] = []): Fetcher {
+  return async (url, init) => {
+    calls.push(url);
+    const u = new URL(url);
+    const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+    if (init.headers.Authorization !== 'acme-1234:s3cret') return json({ errors: [] }, 401);
+    // Solde du compte : celui de la dernière opération réglée.
+    const balance = [...txs].sort((a, b) => a.settled_at!.localeCompare(b.settled_at!)).at(-1)?.settled_balance_cents ?? 0;
+    if (u.pathname === '/v2/organization') return json({ organization: { slug: 'acme', bank_accounts: [{ ...ACCOUNT, balance_cents: balance }] } });
+    if (u.pathname === '/v2/transactions') {
+      expect(u.searchParams.get('bank_account_id')).toBe('acc-1');
+      expect(u.searchParams.getAll('status[]')).toEqual(['completed']);
+      const from = u.searchParams.get('settled_at_from');
+      const list = txs.filter((t) => !from || t.settled_at! >= from).sort((a, b) => a.settled_at!.localeCompare(b.settled_at!));
+      const page = Number(u.searchParams.get('page') ?? 1);
+      const total = Math.max(1, Math.ceil(list.length / 2));
+      return json({ transactions: list.slice((page - 1) * 2, page * 2), meta: { current_page: page, next_page: page < total ? page + 1 : null, total_pages: total, per_page: 2 } });
+    }
+    return json({}, 404);
+  };
+}
+
+describe('conversion des opérations Qonto', () => {
+  it('date du jour dans le fuseau du foyer', () => {
+    expect(localDate('2026-12-02T23:30:00.000Z', 'Europe/Paris')).toBe('2026-12-03');
+    expect(localDate('2026-12-02T22:30:00.000Z', 'Europe/Paris')).toBe('2026-12-02');
   });
 
-  it('lit montants et dates dans leurs variantes', () => {
-    expect(parseAmountAny('-42.90')).toBe(-4290);
-    expect(parseAmountAny('2,500.00')).toBe(250000);
-    expect(parseAmountAny('2 500,00')).toBe(250000);
-    expect(parseAmountAny('-1.234,5')).toBe(-123450);
-    expect(parseAmountAny('-29,9 €')).toBe(-2990);
-    expect(parseAmountAny('12')).toBe(1200);
-    expect(() => parseAmountAny('abc')).toThrow();
-    expect(parseDateAny('30-11-2026 19:42:10')).toBe('2026-11-30');
-    expect(parseDateAny('30/11/2026')).toBe('2026-11-30');
-    expect(parseDateAny('2026-11-30T19:42:10.000Z')).toBe('2026-11-30');
-    expect(() => parseDateAny('31-02-2026')).toThrow();
+  it('donne des lignes ordinaires : signe, libellé, catégorie, date d’achat, solde de fin de journée', () => {
+    const rows = toRows(ACCOUNT, TXS, 'Europe/Paris');
+    expect(rows.map((r) => [r.dateOp, r.montant, r.libelle])).toEqual([
+      ['2026-12-01', 250000, 'VIR ACME SAS SALAIRE NOV'],
+      ['2026-12-02', -4290, 'CARTE CARREFOUR MARKET 1234'],
+      ['2026-12-02', -6120, 'PRLV EDF FACTURE 123'],
+      ['2026-12-03', -900, 'FRAIS Qonto'],
+    ]);
+    expect(rows[1]).toMatchObject({ libelleSuggere: 'Carrefour Market', categorie: 'Courses', dateAchat: '2026-11-30', numero: IBAN, libelleCompte: 'Compte principal', idExterne: 'qonto:t2', isCard: false });
+    expect(rows[2].categorie).toBe('Utility');
+    expect(rows[3].categorie).toBeNull();
+    // Le solde n'est gardé que sur la dernière opération de la journée.
+    expect(rows.map((r) => r.solde)).toEqual([520000, null, 509590, 508690]);
   });
 
-  it('écarte les opérations en cours ou refusées et normalise les libellés', () => {
-    const r = parseQontoCsv(EN);
-    expect(r.errors).toEqual([]);
-    expect(r.format).toBe('qonto');
-    expect(r.ecartees).toBe(2);
-    expect(r.rows).toHaveLength(4);
-    const [carte, salaire, edf, frais] = r.rows;
-    expect(carte).toMatchObject({
-      dateOp: '2026-12-02', dateValeur: '2026-12-02', dateAchat: '2026-11-30', montant: -4290,
-      libelle: 'CARTE Carrefour Market', libelleSuggere: 'Carrefour Market', categorie: 'Groceries', numero: '', isCard: false, idExterne: 'tx-0001',
-    });
-    expect(salaire).toMatchObject({ montant: 250000, libelle: 'VIR ACME SAS SALAIRE NOV', commentaire: 'Salaire novembre', dateAchat: null, categorie: null });
-    expect(edf.libelle).toBe('PRLV EDF FACTURE 123');
-    expect(frais.libelle).toBe('FRAIS Qonto');
-  });
-
-  it('lit l’export français et le compte par son IBAN', () => {
-    const r = parseQontoCsv(FR);
-    expect(r.errors).toEqual([]);
-    expect(r.ecartees).toBe(1);
-    expect(r.rows.map((x) => x.montant)).toEqual([-4290, 250000]);
-    expect(r.rows[0]).toMatchObject({ numero: 'FR7616958000010000000000001', libelleCompte: 'Compte principal', categorie: 'Courses', dateAchat: '2026-11-30' });
-  });
-
-  it('signale une ligne illisible sans bloquer les autres', () => {
-    const r = parseQontoCsv(EN.replace('-61.20', '-6x1'));
-    expect(r.errors).toHaveLength(1);
-    expect(r.rows).toHaveLength(3);
+  it('lit toutes les pages', async () => {
+    const calls: string[] = [];
+    const all = await fetchTransactions(fakeQonto(TXS, calls), { login: 'acme-1234', secret: 's3cret' }, 'acc-1', null);
+    expect(all.map((t) => t.id)).toEqual(['t1', 't2', 't3', 't4']);
+    expect(calls).toHaveLength(2);
   });
 });
 
-describe('import Qonto', () => {
-  it('demande le compte quand le fichier ne le nomme pas, puis le propose au fichier suivant', () => {
+describe('synchronisation Qonto', () => {
+  it('refuse une clé invalide', async () => {
     const db = memoryDb();
-    const qonto = createAccount(db, { nom: 'Compte pro' });
-    const file = { name: 'export.csv', content: EN };
-    const p = previewImport(db, [file]);
-    expect(p.fichiers[0]).toMatchObject({ banque: 'Qonto', compteAChoisir: true, accountId: null, nouvelles: 4, ecartees: 2 });
-    expect(p.comptesInconnus).toEqual([]);
+    saveQontoCredentials(db, { login: 'acme-1234', secret: 'faux' });
+    await expect(previewQonto(db, fakeQonto(TXS))).rejects.toThrow(/refusés/);
+  });
+
+  it('demande de configurer le compte, importe, puis n’ajoute que les nouveautés', async () => {
+    const db = memoryDb();
+    expect(qontoCredentials(db, {})).toBeNull();
+    saveQontoCredentials(db, { login: ' acme-1234 ', secret: 's3cret' });
+    expect(qontoCredentials(db, {})).toMatchObject({ login: 'acme-1234', source: 'config' });
+
+    const p = await previewQonto(db, fakeQonto(TXS));
     expect(p.pret).toBe(false);
-    expect(() => commitImport(db, [file])).toThrow();
+    expect(p.comptesInconnus).toEqual([{ numero: IBAN, libelleCompte: 'Compte principal', fichier: 'Qonto · Compte principal', institution: 'Qonto' }]);
 
-    commitImport(db, [{ ...file, accountId: qonto }]);
-    const txs = listTransactions(db, { types: ['normal', 'transfert_interne', 'reglement_carte'] }).rows as Record<string, unknown>[];
-    expect(txs).toHaveLength(4);
-    const carte = txs.find((t) => t.montant === -4290)!;
-    expect(carte).toMatchObject({ account_id: qonto, card_id: null, date_budget: '2026-11-30', libelle_brut: 'CARTE Carrefour Market' });
+    // Compte créé avec son IBAN (saisi avec espaces) : il est reconnu.
+    const acc = createAccount(db, { nom: 'Pro', iban: ACCOUNT.iban });
+    const first = await syncQonto(db, fakeQonto(TXS), '2026-12-03');
+    expect(first.nouvelles).toBe(4);
+    const n = db.prepare('SELECT COUNT(*) FROM "transaction" WHERE account_id = ?').pluck();
+    expect(n.get(acc)).toBe(4);
+    const carte = db.prepare('SELECT date_op, date_budget, montant, libelle_suggere FROM "transaction" WHERE empreinte = ?').get('id|qonto:t2');
+    expect(carte).toEqual({ date_op: '2026-12-02', date_budget: '2026-11-30', montant: -4290, libelle_suggere: 'Carrefour Market' });
+    // Solde : celui de Qonto à la date de synchronisation.
+    const item = accounts360(db, '2026-12-03').groupes.flatMap((g) => g.comptes).find((c) => c.id === acc)!;
+    expect(item.solde).toBe(508690);
+    // Les soldes de Qonto collent aux opérations : aucune anomalie de solde.
+    expect(anomalies(db, '2026-12-03').filter((a) => /solde/.test(a.kind))).toEqual([]);
 
-    // Réimport : le compte est repris du dernier import Qonto, et rien n'est en double (identifiants Qonto).
-    const again = previewImport(db, [file]);
-    expect(again.fichiers[0].accountId).toBe(qonto);
-    expect(again.pret).toBe(true);
-    expect(again.total).toMatchObject({ nouvelles: 0, ignorees: 4 });
-  });
+    // Deuxième passage : une seule nouvelle opération, rien en double, pas de lot vide dans l'historique.
+    const calls: string[] = [];
+    const more = [...TXS, tx('t5', { amount_cents: 1500, label: 'UBER', settled_at: '2026-12-03T12:00:00.000Z', settled_balance_cents: 507190 })];
+    const second = await syncQonto(db, fakeQonto(more, calls), '2026-12-03');
+    expect(second.nouvelles).toBe(1);
+    expect(n.get(acc)).toBe(5);
+    expect(calls.find((c) => c.includes('/v2/transactions'))).toContain('settled_at_from=2026-11-23');
+    const third = await syncQonto(db, fakeQonto(more), '2026-12-03');
+    expect(third.nouvelles).toBe(0);
+    expect(db.prepare("SELECT COUNT(*) FROM import_batch WHERE format = 'qonto-api'").pluck().get()).toBe(2);
 
-  it('reconnaît le compte par son IBAN, ou le propose à la configuration', () => {
-    const db = memoryDb();
-    const file = { name: 'releve.csv', content: FR };
-    const p = previewImport(db, [file]);
-    expect(p.comptesInconnus).toEqual([
-      { numero: 'FR7616958000010000000000001', libelleCompte: 'Compte principal', fichier: 'releve.csv', institution: 'Qonto' },
-    ]);
-    const acc = createAccount(db, { nom: 'Pro', iban: 'FR76 1695 8000 0100 0000 0000 001' });
-    const ok = previewImport(db, [file]);
-    expect(ok.pret).toBe(true);
-    expect(ok.fichiers[0].comptes[0]).toMatchObject({ accountId: acc, nom: 'Pro' });
-    commitImport(db, [file]);
-    expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE account_id = ?').pluck().get(acc)).toBe(2);
-  });
-
-  it('n’apparie pas un paiement carte avec un virement d’un autre compte', () => {
-    const db = memoryDb();
-    const qonto = createAccount(db, { nom: 'Pro' });
-    const perso = createAccount(db, { numero: '00040000001', nom: 'Perso' });
-    commitImport(db, [
-      { name: 'q.csv', content: EN, accountId: qonto },
-      { name: 'b.csv', content: csvBrut([{ op: '2026-12-02', lib: 'VIR SEPA REMBOURSEMENT', amount: 4290, num: '00040000001', compte: 'BoursoBank', solde: 4290 }]) },
-    ]);
-    const types = db.prepare('SELECT type FROM "transaction" WHERE account_id IN (?, ?)').pluck().all(qonto, perso);
-    expect(types.every((t) => t === 'normal')).toBe(true);
-  });
-});
-
-describe('solde d’un compte sans solde dans ses fichiers', () => {
-  it('part du solde saisi à la main et suit les imports', async () => {
-    const { recomputeBalances } = await import('../src/domain/soldes.js');
-    const { accounts360 } = await import('../src/domain/queries.js');
-    const db = memoryDb();
-    const acc = createAccount(db, { nom: 'Pro' });
-    commitImport(db, [{ name: 'q.csv', content: EN, accountId: acc }]);
-    // Saisie du solde au 02/12 (fin de journée) : 1 000 €.
-    db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-12-02', 100000, 'manual')").run(acc);
-    recomputeBalances(db);
-    const snaps = db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date').all(acc);
-    expect(snaps).toEqual([
-      { date: '2026-12-01', montant: 100000 + 4290, source: 'computed' },
-      { date: '2026-12-02', montant: 100000, source: 'manual' },
-      { date: '2026-12-03', montant: 100000 - 6120, source: 'computed' },
-      { date: '2026-12-04', montant: 100000 - 6120 - 900, source: 'computed' },
-    ]);
-    const item = accounts360(db, '2026-12-05').groupes.flatMap((g) => g.comptes).find((c) => c.id === acc)!;
-    expect(item.solde).toBe(100000 - 6120 - 900);
+    // Une synchronisation s'annule comme un import.
+    cancelImport(db, second.batches[0]);
+    expect(n.get(acc)).toBe(4);
   });
 });

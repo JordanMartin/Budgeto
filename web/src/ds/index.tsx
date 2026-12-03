@@ -687,7 +687,7 @@ export function Dropzone({ onFiles, title, hint }: { onFiles: (files: File[]) =>
       }}
     >
       <Icon name="upload" />
-      <p className="bd-drop-title">{over ? 'Déposez pour analyser' : title || 'Glissez vos fichiers'}</p>
+      <p className="bd-drop-title">{over ? 'Déposez pour analyser' : title || 'Glissez vos exports CSV Boursorama'}</p>
       <p className="bd-drop-hint">{hint || 'ou cliquez pour choisir · plusieurs fichiers acceptés · aperçu avant import'}</p>
       <input
         ref={ref}

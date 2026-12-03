@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { DB } from './db.js';
 import { cancelImport, commitImport, ImportError, previewImport, type UploadedFile } from './domain/importer.js';
 import { reconcile } from './domain/reconcile.js';
-import { recomputeBalances } from './domain/soldes.js';
+import { fetchBankAccounts, previewQonto, QontoError, qontoCredentials, saveQontoCredentials, syncQonto, type Fetcher } from './domain/qonto.js';
 import { buildDiagnostic } from './domain/diagnostic.js';
 import { accounts360, anomalies, exportTransactionsCsv, groupTransactions, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
@@ -183,12 +183,10 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(req.body.date ?? '')) return reply.code(400).send({ error: 'Date invalide.' });
     db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, ?, ?, 'manual')
       ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`).run(Number(req.params.id), req.body.date, montant);
-    recomputeBalances(db);
     return { ok: true };
   });
   app.delete<{ Params: { id: string; sid: string } }>('/api/accounts/:id/balances/:sid', async (req) => {
     db.prepare("DELETE FROM balance_snapshot WHERE id = ? AND account_id = ? AND source = 'manual'").run(Number(req.params.sid), Number(req.params.id));
-    recomputeBalances(db);
     return { ok: true };
   });
   app.get('/api/overview', async () => accounts360(db));
@@ -322,6 +320,49 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     } catch (e) {
       if (e instanceof ImportError) return reply.code(409).send({ error: e.message });
       throw e;
+    }
+  });
+  // ---------------------------------------------------------------- Qonto (API)
+  const qontoFail = (reply: { code: (n: number) => { send: (b: unknown) => unknown } }, e: unknown) => {
+    if (e instanceof QontoError) return reply.code(e.status === 409 ? 409 : 502).send({ error: e.message });
+    if (e instanceof ImportError) return reply.code(409).send({ error: e.message });
+    throw e;
+  };
+  app.get('/api/qonto', async () => {
+    const c = qontoCredentials(db);
+    const derniere = db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE format = 'qonto-api' AND statut = 'imported'").pluck().get() as string | null;
+    return { connecte: !!c, source: c?.source ?? null, login: c?.login ?? null, derniereSynchro: derniere ?? null };
+  });
+  app.put<{ Body: { login?: string; secret?: string } }>('/api/qonto', async (req, reply) => {
+    const login = String(req.body?.login ?? '').trim();
+    const secret = String(req.body?.secret ?? '').trim();
+    if (!login || !secret) return reply.code(400).send({ error: 'Identifiant et clé secrète obligatoires.' });
+    try {
+      // On vérifie la clé avant de l'enregistrer.
+      const comptes = await fetchBankAccounts(fetch as unknown as Fetcher, { login, secret });
+      saveQontoCredentials(db, { login, secret });
+      return { ok: true, comptes: comptes.map((c) => ({ nom: c.name, iban: c.iban })) };
+    } catch (e) {
+      return qontoFail(reply, e);
+    }
+  });
+  app.delete('/api/qonto', async () => {
+    saveQontoCredentials(db, null);
+    return { ok: true };
+  });
+  app.post('/api/qonto/preview', async (_req, reply) => {
+    try {
+      return await previewQonto(db);
+    } catch (e) {
+      return qontoFail(reply, e);
+    }
+  });
+  app.post('/api/qonto/sync', async (_req, reply) => {
+    try {
+      const r = await syncQonto(db);
+      return { nouvelles: r.nouvelles, batches: r.batches };
+    } catch (e) {
+      return qontoFail(reply, e);
     }
   });
   app.get('/api/imports', async () => db.prepare('SELECT * FROM import_batch ORDER BY importe_le DESC, id DESC').all());
