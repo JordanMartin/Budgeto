@@ -13,6 +13,10 @@ import {
   createRecurring, deleteRecurring, detectRecurring, getRecurring, ignoreDetected, matchRecurring, previewRecurring, recurringOverview, updateRecurring, validateRecurring,
   type RecurringInput,
 } from './domain/recurring.js';
+import {
+  accountPositions, createInstrument, createMovement, deleteInstrument, deleteMovement, listInstruments, listMovements, placementsOverview, PlacementError,
+  priceHistory, setCash, setPrice, updateInstrument, updateMovement,
+} from './domain/placements.js';
 import { categorisationOverview, llmAvailable, suggestWithLlm, LlmError } from './domain/llm.js';
 
 const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif'] as const;
@@ -116,6 +120,46 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     return { ok: true };
   });
   app.get('/api/overview', async () => accounts360(db));
+
+  // ---------------------------------------------------------------- Placements
+  // Erreurs de saisie (vente supérieure à la quantité détenue, cours illisible...) → 400.
+  const placement = async <T>(reply: any, fn: () => T) => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof PlacementError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+  };
+  app.get('/api/placements', async () => placementsOverview(db));
+  app.get<{ Params: { id: string } }>('/api/placements/:id', async (req, reply) => accountPositions(db, Number(req.params.id)) ?? reply.code(404).send({ error: 'Compte introuvable.' }));
+  app.put<{ Params: { id: string }; Body: { montant: number; date: string } }>('/api/placements/:id/liquidites', async (req, reply) =>
+    placement(reply, () => (setCash(db, Number(req.params.id), req.body.montant, req.body.date), { ok: true })),
+  );
+  app.get('/api/instruments', async () => listInstruments(db));
+  app.post<{ Body: Record<string, unknown> }>('/api/instruments', async (req, reply) => placement(reply, () => ({ id: createInstrument(db, req.body) })));
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/instruments/:id', async (req, reply) =>
+    placement(reply, () => (updateInstrument(db, Number(req.params.id), req.body), { ok: true })),
+  );
+  app.delete<{ Params: { id: string } }>('/api/instruments/:id', async (req, reply) => placement(reply, () => (deleteInstrument(db, Number(req.params.id)), { ok: true })));
+  app.get<{ Params: { id: string } }>('/api/instruments/:id/cours', async (req) => priceHistory(db, Number(req.params.id)));
+  /** Saisie groupée : [{ instrument_id, cours }] à une même date. */
+  app.post<{ Body: { date: string; cours: { instrument_id: number; cours: string | number }[] } }>('/api/cours', async (req, reply) =>
+    placement(reply, () => {
+      const items = (req.body.cours ?? []).filter((c) => c.cours !== '' && c.cours != null);
+      db.transaction(() => items.forEach((c) => setPrice(db, Number(c.instrument_id), req.body.date, c.cours)))();
+      return { ok: true, nb: items.length };
+    }),
+  );
+  app.delete<{ Params: { id: string } }>('/api/cours/:id', async (req) => (db.prepare('DELETE FROM price_quote WHERE id = ?').run(Number(req.params.id)), { ok: true }));
+  app.get<{ Querystring: { compte?: string; titre?: string } }>('/api/mouvements', async (req) =>
+    listMovements(db, { accountId: Number(req.query.compte) || undefined, instrumentId: Number(req.query.titre) || undefined }),
+  );
+  app.post<{ Body: Record<string, unknown> }>('/api/mouvements', async (req, reply) => placement(reply, () => ({ id: createMovement(db, req.body) })));
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/mouvements/:id', async (req, reply) =>
+    placement(reply, () => (updateMovement(db, Number(req.params.id), req.body), { ok: true })),
+  );
+  app.delete<{ Params: { id: string } }>('/api/mouvements/:id', async (req, reply) => placement(reply, () => (deleteMovement(db, Number(req.params.id)), { ok: true })));
 
   // ---------------------------------------------------------------- Cartes
   app.get('/api/cards', async () => {

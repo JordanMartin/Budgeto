@@ -1,6 +1,7 @@
 import type { DB } from '../db.js';
 import { checkBalances, pairTransfers } from './matching.js';
 import { recurringAlerts } from './recurring.js';
+import { accountPositions, listInstruments, STALE_PRICE_DAYS, trackedAccountIds } from './placements.js';
 
 // ---------------------------------------------------------------------------
 // Transactions
@@ -220,7 +221,10 @@ export function accounts360(db: DB, ref = today()) {
   const lastSnap = db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date DESC, source = \'manual\' DESC LIMIT 1');
   const cards = db.prepare('SELECT id, nom, last4, date_fin FROM card WHERE account_id = ?');
   const staleLimit = addDays(ref, -STALE_DAYS);
+  const tracked = trackedAccountIds(db);
   const items = accounts.map((a) => {
+    // Compte suivi par positions (placements) : quantité × dernier cours + liquidités.
+    const pos = tracked.has(a.id) ? accountPositions(db, a.id, ref) : null;
     const snap = lastSnap.get(a.id) as { date: string; montant: number; source: string } | undefined;
     // Une carte expirée ou remplacée n'apparaît plus, sauf s'il lui reste un en-cours à régler.
     const cs = (cards.all(a.id) as { id: number; nom: string; last4: string; date_fin: string | null }[])
@@ -235,10 +239,11 @@ export function accounts360(db: DB, ref = today()) {
       institution: a.institution,
       groupe: a.groupe_360,
       proprietaire: a.proprietaire,
-      solde: snap?.montant ?? 0,
-      date: snap?.date ?? null,
-      manuel: snap?.source === 'manual',
-      ancien: a.nature === 'external' && (!snap || snap.date < staleLimit),
+      solde: pos ? pos.total : snap?.montant ?? 0,
+      date: pos ? pos.coursAu : snap?.date ?? null,
+      manuel: !pos && snap?.source === 'manual',
+      ancien: pos ? pos.ancien : a.nature === 'external' && (!snap || snap.date < staleLimit),
+      positions: pos ? { lignes: pos.lignes.length, plusValue: pos.plusValue, cout: pos.cout } : null,
       cartes: cs,
       enCours: cs.reduce((s, c) => s + c.enCours, 0),
     };
@@ -256,7 +261,7 @@ export function accounts360(db: DB, ref = today()) {
 
 export interface Anomaly {
   id: string;
-  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche' | 'charge_absente' | 'charge_montant';
+  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche' | 'charge_absente' | 'charge_montant' | 'cours_ancien';
   tone: 'danger' | 'warning' | 'success';
   date: string | null;
   data: Record<string, unknown>;
@@ -326,9 +331,16 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
       (SELECT montant FROM balance_snapshot WHERE account_id = a.id ORDER BY date DESC LIMIT 1) AS montant
       FROM account a WHERE a.nature = 'external' AND a.actif = 1`)
     .all() as { id: number; nom: string; date: string | null; montant: number | null }[];
+  const tracked = trackedAccountIds(db);
   for (const e of externals)
-    if (!e.date || e.date < limit)
+    if (tracked.has(e.id)) continue;
+    else if (!e.date || e.date < limit)
       out.push({ id: `releve-${e.id}`, kind: 'releve_ancien', tone: 'warning', date: e.date, data: { compte: e.nom, accountId: e.id, montant: e.montant } });
+
+  // Placements : cours d'un titre détenu absent ou trop ancien.
+  for (const i of listInstruments(db, ref))
+    if (i.ancien)
+      out.push({ id: `cours-${i.id}`, kind: 'cours_ancien', tone: 'warning', date: i.cours?.date ?? null, data: { instrumentId: i.id, nom: i.nom, code: i.code, cours: i.cours?.cours ?? null, jours: STALE_PRICE_DAYS } });
 
   // Charges fixes (V3) : échéance absente ou montant changé.
   for (const c of recurringAlerts(db, ref))
