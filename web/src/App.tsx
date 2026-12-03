@@ -92,6 +92,7 @@ export function App() {
       <AppNav
         items={items}
         active={route.screen}
+        home="accueil"
         onSelect={(id) => navigate(id as Screen)}
         footer={
           <>

@@ -133,7 +133,7 @@ select.bd-input { appearance: none; padding-right: 32px; background-image: linea
 
 /* AppNav */
 .bd-nav { display: flex; flex-direction: column; gap: 2px; width: var(--nav-width); padding: var(--space-3); background: var(--surface); border-right: 1px solid var(--line); }
-.bd-nav-brand { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-4); font: 600 16px/24px var(--font-sans); letter-spacing: -0.01em; }
+.bd-nav-brand { display: flex; color: inherit; text-decoration: none; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-4); font: 600 16px/24px var(--font-sans); letter-spacing: -0.01em; }
 .bd-nav-mark { width: 22px; height: 22px; border-radius: 7px; background: linear-gradient(160deg, var(--brand-top), var(--brand)); box-shadow: var(--shadow-control-fill); position: relative; overflow: hidden; }
 .bd-nav-mark::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: 4px; height: 3px; border-radius: 2px; background: var(--on-brand); box-shadow: 0 -5px 0 var(--on-brand); }
 .bd-nav-item { display: flex; align-items: center; gap: 10px; height: var(--control-md); padding: 0 10px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink-muted); font: 500 14px/20px var(--font-sans); text-align: left; cursor: pointer; width: 100%; }

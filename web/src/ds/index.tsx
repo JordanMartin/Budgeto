@@ -467,12 +467,26 @@ export interface AppNavItem {
   count?: number;
   icon: IconName;
 }
-export function AppNav({ items, active, onSelect, footer }: { items: AppNavItem[]; active: string; onSelect: (id: string) => void; footer?: ReactNode }) {
+export function AppNav({ items, active, onSelect, footer, home = items[0]?.id }: { items: AppNavItem[]; active: string; onSelect: (id: string) => void; footer?: ReactNode; home?: string }) {
   return (
     <nav className="bd-nav" aria-label="Navigation principale">
-      <div className="bd-nav-brand">
-        <Logo />
-      </div>
+      {home ? (
+        <a
+          href={'#/' + home}
+          className="bd-nav-brand"
+          title="Retour à l'accueil"
+          onClick={(e) => {
+            e.preventDefault();
+            onSelect(home);
+          }}
+        >
+          <Logo />
+        </a>
+      ) : (
+        <div className="bd-nav-brand">
+          <Logo />
+        </div>
+      )}
       {items.map((it) => (
         <a
           key={it.id}
