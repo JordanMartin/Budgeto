@@ -122,7 +122,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get<{ Querystring: { mois?: string } }>('/api/dashboard', async (req, reply) => {
     const mois = req.query.mois || undefined;
     if (mois && !/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
-    return dashboard(db, mois);
+    const u = req.utilisateur;
+    return dashboard(db, mois, undefined, u?.vue === 'moi' && u.personne_id != null ? u.personne_id : undefined);
   });
 
   // ---------------------------------------------------------------- Comptes

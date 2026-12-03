@@ -306,3 +306,50 @@ export function alimentation(db: DB, from: string, to: string, accounts?: number
       return { compte: a, titulaires, entrees, total: entrees.reduce((s, e) => s + e.total, 0) };
     });
 }
+
+/**
+ * Frontière de la vue « Moi » : ce qui passe entre les comptes d'une personne (dont elle est seule titulaire)
+ * et les comptes partagés ou ceux d'autres personnes du foyer. Neutres en vue Foyer (transferts internes),
+ * ces virements deviennent « versé au commun » et « reçu du commun » en vue Moi. Les dépenses communes
+ * sont les opérations sans personne des comptes partagés dont elle est titulaire.
+ * Un compte sans titulaire renseigné n'est d'aucun côté : ses virements restent neutres.
+ */
+export interface FrontiereMoi {
+  verse: number;
+  recu: number;
+  depensesCommunes: number;
+  /** Comptes partagés dont la personne est titulaire. */
+  partages: number[];
+}
+
+export function comptesDe(db: DB, personneId: number): { siens: number[]; partages: number[] } {
+  const rows = db
+    .prepare(
+      `SELECT t.account_id AS id, (SELECT COUNT(*) FROM account_titulaire x WHERE x.account_id = t.account_id) AS n
+       FROM account_titulaire t WHERE t.personne_id = ?`,
+    )
+    .all(personneId) as { id: number; n: number }[];
+  return { siens: rows.filter((r) => r.n === 1).map((r) => r.id), partages: rows.filter((r) => r.n > 1).map((r) => r.id) };
+}
+
+export function frontiereMoi(db: DB, personneId: number, from: string, to: string): FrontiereMoi {
+  const du = from.length === 7 ? `${from}-01` : from;
+  const au = to.length === 7 ? monthEnd(to) : to;
+  const { siens, partages } = comptesDe(db, personneId);
+  const sql = (sens: 'out' | 'in') => {
+    const mine = sens === 'out' ? 'o' : 'i';
+    const autreCompte = sens === 'out' ? `COALESCE(i.account_id, tl.external_account_id)` : `o.account_id`;
+    return `SELECT COALESCE(SUM(ABS(${mine}.montant)), 0) FROM transfer_link tl
+      JOIN "transaction" o ON o.id = tl.tx_out_id
+      LEFT JOIN "transaction" i ON i.id = tl.tx_in_id
+      WHERE ${mine}.id IS NOT NULL AND ${mine}.type = 'transfert_interne' AND ${mine}.date_budget BETWEEN ? AND ?
+        AND ${mine}.account_id IN (SELECT value FROM json_each(?))
+        AND ${autreCompte} NOT IN (SELECT value FROM json_each(?))
+        AND EXISTS (SELECT 1 FROM account_titulaire x WHERE x.account_id = ${autreCompte})`;
+  };
+  const ids = JSON.stringify(siens);
+  const verse = db.prepare(sql('out')).pluck().get(du, au, ids, ids) as number;
+  const recu = db.prepare(sql('in')).pluck().get(du, au, ids, ids) as number;
+  const depensesCommunes = partages.length ? stats(db, { from: du, to: au, accounts: partages, personnes: [null] }).total.depenses : 0;
+  return { verse, recu, depensesCommunes, partages };
+}

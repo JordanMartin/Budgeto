@@ -1,22 +1,7 @@
-import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import type { DB } from '../src/db.js';
-import { memoryDb, personneId } from './helpers.js';
-
-const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-
-/** Crée un utilisateur rattaché à une personne et ouvre sa session (par un code de récupération). */
-export async function connecter(db: DB, app: Awaited<ReturnType<typeof buildApp>>, nom: string | null, gestion = 0) {
-  const pid = nom ? personneId(db, nom) : null;
-  const uid = Number(db.prepare('INSERT INTO utilisateur (personne_id, gestion) VALUES (?, ?)').run(pid, gestion).lastInsertRowid);
-  const code = `code${uid}${Math.random().toString(16).slice(2, 10)}`;
-  db.prepare('INSERT INTO recovery_code (hash, utilisateur_id) VALUES (?, ?)').run(sha(code), uid);
-  const r = await app.inject({ method: 'POST', url: '/api/auth/recovery', payload: { code } });
-  expect(r.statusCode).toBe(200);
-  return { uid, pid, cookies: { bg_sid: r.cookies.find((c) => c.name === 'bg_sid')!.value } };
-}
+import { connecter, memoryDb, personneId } from './helpers.js';
 
 async function foyer() {
   const db = memoryDb();

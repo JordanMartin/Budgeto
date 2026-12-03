@@ -4,7 +4,7 @@ import { budgetsForMonth } from './budgets.js';
 import { positionsValueAt, trackedAccountIds } from './placements.js';
 import { accounts360, listTransactions, today } from './queries.js';
 import { recurringOverview } from './recurring.js';
-import { addMonths, monthEnd, REVENU_SQL, stats } from './stats.js';
+import { addMonths, comptesDe, frontiereMoi, monthEnd, REVENU_SQL, stats } from './stats.js';
 
 /**
  * Tableau de bord d'accueil : une seule réponse qui rassemble, pour un mois, les totaux,
@@ -54,14 +54,20 @@ function patrimoineAt(db: DB, date: string, accountIds: number[]): Map<number, n
 
 const STATUT_RANG: Record<string, number> = { absente: 0, montant_different: 1, non_importee: 2, a_venir: 3, payee: 4, externe: 5 };
 
-export function dashboard(db: DB, moisDemande?: string, ref = today()) {
+/**
+ * `moi` : vue « Moi » d'une personne du foyer. Les totaux, catégories et opérations ne retiennent que ses
+ * opérations ; le patrimoine, que ses comptes (les comptes partagés à part) ; les virements entre ses comptes
+ * et le commun sont donnés à part (« versé au commun »). Budgets, charges fixes et « à traiter » restent ceux du foyer.
+ */
+export function dashboard(db: DB, moisDemande?: string, ref = today(), moi?: number) {
   const mois = moisDemande ?? defaultMonth(ref);
+  const personnes = moi != null ? [moi] : undefined;
   const derniereOperation = db.prepare('SELECT MAX(date_op) FROM "transaction"').pluck().get() as string | null;
   const dernierImport = db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE statut <> 'cancelled'").pluck().get() as string | null;
 
   // Totaux du mois et moyenne des 3 mois précédents, avec les conventions des statistiques.
-  const courant = stats(db, { from: mois, to: mois });
-  const avant = stats(db, { from: addMonths(mois, -3), to: addMonths(mois, -1) });
+  const courant = stats(db, { from: mois, to: mois, personnes });
+  const avant = stats(db, { from: addMonths(mois, -3), to: addMonths(mois, -1), personnes });
   const moyennes = new Map(avant.depenses.map((c) => [c.id, Math.round(c.total / 3)]));
   const top = courant.depenses.slice(0, TOP_CATEGORIES);
   const reste = courant.depenses.slice(TOP_CATEGORIES);
@@ -98,26 +104,35 @@ export function dashboard(db: DB, moisDemande?: string, ref = today()) {
 
   // Patrimoine : lecture de la vue 360, et variation depuis la fin du mois précédant le mois affiché.
   const v = accounts360(db, ref);
-  const comptes = v.groupes.flatMap((g) => g.comptes);
+  const mesComptes = moi != null ? comptesDe(db, moi) : null;
+  const retenu = (id: number) => !mesComptes || mesComptes.siens.includes(id);
+  const tous = v.groupes.flatMap((g) => g.comptes);
+  const comptes = tous.filter((c) => retenu(c.id));
   const depuis = monthEnd(addMonths(mois, -1));
   const avantSoldes = patrimoineAt(db, depuis, comptes.map((c) => c.id));
   const comparables = comptes.filter((c) => avantSoldes.has(c.id) && c.date);
+  const groupes = v.groupes.map((g) => ({ groupe: g.groupe, total: g.comptes.filter((c) => retenu(c.id)).reduce((s, c) => s + c.solde, 0) }));
   const patrimoine = {
     date: v.date,
-    total: v.total,
-    groupes: v.groupes.map((g) => ({ groupe: g.groupe, total: g.total })),
+    total: mesComptes ? groupes.reduce((s, g) => s + g.total, 0) : v.total,
+    groupes,
+    /** Vue Moi : comptes partagés dont la personne est titulaire, hors du total. */
+    partages: mesComptes ? tous.filter((c) => mesComptes.partages.includes(c.id)).map((c) => ({ id: c.id, nom: c.nom, solde: c.solde, titulaires: c.titulaires })) : [],
     enCours: comptes.reduce((s, c) => s + c.enCours, 0),
     variation: comparables.length ? comparables.reduce((s, c) => s + c.solde - avantSoldes.get(c.id)!, 0) : null,
     depuis,
   };
 
-  const operations = listTransactions(db, { sort: 'date', dir: 'desc', page: 1, pageSize: NB_OPERATIONS }).rows;
+  const operations = listTransactions(db, { sort: 'date', dir: 'desc', page: 1, pageSize: NB_OPERATIONS, personnes }).rows;
   // Opérations marquées « à vérifier », de tous types (un transfert peut l'être aussi).
   const marquees = listTransactions(db, { aVerifier: true, types: ['normal', 'transfert_interne', 'reglement_carte'], sort: 'date', dir: 'desc', page: 1, pageSize: NB_A_VERIFIER });
 
   return {
     mois,
     ref,
+    vue: moi != null ? ('moi' as const) : ('foyer' as const),
+    /** Vue Moi : virements avec le commun et dépenses communes du mois. */
+    commun: moi != null ? frontiereMoi(db, moi, mois, mois) : null,
     moisParDefaut: moisDemande == null,
     rythme: monthProgress(mois, ref),
     derniereOperation,
