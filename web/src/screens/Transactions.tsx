@@ -187,6 +187,22 @@ export function Transactions({ meta, params }: ScreenProps) {
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const t = data?.totaux;
 
+  // Flèches gauche / droite : page précédente / suivante, sauf pendant une saisie ou avec le volet ouvert.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || selected) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+      const next = e.key === 'ArrowLeft' ? page - 1 : page + 1;
+      if (next < 1 || next > pages) return;
+      e.preventDefault();
+      setPage(next);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [page, pages, selected]);
+
   return (
     <main className="main">
       <header className="page-head">
@@ -330,8 +346,8 @@ export function Transactions({ meta, params }: ScreenProps) {
                   <Icon name="download" />
                   CSV
                 </a>
-                <Button size="sm" icon="prev" aria-label="Page précédente" disabled={page <= 1} onClick={() => setPage(page - 1)} />
-                <Button size="sm" icon="next" aria-label="Page suivante" disabled={page >= pages} onClick={() => setPage(page + 1)} />
+                <Button size="sm" icon="prev" aria-label="Page précédente" title="Page précédente (←)" disabled={page <= 1} onClick={() => setPage(page - 1)} />
+                <Button size="sm" icon="next" aria-label="Page suivante" title="Page suivante (→)" disabled={page >= pages} onClick={() => setPage(page + 1)} />
               </div>
             </div>
             <TransactionTable
