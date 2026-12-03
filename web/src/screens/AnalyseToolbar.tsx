@@ -5,10 +5,10 @@ import type { Meta } from '../api';
 import { CategoryChecklist } from '../CategoryPicker';
 import { Segmented } from '../ds';
 import { useDismiss } from '../hooks';
-import { addMonths, endDay, firstDay, keyLabel, lastDay, monthsBetween, monthShort, ym, type Reference, type Sens } from './AnalyseParts';
+import { addMonths, monthsBetween, monthShort, ym, type Reference, type Sens } from './AnalyseParts';
 
 export type Preset = 'mois' | 'mois-1' | '3m' | '6m' | '12m' | 'annee' | 'annee-1' | 'perso';
-/** Période en mois entiers (AAAA-MM), ou en jours (AAAA-MM-JJ) pour une période libre. */
+/** Période en mois entiers (AAAA-MM). */
 export interface Periode {
   preset: Preset;
   from: string;
@@ -40,22 +40,8 @@ export function presetPeriode(p: Exclude<Preset, 'perso'>): Periode {
   return { preset: p, from: range[p][0], to: range[p][1] };
 }
 
-const dayLabel = (d: string) => `${keyLabel(d)} ${d.slice(0, 4)}`;
-
-/** Période libre au jour près ; ramenée en mois entiers quand elle en couvre exactement. */
-export function customPeriode(a: string, b: string): Periode {
-  const [from, to] = a <= b ? [a, b] : [b, a];
-  if (from.endsWith('-01') && to === lastDay(to.slice(0, 7))) return { preset: 'perso', from: from.slice(0, 7), to: to.slice(0, 7) };
-  return { preset: 'perso', from, to };
-}
-
 export function periodeTitle(p: Periode): { title: string; range: string } {
   const y = new Date().getFullYear();
-  if (p.from.length === 10 || p.to.length === 10) {
-    const a = firstDay(p.from);
-    const b = endDay(p.to);
-    return { title: a === b ? dayLabel(a) : `${dayLabel(a)} – ${dayLabel(b)}`, range: '' };
-  }
   const range = p.from === p.to ? '' : `${monthShort(p.from)} – ${monthShort(p.to)}`;
   if (p.preset !== 'perso') {
     const label = PRESETS.find((x) => x.value === p.preset)!.label(y);
@@ -68,14 +54,6 @@ export function periodeTitle(p: Periode): { title: string; range: string } {
 
 /** Décale la période de sa propre durée (flèches ‹ ›). */
 export function shiftPeriode(p: Periode, dir: -1 | 1): Periode {
-  if (p.from.length === 10 || p.to.length === 10) {
-    const day = 86_400_000;
-    const a = Date.parse(firstDay(p.from) + 'T00:00:00Z');
-    const b = Date.parse(endDay(p.to) + 'T00:00:00Z');
-    const n = Math.round((b - a) / day) + 1;
-    const iso = (t: number) => new Date(t + dir * n * day).toISOString().slice(0, 10);
-    return { preset: 'perso', from: iso(a), to: iso(b) };
-  }
   const n = monthsBetween(p.from, p.to);
   return { preset: 'perso', from: addMonths(p.from, dir * n), to: addMonths(p.to, dir * n) };
 }
@@ -93,11 +71,7 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
   const ref = useDismiss(open, close);
   const cur = ym(new Date());
   const { title, range } = periodeTitle(value);
-  const today = new Date().toISOString().slice(0, 10);
-  const canNext = value.to.length === 10 ? value.to < today : value.to < cur;
-  const [du, setDu] = useState(firstDay(value.from));
-  const [au, setAu] = useState(endDay(value.to));
-  const okDates = /^\d{4}-\d{2}-\d{2}$/.test(du) && /^\d{4}-\d{2}-\d{2}$/.test(au);
+  const canNext = value.to < cur;
   const pick = (m: string) => {
     if (!start) return setStart(m);
     const [from, to] = start <= m ? [start, m] : [m, start];
@@ -116,8 +90,6 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
         aria-expanded={open}
         onClick={() => {
           setYear(Number(value.to.slice(0, 4)));
-          setDu(firstDay(value.from));
-          setAu(endDay(value.to));
           setOpen(!open);
         }}
       >
@@ -175,10 +147,8 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
                 <div className="an-cal-grid">
                   {MOIS_GRILLE.map((label, i) => {
                     const m = `${y}-${String(i + 1).padStart(2, '0')}`;
-                    const vf = value.from.slice(0, 7);
-                    const vt = value.to.slice(0, 7);
-                    const inRange = start ? m === start : m >= vf && m <= vt;
-                    const edge = start ? m === start : m === vf || m === vt;
+                    const inRange = start ? m === start : m >= value.from && m <= value.to;
+                    const edge = start ? m === start : m === value.from || m === value.to;
                     return (
                       <button key={m} type="button" disabled={m > cur} className={[inRange ? 'is-in' : '', edge ? 'is-edge' : ''].join(' ')} onClick={() => pick(m)}>
                         {label}
@@ -188,30 +158,6 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
                 </div>
               </div>
             ))}
-            <form
-              className="an-cal-custom"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!okDates) return;
-                onChange(customPeriode(du, au));
-                close();
-              }}
-            >
-              <span className="caption">Ou des dates précises</span>
-              <div className="an-cal-dates">
-                <label>
-                  <span className="caption">Du</span>
-                  <input className="bd-input" type="date" value={du} max={today} onChange={(e) => setDu(e.target.value)} />
-                </label>
-                <label>
-                  <span className="caption">Au</span>
-                  <input className="bd-input" type="date" value={au} max={today} onChange={(e) => setAu(e.target.value)} />
-                </label>
-                <button type="submit" className="bd-btn bd-btn-sm" disabled={!okDates}>
-                  Appliquer
-                </button>
-              </div>
-            </form>
             <div className="an-cal-ref">
               <span className="caption">Écarts calculés par rapport à</span>
               <Segmented
