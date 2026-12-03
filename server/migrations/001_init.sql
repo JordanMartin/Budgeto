@@ -11,7 +11,7 @@ CREATE TABLE account (
   libelle_compte TEXT,                           -- colonne 10 du CSV
   iban TEXT,
   motif_libelle TEXT,                            -- motif pour reconnaître les virements vers ce compte
-  proprietaire TEXT,                             -- ex. Jordan, Conjointe, Commun
+  proprietaire TEXT,                             -- nom d'une personne du foyer (table personne) ou Commun
   groupe_360 TEXT NOT NULL DEFAULT 'courant' CHECK (groupe_360 IN ('courant', 'epargne', 'placement')),
   actif INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -140,7 +140,7 @@ CREATE TABLE recurring (
   tolerance INTEGER,
   category_id INTEGER REFERENCES category(id),
   account_id INTEGER REFERENCES account(id),
-  repartition TEXT                               -- JSON : part de chacun (ex. {"Jordan": 70, "Conjointe": 30})
+  repartition TEXT                               -- JSON : part de chacun (ex. {"Alex": 70, "Sam": 30})
 );
 
 -- Authentification

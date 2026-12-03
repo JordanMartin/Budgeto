@@ -413,3 +413,9 @@ button.rank-bars-row:hover .rank-bars-label { color: var(--brand); }
 }
 
 @media (max-width: 900px) { .add-menu-list { right: auto; left: 0; min-width: min(300px, calc(100vw - 32px)); } }
+
+/* Configuration : sections (foyer, catégorisation) et lignes de réglages. */
+.config-section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4); }
+.config-line { justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.config-rule { display: flex; align-items: flex-start; gap: var(--space-4); }
+.config-links { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }

@@ -10,6 +10,14 @@ V3 : charges fixes. Chaque charge (loyer, électricité, abonnements…) est rec
 
 Placements (option d’un compte, dans l’écran Comptes : « Suivre par positions ») : sur un compte de placement (PEA, compte-titres, crypto, assurance-vie), on saisit la quantité détenue de chaque titre et ses cours à la main. La vue 360 valorise ces comptes par quantité × dernier cours + liquidités, et Anomalies signale les cours absents ou de plus de 31 jours. Pas d'achats, de ventes ni de PRU : on met la quantité à jour quand elle change. Les cours sont isolés par titre (`instrument.source_cours`) pour brancher une API plus tard.
 
+Foyer et configuration : aucune donnée propre à un foyer n'est en dur. Les personnes du foyer (prénoms ou libellés) se déclarent dans Configuration ; elles servent de propriétaires de comptes (ou « Commun » pour un compte partagé), de contributeurs et de parts dans les charges fixes. Les contributions sont explicites : la règle automatique « virement d'un compte d'une personne vers un compte commun = contribution » (désactivable, avec la liste des liens qu'elle reconnaît) et des règles par début de libellé pour les virements venant de comptes non suivis. La catégorisation (règles, catégories de base) est une section de Configuration ; `#/categorisation` y mène. Les comptes et cartes (propriétaire, mode de débit, date de fin, comptes externes) se règlent sur l'écran Comptes. Une installation neuve démarre sans personne ni règle.
+
+## Premiers pas sur une installation neuve
+
+1. Configuration → Personnes du foyer : ajouter chaque membre.
+2. Importer les exports CSV : chaque compte inconnu demande son propriétaire (une personne, ou « Commun »).
+3. Configuration → Règles de contribution : ajouter une règle par libellé pour les virements reçus d'un compte non suivi.
+
 ## Démarrer en local
 
 ```bash
@@ -56,7 +64,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 | `RP_ID` | nom d'hôte de `ORIGIN` | Domaine des passkeys. |
 | `DB_FILE` | `data/budgeto.db` | Fichier SQLite. |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute de l'API. |
-| `ANTHROPIC_API_KEY` | — | Active les suggestions de catégorie par LLM (écran Catégorisation). Sans clé, tout le reste fonctionne. |
+| `ANTHROPIC_API_KEY` | — | Active les suggestions de catégorie par LLM (section Catégorisation de Configuration). Sans clé, tout le reste fonctionne. |
 | `LLM_MODEL` | `claude-opus-5-5` | Modèle utilisé pour ces suggestions. |
 
 ## Déploiement (Coolify)

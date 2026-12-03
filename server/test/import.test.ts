@@ -176,9 +176,9 @@ describe('débit différé', () => {
 describe('transferts et contributions', () => {
   function setup() {
     const db = memoryDb();
-    const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Jordan' });
+    const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', proprietaire: 'Alex' });
     const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', proprietaire: 'Commun' });
-    const livret = createAccount(db, { numero: LIVRET, nom: 'Livret A', proprietaire: 'Jordan', groupe: 'epargne', type: 'livret' });
+    const livret = createAccount(db, { numero: LIVRET, nom: 'Livret A', proprietaire: 'Alex', groupe: 'epargne', type: 'livret' });
     return { db, perso, joint, livret };
   }
   const types = (db: ReturnType<typeof memoryDb>) =>
@@ -197,7 +197,7 @@ describe('transferts et contributions', () => {
     expect(listTransactions(db, {}).total).toBe(0);
   });
 
-  it('un virement perso → joint est un transfert interne et une contribution de Jordan', () => {
+  it('un virement perso → joint est un transfert interne et une contribution de Alex', () => {
     const { db } = setup();
     commitImport(db, [
       { name: 'perso.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Vers joint', amount: -120000, num: PERSO, compte: 'BoursoBank', solde: 0 }]) },
@@ -205,8 +205,8 @@ describe('transferts et contributions', () => {
     ]);
     const t = types(db) as any[];
     expect(t[0].type).toBe('transfert_interne');
-    expect(t[1]).toMatchObject({ type: 'contribution', c: 'Jordan' });
-    expect(listTransactions(db, { contributeur: 'Jordan' }).total).toBe(1);
+    expect(t[1]).toMatchObject({ type: 'contribution', c: 'Alex' });
+    expect(listTransactions(db, { contributeur: 'Alex' }).total).toBe(1);
   });
 
   it('un virement joint → perso n’est pas une contribution de « Commun »', () => {
@@ -233,11 +233,11 @@ describe('transferts et contributions', () => {
     expect(ctx.operations).toHaveLength(3);
   });
 
-  it('reconnaît les contributions de la conjointe par règle de libellé', () => {
+  it('reconnaît les contributions d’une autre personne par règle de libellé', () => {
     const { db, joint } = setup();
-    db.prepare("INSERT INTO contribution_rule (account_id, motif, contributeur) VALUES (?, 'VIR Virement depuis CCP BOURSORAMA P', 'Conjointe')").run(joint);
-    commitImport(db, [{ name: 'joint.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Virement depuis CCP BOURSORAMA P', amount: 90000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) }]);
-    expect(types(db)[0]).toMatchObject({ type: 'contribution', c: 'Conjointe' });
+    db.prepare("INSERT INTO contribution_rule (account_id, motif, contributeur) VALUES (?, 'VIR Virement depuis CCP', 'Sam')").run(joint);
+    commitImport(db, [{ name: 'joint.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Virement depuis CCP', amount: 90000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) }]);
+    expect(types(db)[0]).toMatchObject({ type: 'contribution', c: 'Sam' });
   });
 
   it('reconnaît un versement vers un compte externe (épargne) par motif de libellé', () => {
@@ -255,7 +255,7 @@ describe('contrôle des soldes', () => {
     // Cas réel : un virement passé le lundi 30 avec valeur au samedi 28 porte le solde du 28, sans lui-même.
     const lines: Line[] = [
       { op: '2026-12-01', lib: 'PRLV FREE', amount: -1000, num: PERSO, compte: 'BoursoBank', solde: 157000 },
-      { op: '2026-11-30', val: '2026-11-28', lib: 'VIR INST JORDAN', amount: 60000, num: PERSO, compte: 'BoursoBank', solde: 98000 },
+      { op: '2026-11-30', val: '2026-11-28', lib: 'VIR INST ALEX', amount: 60000, num: PERSO, compte: 'BoursoBank', solde: 98000 },
       { op: '2026-11-27', lib: 'PRLV EDF', amount: -2000, num: PERSO, compte: 'BoursoBank', solde: 98000 },
       { op: '2026-11-25', lib: 'OUVERTURE', amount: 100000, num: PERSO, compte: 'BoursoBank', solde: 100000 },
     ];

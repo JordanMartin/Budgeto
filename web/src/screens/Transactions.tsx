@@ -267,7 +267,7 @@ export function Transactions({ meta, params }: ScreenProps) {
                 {c}
               </label>
             ))}
-            {meta?.contributeurs.length ? null : <span className="caption">Aucun contributeur : ajoutez une règle dans Configuration.</span>}
+            {meta?.contributeurs.length ? null : <span className="caption">Aucun contributeur : ajoutez les personnes du foyer dans Configuration.</span>}
           </div>
         </ChipPopover>
         {meta?.charges.length || f.charges.length ? (

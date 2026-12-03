@@ -41,7 +41,7 @@ const JOINT = '00040123456';
 const lines: Line[] = [
   { op: '2026-12-01', lib: 'CARTE 30/11/26 CARREFOUR MARKET CB*6565', sugg: 'Carrefour Market', cat: 'Courses', parent: 'Alimentation', amount: -8423, num: '4810********6565', compte: 'BoursoBank (joint)' },
   { op: '2026-12-01', lib: 'Relevé différé Carte 4810********6565', cat: 'Prélèvements cartes débit différé', parent: 'Non catégorisé', amount: -132980, num: JOINT, compte: 'BoursoBank (joint)', solde: 232940 },
-  { op: '2026-11-28', val: '2026-11-27', lib: 'VIR Virement depuis CCP BOURSORAMA P', cat: 'Non catégorisé', amount: 90000, num: JOINT, compte: 'BoursoBank (joint)', solde: 365920 },
+  { op: '2026-11-28', val: '2026-11-27', lib: 'VIR Virement depuis CCP', cat: 'Non catégorisé', amount: 90000, num: JOINT, compte: 'BoursoBank (joint)', solde: 365920 },
   { op: '2026-07-06', lib: 'VIR SEPA ACHAT APPART', amount: -400000, num: JOINT, compte: 'BoursoBank (joint)', solde: 100000 },
   { op: '2026-07-06', lib: 'VIR SEPA ACHAT APPART', amount: -400000, num: JOINT, compte: 'BoursoBank (joint)', solde: 100000 },
 ];

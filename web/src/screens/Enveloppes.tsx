@@ -80,7 +80,7 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
     const horsReste = hors.slice(5);
     // Sans catégorie : pas de filtre possible côté opérations, on propose de catégoriser.
     const voirOps = (categoryId: number | null) =>
-      categoryId == null ? navigate('categorisation') : navigate('transactions', { categories: String(categoryId), from: `${mois}-01`, to: lastDay(mois) });
+      categoryId == null ? navigate('configuration', { voir: 'categorisation' }) : navigate('transactions', { categories: String(categoryId), from: `${mois}-01`, to: lastDay(mois) });
 
     return (
       <section id="enveloppes" className="budget-section">
@@ -243,7 +243,7 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
                             Poser une enveloppe
                           </Button>
                         ) : (
-                          <Button size="sm" variant="quiet" onClick={() => navigate('categorisation')}>
+                          <Button size="sm" variant="quiet" onClick={() => navigate('configuration', { voir: 'categorisation' })}>
                             Catégoriser
                           </Button>
                         )}
