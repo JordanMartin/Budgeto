@@ -810,3 +810,23 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .tx-flag-toggle { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink-muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .tx-flag-toggle:hover { color: var(--ink); background: var(--surface-sunken); }
 .tx-flag-toggle[aria-pressed='true'] { border-color: color-mix(in oklab, var(--warning) 45%, transparent); background: var(--warning-soft); color: var(--warning); font-weight: 600; }
+
+/* Configuration : carte de synthèse des catégories, lien vers leur écran */
+.config-card { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); color: var(--ink); text-decoration: none; max-width: 560px; transition: border-color .12s, box-shadow .12s; }
+.config-card:hover { border-color: var(--line-strong); box-shadow: var(--shadow-pop); }
+.config-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.config-card-head { display: flex; align-items: center; gap: var(--space-2); }
+.config-card-title { flex: 1; font-size: 15px; font-weight: 600; }
+.config-card-chev { color: var(--ink-faint); }
+.config-card:hover .config-card-chev { color: var(--ink); }
+.config-card-big { font-size: 14px; color: var(--ink-muted); }
+.config-card-big b { font-size: 20px; color: var(--ink); font-weight: 600; margin-right: 4px; font-variant-numeric: tabular-nums; }
+.config-card-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--surface-sunken); }
+.config-card-bar .is-rule { background: var(--brand); }
+.config-card-bar .is-bourso { background: color-mix(in oklab, var(--brand) 55%, var(--surface)); }
+.config-card-bar .is-manual { background: color-mix(in oklab, var(--brand) 30%, var(--surface)); }
+.config-card-bar .is-llm { background: var(--warning); }
+.config-card-facts { font-size: 13px; color: var(--ink-muted); }
+.config-card-todo { display: flex; flex-wrap: wrap; gap: 6px; }
+.page-crumb { display: inline-block; font-size: 13px; color: var(--ink-muted); text-decoration: none; margin-bottom: 2px; }
+.page-crumb:hover { color: var(--ink); text-decoration: underline; }

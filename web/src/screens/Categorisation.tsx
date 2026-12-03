@@ -113,6 +113,7 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
+          <a className="page-crumb" href="#/configuration">Configuration ›</a>
           <h1 className="page-title">Catégories</h1>
           <p className="page-sub">Règles d'abord, puis catégorie de la banque, puis suggestion du LLM pour les libellés inconnus. Une correction devient une règle.</p>
         </div>

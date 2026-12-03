@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
-import { Alert, Button, Field, Panel } from '../ds';
+import { Alert, Button, Field, Icon, Panel } from '../ds';
+import { ChevronRight } from 'lucide-react';
 import { formatDate, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { Modal } from '../Modal';
@@ -10,12 +11,13 @@ import { RecoveryCodes } from './RecoveryCodes';
 import { useSave } from './Tables';
 
 /**
- * Configuration : personnes du foyer, rattachement des opérations à une personne, et sécurité. Les comptes et cartes se règlent sur l'écran Comptes, les catégories sur l'écran Catégories.
+ * Configuration : personnes du foyer, rattachement des opérations à une personne, synthèse des catégories
+ * (lien vers leur écran) et sécurité. Les comptes et cartes se règlent sur l'écran Comptes.
  */
 
 interface Personne { id: number; nom: string; ordre: number; usage: { comptes: number; cartes: number; charges: number; transactions: number } }
 
-export function Configuration({ refreshMeta, params }: ScreenProps) {
+export function Configuration({ meta, refreshMeta, params }: ScreenProps) {
   const personnes = useApi<Personne[]>('/api/personnes');
   const voir = params.get('voir');
 
@@ -33,11 +35,10 @@ export function Configuration({ refreshMeta, params }: ScreenProps) {
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Configuration</h1>
-          <p className="page-sub">Foyer et sécurité. Les comptes, cartes et catégories ont leur propre écran.</p>
+          <p className="page-sub">Foyer, catégories et sécurité. Les comptes et cartes ont leur propre écran.</p>
         </div>
         <div className="page-actions">
           <a className="bd-btn bd-btn-secondary" href="#/comptes" style={{ textDecoration: 'none' }}>Comptes et cartes</a>
-          <a className="bd-btn bd-btn-secondary" href="#/categories" style={{ textDecoration: 'none' }}>Catégories et règles</a>
         </div>
       </header>
 
@@ -52,10 +53,65 @@ export function Configuration({ refreshMeta, params }: ScreenProps) {
         <Rattachement multi={(personnes.data?.length ?? 0) > 1} />
       </section>
 
+      <section id="categories" className="stack-lg" aria-labelledby="titre-categories">
+        <header className="config-section-head">
+          <h2 id="titre-categories" className="section-title">Catégories</h2>
+        </header>
+        <CategoriesCard nbCategories={meta?.categories.length ?? 0} nbParents={meta?.categories.filter((c) => c.parent_id === null).length ?? 0} />
+      </section>
+
       <div id="securite">
         <Security />
       </div>
     </main>
+  );
+}
+
+/** Carte de synthèse des catégories ; un clic ouvre l'écran Catégories. */
+function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbParents: number }) {
+  const overview = useApi<{ compteurs: Record<string, number> }>('/api/categorisation');
+  const rules = useApi<unknown[]>('/api/rules');
+  const c = overview.data?.compteurs ?? {};
+  const total = Object.values(c).reduce((s, n) => s + n, 0);
+  const n = (k: string) => c[k] ?? 0;
+  const pct = (v: number) => (total ? Math.round((v / total) * 100) : 0);
+  const classees = total - n('aucune');
+  const parts = [
+    { k: 'rule', label: 'par règle' },
+    { k: 'bourso', label: 'catégorie de la banque' },
+    { k: 'manual', label: 'à la main' },
+    { k: 'llm', label: 'suggérées' },
+  ];
+  const plural = (v: number, one: string, many = one + 's') => `${v.toLocaleString('fr-FR')} ${v > 1 ? many : one}`;
+  return (
+    <a className="bd-panel config-card" href="#/categories">
+      <span className="config-card-head">
+        <span className="bd-panel-ico" aria-hidden="true"><Icon name="tags" /></span>
+        <span className="config-card-title">Catégories et règles</span>
+        <ChevronRight size={18} className="config-card-chev" aria-hidden="true" />
+      </span>
+      {overview.data ? (
+        <>
+          <span className="config-card-big">
+            <b>{pct(classees)} %</b> des opérations ont une catégorie
+          </span>
+          <span className="config-card-bar" aria-hidden="true">
+            {parts.map((p) => (n(p.k) ? <span key={p.k} className={`is-${p.k}`} style={{ width: `${pct(n(p.k))}%` }} title={`${n(p.k)} ${p.label}`} /> : null))}
+          </span>
+          <span className="config-card-facts">
+            {plural(nbParents, 'catégorie')} · {plural(nbCategories - nbParents, 'sous-catégorie')} · {plural(rules.data?.length ?? 0, 'règle')}
+          </span>
+          {n('llm') || n('aucune') ? (
+            <span className="config-card-todo">
+              {n('llm') ? <span className="bd-badge bd-badge-warning">{plural(n('llm'), 'suggestion')} à vérifier</span> : null}
+              {n('aucune') ? <span className="bd-badge">{plural(n('aucune'), 'opération')} sans catégorie</span> : null}
+            </span>
+          ) : null}
+        </>
+      ) : (
+        <span className="muted">Chargement…</span>
+      )}
+    </a>
   );
 }
 

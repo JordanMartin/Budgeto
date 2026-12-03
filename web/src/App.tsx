@@ -136,13 +136,10 @@ export function App() {
     ] },
     { id: 'comptes', label: 'Comptes', icon: 'wallet', section: 'Patrimoine' },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined, section: 'Gérer' },
-    { id: 'categories', label: 'Catégories', icon: 'tags', count: meta?.aVerifier || undefined, subs: [
-      { label: 'Libellés sans catégorie', href: '#/categories?voir=sans-categorie' },
-      { label: 'Règles', href: '#/categories?voir=regles' },
-      { label: 'Catégories et icônes', href: '#/categories?voir=categories' },
-    ] },
-    { id: 'configuration', label: 'Configuration', icon: 'settings', subs: [
+    // Les catégories se règlent depuis Configuration (carte de synthèse) : leurs suggestions à vérifier y sont comptées.
+    { id: 'configuration', label: 'Configuration', icon: 'settings', count: meta?.aVerifier || undefined, subs: [
       { label: 'Foyer', href: '#/configuration?voir=foyer' },
+      { label: 'Catégories', href: '#/categories' },
       { label: 'Sécurité', href: '#/configuration?voir=securite' },
     ] },
   ];
@@ -157,7 +154,7 @@ export function App() {
     <div className="app">
       <AppNav
         items={items}
-        active={route.screen}
+        active={route.screen === 'categories' ? 'configuration' : route.screen}
         home="accueil"
         onSelect={(id) => navigate(id as Screen)}
         top={
