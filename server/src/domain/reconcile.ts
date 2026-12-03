@@ -1,5 +1,6 @@
 import type { DB } from '../db.js';
 import { addDays } from './queries.js';
+import { matchRecurring } from './recurring.js';
 import { matchSettlements, pairTransfers, settlementLast4, type CardOp } from './matching.js';
 
 interface TxRow {
@@ -147,4 +148,6 @@ export function reconcile(db: DB): void {
       if (rule) setType.run('contribution', null, rule.contributeur, t.id);
     }
   })();
+  // Charges fixes : leurs transactions dépendent des types (les mouvements neutres en sont exclus).
+  matchRecurring(db);
 }

@@ -9,6 +9,10 @@ import { categorize, createRule, getRule, listRules, previewRule, ruleMatches, s
 import { getSplits, setSplits, SplitError, type SplitPart } from './domain/splits.js';
 import { budgetHistory, budgetsForMonth, setBudget, activeBudgets } from './domain/budgets.js';
 import { stats } from './domain/stats.js';
+import {
+  createRecurring, deleteRecurring, detectRecurring, getRecurring, ignoreDetected, matchRecurring, previewRecurring, recurringOverview, updateRecurring, validateRecurring,
+  type RecurringInput,
+} from './domain/recurring.js';
 import { categorisationOverview, llmAvailable, suggestWithLlm, LlmError } from './domain/llm.js';
 
 const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif'] as const;
@@ -60,6 +64,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     categories: nums(q.categories),
     types: list(q.types),
     contributeur: (q.contributeur as string) || undefined,
+    recurring: nums(q.recurring),
     sources: list(q.sources),
     q: (q.q as string) || undefined,
     sort: TX_SORTS.includes(q.sort as TxSort) ? (q.sort as TxSort) : 'date',
@@ -79,6 +84,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
     aVerifier: db.prepare("SELECT COUNT(*) FROM \"transaction\" WHERE category_source = 'llm'").pluck().get(),
     llm: llmAvailable(),
+    charges: db.prepare('SELECT id, nom, actif FROM recurring ORDER BY nom COLLATE NOCASE').all(),
   }));
 
   // ---------------------------------------------------------------- Comptes
@@ -253,8 +259,21 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       v.type_manuel = 1;
       if (!('type' in b) && b.contributeur) v.type = 'contribution';
     }
+    // Charge fixe : un rattachement à la main n'est plus recalculé ; « auto » revient au motif.
+    let needsMatch = false;
+    if ('recurring_id' in b) {
+      if (b.recurring_id === 'auto') {
+        v.recurring_manuel = 0;
+        needsMatch = true;
+      } else {
+        if (b.recurring_id != null && !getRecurring(db, Number(b.recurring_id))) return reply.code(400).send({ error: 'Charge fixe inconnue.' });
+        v.recurring_id = b.recurring_id == null || b.recurring_id === '' ? null : Number(b.recurring_id);
+        v.recurring_manuel = 1;
+      }
+    }
     update(db, 'transaction', id, v);
     if (needsReconcile) reconcile(db);
+    else if (needsMatch) matchRecurring(db);
     if (needsCategorize) categorize(db);
     return db.prepare('SELECT * FROM "transaction" WHERE id = ?').get(id);
   });
@@ -364,6 +383,66 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     return { ok: true };
   });
   app.get<{ Params: { id: string } }>('/api/budgets/:id/history', async (req) => budgetHistory(db, Number(req.params.id)));
+
+  // ---------------------------------------------------------------- Charges fixes (V3)
+  const recurringBody = (b: Record<string, any>): RecurringInput => {
+    const v: RecurringInput = {};
+    for (const k of ['nom', 'libelle_op', 'libelle_valeur', 'periodicite', 'mois_debut', 'mois_fin', 'note'] as const) if (k in b) (v as any)[k] = b[k] === '' ? null : b[k];
+    for (const k of ['account_id', 'category_id', 'jour'] as const) if (k in b) (v as any)[k] = b[k] === '' || b[k] == null ? null : Number(b[k]);
+    for (const k of ['montant_attendu', 'tolerance'] as const)
+      if (k in b) {
+        const x = b[k];
+        (v as any)[k] = x === '' || x == null ? null : typeof x === 'number' ? x : Math.abs(parseAmountFr(String(x)));
+      }
+    if ('actif' in b) v.actif = !!b.actif;
+    if ('repartition' in b) v.repartition = b.repartition ?? null;
+    return v;
+  };
+  app.get<{ Querystring: { mois?: string } }>('/api/recurring', async (req, reply) => {
+    const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
+    return recurringOverview(db, mois);
+  });
+  app.post<{ Body: Record<string, any> }>('/api/recurring', async (req, reply) => {
+    let v: RecurringInput;
+    try {
+      v = recurringBody(req.body ?? {});
+    } catch {
+      return reply.code(400).send({ error: 'Montant illisible.' });
+    }
+    const err = validateRecurring(v);
+    if (err) return reply.code(400).send({ error: err });
+    const id = createRecurring(db, v);
+    if (req.body?.ignorer) ignoreDetected(db, String(req.body.ignorer));
+    return { id };
+  });
+  app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/recurring/:id', async (req, reply) => {
+    const cur = getRecurring(db, Number(req.params.id));
+    if (!cur) return reply.code(404).send({ error: 'Charge fixe inconnue.' });
+    let v: RecurringInput;
+    try {
+      v = recurringBody(req.body ?? {});
+    } catch {
+      return reply.code(400).send({ error: 'Montant illisible.' });
+    }
+    const err = validateRecurring({ ...cur, ...v });
+    if (err) return reply.code(400).send({ error: err });
+    updateRecurring(db, cur.id, v);
+    return { ok: true };
+  });
+  app.delete<{ Params: { id: string } }>('/api/recurring/:id', async (req) => {
+    deleteRecurring(db, Number(req.params.id));
+    return { ok: true };
+  });
+  app.post<{ Body: { libelle_op?: 'contient' | 'commence' | 'egal'; libelle_valeur?: string; account_id?: number | null; id?: number } }>('/api/recurring/preview', async (req) =>
+    previewRecurring(db, { libelle_op: req.body.libelle_op ?? 'contient', libelle_valeur: req.body.libelle_valeur ?? '', account_id: req.body.account_id ?? null }, req.body.id),
+  );
+  app.get('/api/recurring/detect', async () => detectRecurring(db));
+  app.post<{ Body: { cle: string } }>('/api/recurring/ignore', async (req, reply) => {
+    if (!req.body?.cle) return reply.code(400).send({ error: 'Clé manquante.' });
+    ignoreDetected(db, req.body.cle);
+    return { ok: true };
+  });
 
   // ---------------------------------------------------------------- Anomalies et transferts
   app.get('/api/anomalies', async () => anomalies(db));

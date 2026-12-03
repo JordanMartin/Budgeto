@@ -154,6 +154,15 @@ export function buildDiagnostic(db: DB, opts: DiagnosticOptions = {}) {
           liens_existants: db.prepare(`SELECT * FROM transfer_link WHERE tx_out_id IN (${ids.map(() => '?').join(',')}) OR tx_in_id IN (${ids.map(() => '?').join(',')})`).all(...ids, ...ids),
         };
       }
+      case 'charge_absente':
+      case 'charge_montant': {
+        const charge = db.prepare('SELECT id, nom, libelle_op, libelle_valeur, account_id, montant_attendu, tolerance, jour, periodicite, mois_debut, mois_fin FROM recurring WHERE id = ?').get(d.recurringId) as Record<string, unknown>;
+        return {
+          explication: 'charge : configuration de la charge fixe. rattachees : ses transactions sur 6 mois avant l’échéance. Une échéance cherche la transaction rattachée la plus proche de sa date prévue, à moins d’une demi-période.',
+          charge: { ...charge, libelle_valeur: label(charge.libelle_valeur as string) },
+          rattachees: (txSql('recurring_id = ? AND date_budget BETWEEN ? AND ?').all(d.recurringId, addDays(d.prevue, -183), addDays(d.prevue, 45)) as TxRow[]).map(tx),
+        };
+      }
       case 'releve_ancien':
         return { releves: db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date').all(d.accountId) };
       default:
@@ -162,6 +171,8 @@ export function buildDiagnostic(db: DB, opts: DiagnosticOptions = {}) {
   };
 
   const sanitize = (a: Anomaly): Anomaly => {
+    if ((a.kind === 'charge_absente' || a.kind === 'charge_montant') && (a.data as any).transaction)
+      return { ...a, data: { ...a.data, transaction: { ...(a.data as any).transaction, libelle: label((a.data as any).transaction.libelle) } } };
     if (a.kind !== 'transfert_ambigu') return a;
     const data = a.data as Record<string, any>;
     const leg = (l: { libelle: string }) => ({ ...l, libelle: label(l.libelle) });

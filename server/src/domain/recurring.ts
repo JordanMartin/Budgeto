@@ -1,0 +1,607 @@
+import type { DB } from '../db.js';
+import { addDays, today } from './queries.js';
+import { ruleMatches, suggestPattern, type LabelOp } from './rules.js';
+import { addMonths, monthEnd } from './stats.js';
+
+/**
+ * Charges fixes (V3).
+ *
+ * Une charge fixe est déclarée (nom, motif de libellé, montant attendu, jour, périodicité) ou
+ * proposée par la détection, puis rapprochée des transactions réelles :
+ *   - toute transaction au débit, non neutre, dont le libellé correspond au motif (et au compte s'il
+ *     est fixé) est rattachée à la charge, sauf rattachement manuel ;
+ *   - chaque échéance attendue (mois, trimestre…) cherche la transaction rattachée la plus proche
+ *     de sa date prévue, dans une fenêtre d'une demi-période ;
+ *   - une échéance passée sans transaction est « absente » (alerte) si les données du compte couvrent
+ *     cette date, « non importée » sinon ; un montant hors tolérance est signalé.
+ * La répartition indique la part (en %) de chaque personne, pour voir ce que chacun paie.
+ */
+
+export const PERIODICITES = { mensuel: 1, trimestriel: 3, semestriel: 6, annuel: 12 } as const;
+export type Periodicite = keyof typeof PERIODICITES;
+
+/** Jours de retard tolérés après la date prévue avant de déclarer une échéance absente. */
+export const GRACE_JOURS = 5;
+/** Les alertes portent sur les échéances des 3 derniers mois. */
+const ALERTE_MOIS = 3;
+
+export type Repartition = Record<string, number>;
+
+export interface Recurring {
+  id: number;
+  nom: string;
+  libelle_op: LabelOp;
+  libelle_valeur: string | null;
+  account_id: number | null;
+  category_id: number | null;
+  /** Montant attendu par échéance, en centimes positifs (null : pas de contrôle du montant). */
+  montant_attendu: number | null;
+  /** Écart toléré, en centimes (null : 5 % du montant, au moins 1 €). */
+  tolerance: number | null;
+  jour: number | null;
+  periodicite: Periodicite;
+  mois_debut: string | null;
+  mois_fin: string | null;
+  actif: boolean;
+  repartition: Repartition | null;
+  note: string | null;
+}
+
+interface RecurringRow extends Omit<Recurring, 'actif' | 'repartition'> {
+  actif: number;
+  repartition: string | null;
+}
+
+const toRecurring = (r: RecurringRow): Recurring => ({
+  ...r,
+  periodicite: (r.periodicite in PERIODICITES ? r.periodicite : 'mensuel') as Periodicite,
+  actif: !!r.actif,
+  repartition: r.repartition ? (JSON.parse(r.repartition) as Repartition) : null,
+});
+
+export function listRecurring(db: DB): Recurring[] {
+  return (db.prepare('SELECT * FROM recurring ORDER BY nom COLLATE NOCASE, id').all() as RecurringRow[]).map(toRecurring);
+}
+
+export function getRecurring(db: DB, id: number): Recurring | null {
+  const r = db.prepare('SELECT * FROM recurring WHERE id = ?').get(id) as RecurringRow | undefined;
+  return r ? toRecurring(r) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Saisie
+// ---------------------------------------------------------------------------
+
+export interface RecurringInput {
+  nom?: string;
+  libelle_op?: LabelOp;
+  libelle_valeur?: string | null;
+  account_id?: number | null;
+  category_id?: number | null;
+  montant_attendu?: number | null;
+  tolerance?: number | null;
+  jour?: number | null;
+  periodicite?: Periodicite;
+  mois_debut?: string | null;
+  mois_fin?: string | null;
+  actif?: boolean;
+  repartition?: Repartition | null;
+  note?: string | null;
+}
+
+const YM = /^\d{4}-\d{2}$/;
+
+/** Nettoie une répartition : noms sans espaces superflus, parts > 0 ; null si vide. */
+export function cleanRepartition(r: Repartition | null | undefined): Repartition | null {
+  if (!r) return null;
+  const out: Repartition = {};
+  for (const [k, v] of Object.entries(r)) {
+    const nom = k.trim();
+    const part = Math.round(Number(v) * 100) / 100;
+    if (nom && part > 0) out[nom] = (out[nom] ?? 0) + part;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+export function validateRecurring(v: RecurringInput): string | null {
+  if (!v.nom?.trim()) return 'Nom obligatoire.';
+  if (!v.libelle_valeur?.trim()) return 'Motif de libellé obligatoire : il reconnaît les transactions de la charge.';
+  if (v.libelle_op && !['contient', 'commence', 'egal'].includes(v.libelle_op)) return 'Opérateur de libellé inconnu.';
+  if (v.periodicite && !(v.periodicite in PERIODICITES)) return 'Périodicité inconnue.';
+  if (v.jour != null && (!Number.isInteger(v.jour) || v.jour < 1 || v.jour > 31)) return 'Le jour est entre 1 et 31.';
+  if (v.montant_attendu != null && (!Number.isFinite(v.montant_attendu) || v.montant_attendu < 0)) return 'Montant attendu invalide.';
+  if (v.tolerance != null && (!Number.isFinite(v.tolerance) || v.tolerance < 0)) return 'Tolérance invalide.';
+  if (v.mois_debut && !YM.test(v.mois_debut)) return 'Mois de début invalide (AAAA-MM).';
+  if (v.mois_fin && !YM.test(v.mois_fin)) return 'Mois de fin invalide (AAAA-MM).';
+  if (v.mois_debut && v.mois_fin && v.mois_fin < v.mois_debut) return 'Le mois de fin précède le mois de début.';
+  if (v.repartition) {
+    for (const [k, p] of Object.entries(v.repartition)) {
+      if (!k.trim()) return 'Chaque part de la répartition a un nom.';
+      if (!Number.isFinite(Number(p)) || Number(p) < 0) return `Part de ${k} invalide.`;
+    }
+    const r = cleanRepartition(v.repartition);
+    const total = r ? Object.values(r).reduce((s, p) => s + p, 0) : 0;
+    if (r && Math.abs(total - 100) > 0.01) return `La répartition fait ${String(Math.round(total * 100) / 100).replace('.', ',')} % au lieu de 100 %.`;
+  }
+  return null;
+}
+
+const COLUMNS = ['nom', 'libelle_op', 'libelle_valeur', 'account_id', 'category_id', 'montant_attendu', 'tolerance', 'jour', 'periodicite', 'mois_debut', 'mois_fin', 'actif', 'repartition', 'note'] as const;
+
+function toRow(v: RecurringInput): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of COLUMNS) {
+    if (!(k in v)) continue;
+    const x = (v as Record<string, unknown>)[k];
+    if (k === 'actif') out[k] = x === false ? 0 : 1;
+    else if (k === 'repartition') out[k] = cleanRepartition(x as Repartition) ? JSON.stringify(cleanRepartition(x as Repartition)) : null;
+    else if (k === 'montant_attendu' || k === 'tolerance') out[k] = x == null || x === '' ? null : Math.abs(Math.round(Number(x)));
+    else if (typeof x === 'string') out[k] = x.trim() || null;
+    else out[k] = x ?? null;
+  }
+  return out;
+}
+
+export function createRecurring(db: DB, v: RecurringInput): number {
+  const row = { libelle_op: 'contient', periodicite: 'mensuel', ...toRow(v), created_at: new Date().toISOString().slice(0, 19).replace('T', ' ') };
+  const keys = Object.keys(row);
+  const id = Number(db.prepare(`INSERT INTO recurring (${keys.join(', ')}) VALUES (${keys.map((k) => '@' + k).join(', ')})`).run(row).lastInsertRowid);
+  matchRecurring(db);
+  return id;
+}
+
+export function updateRecurring(db: DB, id: number, v: RecurringInput): void {
+  const row = toRow(v);
+  const keys = Object.keys(row);
+  if (keys.length) db.prepare(`UPDATE recurring SET ${keys.map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...row, id });
+  matchRecurring(db);
+}
+
+export function deleteRecurring(db: DB, id: number): void {
+  db.transaction(() => {
+    db.prepare('UPDATE "transaction" SET recurring_id = NULL, recurring_manuel = 0 WHERE recurring_id = ?').run(id);
+    db.prepare('DELETE FROM recurring WHERE id = ?').run(id);
+  })();
+  matchRecurring(db);
+}
+
+// ---------------------------------------------------------------------------
+// Rattachement des transactions
+// ---------------------------------------------------------------------------
+
+export interface RecurringTarget {
+  libelle_brut: string;
+  montant: number;
+  account_id: number;
+  type: string;
+}
+
+/** Une charge fixe est un débit non neutre (ni règlement carte, ni transfert interne) qui correspond au motif. */
+export function recurringMatches(r: Pick<Recurring, 'libelle_op' | 'libelle_valeur' | 'account_id'>, t: RecurringTarget): boolean {
+  if (!r.libelle_valeur?.trim()) return false;
+  if (t.montant >= 0 || t.type === 'transfert_interne' || t.type === 'reglement_carte') return false;
+  return ruleMatches({ libelle: { op: r.libelle_op, valeur: r.libelle_valeur }, accountId: r.account_id ?? undefined }, t);
+}
+
+/** Rattache chaque transaction à la première charge fixe dont le motif correspond (idempotent). */
+export function matchRecurring(db: DB): void {
+  const charges = listRecurring(db).filter((r) => r.libelle_valeur);
+  const txs = db
+    .prepare('SELECT id, libelle_brut, montant, account_id, type, recurring_id FROM "transaction" WHERE recurring_manuel = 0')
+    .all() as (RecurringTarget & { id: number; recurring_id: number | null })[];
+  const set = db.prepare('UPDATE "transaction" SET recurring_id = ? WHERE id = ?');
+  db.transaction(() => {
+    for (const t of txs) {
+      // Une charge active passe avant une charge arrêtée qui aurait le même motif.
+      const r = charges.find((c) => c.actif && recurringMatches(c, t)) ?? charges.find((c) => recurringMatches(c, t));
+      const next = r?.id ?? null;
+      if (next !== t.recurring_id) set.run(next, t.id);
+    }
+  })();
+}
+
+/** Transactions que reconnaîtrait un motif (aperçu dans le formulaire). */
+export function previewRecurring(db: DB, r: Pick<Recurring, 'libelle_op' | 'libelle_valeur' | 'account_id'>, excludeId?: number) {
+  const txs = db
+    .prepare(
+      `SELECT t.id, t.libelle_brut, t.montant, t.account_id, t.type, t.date_budget, t.category_id, t.recurring_id, t.recurring_manuel, a.nom AS compte, a.proprietaire
+       FROM "transaction" t JOIN account a ON a.id = t.account_id ORDER BY t.date_budget DESC, t.id DESC`,
+    )
+    .all() as (RecurringTarget & { id: number; date_budget: string; category_id: number | null; recurring_id: number | null; recurring_manuel: number; compte: string; proprietaire: string | null })[];
+  const hits = txs.filter((t) => recurringMatches(r, t));
+  const autres = hits.filter((t) => t.recurring_id != null && t.recurring_id !== excludeId).length;
+  const montants = hits.slice(0, 6).map((t) => -t.montant).sort((a, b) => a - b);
+  return {
+    total: hits.length,
+    /** Transactions déjà rattachées à une autre charge. */
+    autres,
+    jour: medianDay(hits.slice(0, 12).map((t) => Number(t.date_budget.slice(8, 10)))),
+    montant: montants.length ? montants[Math.floor(montants.length / 2)] : null,
+    premierMois: hits.length ? hits[hits.length - 1].date_budget.slice(0, 7) : null,
+    categoryId: mostFrequent(hits.slice(0, 12).map((t) => t.category_id)),
+    exemples: hits.slice(0, 5).map((t) => ({ id: t.id, date: t.date_budget, libelle: t.libelle_brut, montant: t.montant, compte: t.compte })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Échéances
+// ---------------------------------------------------------------------------
+
+export type Statut = 'payee' | 'montant_different' | 'a_venir' | 'non_importee' | 'absente';
+
+export interface Echeance {
+  mois: string;
+  /** Date prévue (AAAA-MM-JJ). */
+  prevue: string;
+  statut: Statut;
+  transaction: { id: number; date: string; montant: number; libelle: string } | null;
+  /** Montant réellement payé (centimes positifs) si la transaction est trouvée. */
+  paye: number | null;
+  /** Écart avec le montant attendu (payé − attendu), si les deux sont connus. */
+  ecart: number | null;
+}
+
+interface LinkedTx {
+  id: number;
+  date_budget: string;
+  montant: number;
+  libelle_brut: string;
+  account_id: number;
+}
+
+const monthsDiff = (a: string, b: string) => {
+  const [ya, ma] = a.split('-').map(Number);
+  const [yb, mb] = b.split('-').map(Number);
+  return (yb - ya) * 12 + (mb - ma);
+};
+
+const dayDiff = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+
+/** Jour médian d'une série de jours du mois, en tenant compte du passage d'un mois à l'autre (30, 31, 1, 2). */
+export function medianDay(days: number[]): number | null {
+  if (!days.length) return null;
+  let best = days[0];
+  let bestCost = Infinity;
+  for (let c = 1; c <= 31; c++) {
+    const cost = days.reduce((s, d) => s + Math.min(Math.abs(d - c), 31 - Math.abs(d - c)), 0);
+    if (cost < bestCost) (best = c), (bestCost = cost);
+  }
+  return best;
+}
+
+function mostFrequent<T>(xs: (T | null)[]): T | null {
+  const counts = new Map<T, number>();
+  for (const x of xs) if (x != null) counts.set(x, (counts.get(x) ?? 0) + 1);
+  let best: T | null = null;
+  let n = 0;
+  for (const [k, c] of counts) if (c > n) (best = k), (n = c);
+  return best;
+}
+
+/** Date prévue d'une échéance : le jour de la charge, ramené au dernier jour des mois courts. */
+export function expectedDate(mois: string, jour: number): string {
+  const last = Number(monthEnd(mois).slice(8, 10));
+  return `${mois}-${String(Math.min(jour, last)).padStart(2, '0')}`;
+}
+
+export const toleranceOf = (r: Pick<Recurring, 'tolerance' | 'montant_attendu'>) =>
+  r.tolerance ?? Math.max(100, Math.round(((r.montant_attendu ?? 0) * 5) / 100));
+
+/** Mois de première échéance : celui déclaré, sinon celui de la première transaction rattachée. */
+function startMonth(r: Recurring, linked: LinkedTx[], ref: string): string {
+  return r.mois_debut ?? linked[0]?.date_budget.slice(0, 7) ?? ref.slice(0, 7);
+}
+
+/** Mois d'échéance d'une charge entre deux mois inclus. */
+export function dueMonths(r: Pick<Recurring, 'periodicite' | 'mois_fin'>, debut: string, from: string, to: string): string[] {
+  const step = PERIODICITES[r.periodicite];
+  const out: string[] = [];
+  const end = r.mois_fin && r.mois_fin < to ? r.mois_fin : to;
+  let m = debut;
+  if (m < from) m = addMonths(debut, Math.ceil(monthsDiff(debut, from) / step) * step);
+  for (; m <= end && out.length < 400; m = addMonths(m, step)) out.push(m);
+  return out;
+}
+
+interface Context {
+  ref: string;
+  /** Première et dernière date d'opération importée, par compte et toutes confondues. */
+  couverture: Map<number | 'tous', { min: string; max: string }>;
+}
+
+function context(db: DB, ref: string): Context {
+  const rows = db.prepare('SELECT account_id, MIN(date_op) AS min, MAX(date_op) AS max FROM "transaction" GROUP BY account_id').all() as {
+    account_id: number; min: string; max: string;
+  }[];
+  const couverture = new Map<number | 'tous', { min: string; max: string }>(rows.map((r) => [r.account_id, { min: r.min, max: r.max }]));
+  if (rows.length)
+    couverture.set('tous', { min: rows.reduce((m, r) => (r.min < m ? r.min : m), rows[0].min), max: rows.reduce((m, r) => (r.max > m ? r.max : m), rows[0].max) });
+  return { ref, couverture };
+}
+
+/**
+ * Échéances d'une charge entre deux mois. Chaque échéance prend la transaction rattachée la plus proche
+ * de sa date prévue, à moins d'une demi-période ; une transaction ne sert qu'une fois.
+ */
+export function schedule(r: Recurring, linked: LinkedTx[], from: string, to: string, ctx: Context, jourDefaut?: number | null): Echeance[] {
+  const step = PERIODICITES[r.periodicite];
+  const half = Math.round((step * 30.4) / 2);
+  const jour = r.jour ?? jourDefaut ?? 1;
+  const debut = startMonth(r, linked, ctx.ref);
+  // On part d'une échéance plus tôt pour que les transactions déjà prises ne soient pas reprises.
+  const mois = dueMonths(r, debut, addMonths(from, -step), to);
+  const used = new Set<number>();
+  const cov = (r.account_id != null ? ctx.couverture.get(r.account_id) : undefined) ?? ctx.couverture.get('tous');
+  const tol = toleranceOf(r);
+  const out: Echeance[] = [];
+  for (const m of mois) {
+    const prevue = expectedDate(m, jour);
+    let best: LinkedTx | null = null;
+    let bestGap = Infinity;
+    for (const t of linked) {
+      if (used.has(t.id)) continue;
+      const gap = Math.abs(dayDiff(prevue, t.date_budget));
+      // Fenêtre [prévue − demi-période, prévue + demi-période[ : deux échéances voisines ne se recouvrent pas.
+      const inWindow = dayDiff(prevue, t.date_budget) >= -half && dayDiff(prevue, t.date_budget) < half;
+      if (inWindow && gap < bestGap) (best = t), (bestGap = gap);
+    }
+    if (best) used.add(best.id);
+    if (m < from) continue;
+    let statut: Statut;
+    let ecart: number | null = null;
+    const paye = best ? -best.montant : null;
+    if (best) {
+      ecart = r.montant_attendu != null ? paye! - r.montant_attendu : null;
+      statut = ecart != null && Math.abs(ecart) > tol ? 'montant_different' : 'payee';
+    } else {
+      const limite = addDays(prevue, GRACE_JOURS);
+      if (limite >= ctx.ref) statut = 'a_venir';
+      else if (!cov || cov.max < limite || cov.min > prevue) statut = 'non_importee';
+      else statut = 'absente';
+    }
+    out.push({
+      mois: m,
+      prevue,
+      statut,
+      transaction: best ? { id: best.id, date: best.date_budget, montant: best.montant, libelle: best.libelle_brut } : null,
+      paye,
+      ecart,
+    });
+  }
+  return out;
+}
+
+function linkedByCharge(db: DB): Map<number, LinkedTx[]> {
+  const rows = db
+    .prepare('SELECT id, date_budget, montant, libelle_brut, account_id, recurring_id FROM "transaction" WHERE recurring_id IS NOT NULL ORDER BY date_budget, id')
+    .all() as (LinkedTx & { recurring_id: number })[];
+  const out = new Map<number, LinkedTx[]>();
+  for (const r of rows) {
+    const list = out.get(r.recurring_id) ?? [];
+    list.push(r);
+    out.set(r.recurring_id, list);
+  }
+  return out;
+}
+
+/** Part de chaque personne dans un montant, au centime, le reste d'arrondi allant à la plus grosse part. */
+export function splitAmount(cents: number, repartition: Repartition | null): { personne: string | null; montant: number }[] {
+  if (!repartition) return [{ personne: null, montant: cents }];
+  const entries = Object.entries(repartition);
+  const total = entries.reduce((s, [, p]) => s + p, 0) || 100;
+  const parts = entries.map(([personne, p]) => ({ personne: personne as string | null, montant: Math.floor((cents * p) / total) }));
+  const reste = cents - parts.reduce((s, p) => s + p.montant, 0);
+  const big = entries.reduce((bi, [, p], i) => (p > entries[bi][1] ? i : bi), 0);
+  parts[big].montant += reste;
+  return parts;
+}
+
+// ---------------------------------------------------------------------------
+// Vue du mois
+// ---------------------------------------------------------------------------
+
+export function recurringOverview(db: DB, mois: string, ref = today()) {
+  const ctx = context(db, ref);
+  const linked = linkedByCharge(db);
+  const cats = new Map(
+    (db.prepare('SELECT c.id, c.nom, c.couleur, p.nom AS parent, p.couleur AS parent_couleur FROM category c LEFT JOIN category p ON p.id = c.parent_id').all() as {
+      id: number; nom: string; couleur: string | null; parent: string | null; parent_couleur: string | null;
+    }[]).map((c) => [c.id, c]),
+  );
+  const comptes = new Map((db.prepare('SELECT id, nom FROM account').all() as { id: number; nom: string }[]).map((a) => [a.id, a.nom]));
+  const charges = listRecurring(db).map((r) => {
+    const txs = linked.get(r.id) ?? [];
+    const jourDefaut = medianDay(txs.slice(-12).map((t) => Number(t.date_budget.slice(8, 10))));
+    const historique = schedule(r, txs, addMonths(mois, -11), mois, ctx, jourDefaut).reverse();
+    const echeance = historique.find((e) => e.mois === mois) ?? null;
+    const step = PERIODICITES[r.periodicite];
+    const dernier = txs.length ? -txs[txs.length - 1].montant : null;
+    // Montant de référence : attendu, sinon le dernier payé.
+    const reference = r.montant_attendu ?? dernier ?? 0;
+    const c = r.category_id != null ? cats.get(r.category_id) : undefined;
+    const actif = r.actif && (!r.mois_fin || r.mois_fin >= mois) && startMonth(r, txs, ref) <= mois;
+    return {
+      ...r,
+      jourEffectif: r.jour ?? jourDefaut ?? 1,
+      moisDebutEffectif: startMonth(r, txs, ref),
+      toleranceEffective: toleranceOf(r),
+      compte: r.account_id != null ? comptes.get(r.account_id) ?? null : null,
+      categorie: c ? { nom: c.nom, parent: c.parent, couleur: c.couleur ?? c.parent_couleur } : null,
+      nbTransactions: txs.length,
+      dernierMontant: dernier,
+      /** Équivalent mensuel du montant de référence. */
+      mensuel: Math.round(reference / step),
+      enCours: actif,
+      echeance: actif ? echeance : null,
+      historique: historique.slice(0, 12),
+    };
+  });
+
+  // Totaux du mois et répartition par personne, sur les charges actives.
+  const actives = charges.filter((c) => c.enCours);
+  const dues = actives.filter((c) => c.echeance);
+  const montantMois = (c: (typeof charges)[number]) => c.echeance?.paye ?? c.montant_attendu ?? c.dernierMontant ?? 0;
+  const personnes = new Map<string | null, { personne: string | null; mois: number; mensuel: number; charges: number }>();
+  const add = (p: string | null, k: 'mois' | 'mensuel', v: number) => {
+    const cur = personnes.get(p) ?? { personne: p, mois: 0, mensuel: 0, charges: 0 };
+    cur[k] += v;
+    personnes.set(p, cur);
+  };
+  for (const c of actives) {
+    for (const s of splitAmount(c.mensuel, c.repartition)) add(s.personne, 'mensuel', s.montant);
+    if (c.echeance) for (const s of splitAmount(montantMois(c), c.repartition)) add(s.personne, 'mois', s.montant);
+    for (const s of splitAmount(1, c.repartition)) {
+      const cur = personnes.get(s.personne);
+      if (cur) cur.charges++;
+    }
+  }
+  const total = {
+    attendu: dues.reduce((s, c) => s + montantMois(c), 0),
+    paye: dues.reduce((s, c) => s + (c.echeance?.paye ?? 0), 0),
+    aVenir: dues.filter((c) => c.echeance?.statut === 'a_venir' || c.echeance?.statut === 'non_importee').reduce((s, c) => s + montantMois(c), 0),
+    mensuel: actives.reduce((s, c) => s + c.mensuel, 0),
+    alertes: dues.filter((c) => c.echeance?.statut === 'absente' || c.echeance?.statut === 'montant_different').length,
+  };
+  return {
+    mois,
+    charges,
+    total,
+    personnes: [...personnes.values()].sort((a, b) => (a.personne == null ? 1 : b.personne == null ? -1 : a.personne.localeCompare(b.personne, 'fr'))),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Alertes (écran Anomalies)
+// ---------------------------------------------------------------------------
+
+export interface RecurringAlert {
+  recurringId: number;
+  nom: string;
+  statut: 'absente' | 'montant_different';
+  echeance: Echeance;
+  attendu: number | null;
+  accountId: number | null;
+}
+
+/** Échéances absentes ou au montant changé, sur les 3 derniers mois, pour les charges actives. */
+export function recurringAlerts(db: DB, ref = today()): RecurringAlert[] {
+  const ctx = context(db, ref);
+  const linked = linkedByCharge(db);
+  const to = ref.slice(0, 7);
+  const from = addMonths(to, -(ALERTE_MOIS - 1));
+  const out: RecurringAlert[] = [];
+  for (const r of listRecurring(db)) {
+    if (!r.actif) continue;
+    const txs = linked.get(r.id) ?? [];
+    const jourDefaut = medianDay(txs.slice(-12).map((t) => Number(t.date_budget.slice(8, 10))));
+    for (const e of schedule(r, txs, from, to, ctx, jourDefaut))
+      if (e.statut === 'absente' || e.statut === 'montant_different')
+        out.push({ recurringId: r.id, nom: r.nom, statut: e.statut, echeance: e, attendu: r.montant_attendu, accountId: r.account_id });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Détection
+// ---------------------------------------------------------------------------
+
+export interface Detected {
+  cle: string;
+  nom: string;
+  motif: string;
+  accountId: number;
+  compte: string;
+  proprietaire: string | null;
+  periodicite: Periodicite;
+  jour: number;
+  montant: number;
+  dernierMontant: number;
+  derniereDate: string;
+  nb: number;
+  moisDebut: string;
+  categoryId: number | null;
+  tolerance: number;
+  exemple: string;
+}
+
+const titleCase = (s: string) => s.toLowerCase().replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase());
+
+/**
+ * Propose des charges fixes à partir des débits non rattachés des 14 derniers mois : même compte et même
+ * motif de libellé, au plus une fois par période, à jour presque fixe, encore présents récemment.
+ */
+export function detectRecurring(db: DB): Detected[] {
+  const last = db.prepare('SELECT MAX(date_budget) FROM "transaction"').pluck().get() as string | null;
+  if (!last) return [];
+  const since = `${addMonths(last.slice(0, 7), -13)}-01`;
+  const ignored = new Set(db.prepare('SELECT cle FROM recurring_ignore').pluck().all() as string[]);
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.account_id, t.date_budget, t.montant, t.libelle_brut, t.libelle_suggere, t.category_id, a.nom AS compte, a.proprietaire
+       FROM "transaction" t JOIN account a ON a.id = t.account_id
+       WHERE t.montant < 0 AND t.type = 'normal' AND t.recurring_id IS NULL AND t.recurring_manuel = 0 AND t.date_budget >= ?
+       ORDER BY t.date_budget, t.id`,
+    )
+    .all(since) as {
+    id: number; account_id: number; date_budget: string; montant: number; libelle_brut: string; libelle_suggere: string | null;
+    category_id: number | null; compte: string; proprietaire: string | null;
+  }[];
+
+  const groups = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const motif = suggestPattern(r.libelle_brut);
+    if (motif.length < 3) continue;
+    const cle = `${r.account_id}|${motif}`;
+    const g = groups.get(cle) ?? [];
+    g.push(r);
+    groups.set(cle, g);
+  }
+
+  const out: Detected[] = [];
+  for (const [cle, g] of groups) {
+    if (ignored.has(cle) || g.length < 3) continue;
+    const months = [...new Set(g.map((t) => t.date_budget.slice(0, 7)))];
+    if (months.length < 3 || g.length > months.length * 1.34) continue;
+    const gaps = months.slice(1).map((m, i) => monthsDiff(months[i], m));
+    const step = mostFrequent(gaps)!;
+    const periodicite = (Object.entries(PERIODICITES).find(([, s]) => s === step)?.[0] ?? null) as Periodicite | null;
+    if (!periodicite || gaps.filter((x) => x === step).length < gaps.length * 0.75) continue;
+    // Toujours en cours : dernière occurrence au plus une période (et un mois de marge) avant les dernières données.
+    if (monthsDiff(months[months.length - 1], last.slice(0, 7)) > step + 1) continue;
+    const days = g.map((t) => Number(t.date_budget.slice(8, 10)));
+    const jour = medianDay(days)!;
+    const near = days.filter((d) => Math.min(Math.abs(d - jour), 31 - Math.abs(d - jour)) <= 4).length;
+    if (near < g.length * 0.75) continue;
+    const montants = g.map((t) => -t.montant).sort((a, b) => a - b);
+    const median = montants[Math.floor(montants.length / 2)];
+    const recent = g.slice(-6).map((t) => -t.montant);
+    const spread = Math.max(...recent.map((m) => Math.abs(m - median)));
+    const motif = cle.slice(cle.indexOf('|') + 1);
+    const sugg = mostFrequent(g.map((t) => t.libelle_suggere?.trim() || null));
+    const lastTx = g[g.length - 1];
+    out.push({
+      cle,
+      nom: sugg ?? titleCase(motif.replace(/^(PRLV SEPA|PRLV|VIR SEPA|VIR)\s+/, '')),
+      motif,
+      accountId: lastTx.account_id,
+      compte: lastTx.compte,
+      proprietaire: lastTx.proprietaire,
+      periodicite,
+      jour,
+      montant: median,
+      dernierMontant: -lastTx.montant,
+      derniereDate: lastTx.date_budget,
+      nb: g.length,
+      moisDebut: months[0],
+      categoryId: mostFrequent(g.map((t) => t.category_id)),
+      tolerance: Math.max(100, Math.ceil(Math.max(spread, (median * 5) / 100) / 100) * 100),
+      exemple: lastTx.libelle_brut,
+    });
+  }
+  return out.sort((a, b) => b.montant / PERIODICITES[b.periodicite] - a.montant / PERIODICITES[a.periodicite]);
+}
+
+export function ignoreDetected(db: DB, cle: string): void {
+  db.prepare('INSERT OR IGNORE INTO recurring_ignore (cle) VALUES (?)').run(cle);
+}
+

@@ -1,5 +1,6 @@
 import type { DB } from '../db.js';
 import { checkBalances, pairTransfers } from './matching.js';
+import { recurringAlerts } from './recurring.js';
 
 // ---------------------------------------------------------------------------
 // Transactions
@@ -19,6 +20,8 @@ export interface TxFilters {
   categories?: number[];
   types?: string[]; // par défaut : normal + contribution (règlements carte et transferts masqués)
   contributeur?: string;
+  /** Charges fixes : transactions rattachées à l'une d'elles. */
+  recurring?: number[];
   /** Origine de la catégorie : manual, rule, bourso, llm, ou aucune (sans catégorie). */
   sources?: string[];
   q?: string;
@@ -72,6 +75,7 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
   }
   inList('t.type', f.types?.length ? f.types : ['normal', 'contribution']);
   if (f.contributeur) (where.push('t.contributeur = ?'), params.push(f.contributeur));
+  if (f.recurring?.length) inList('t.recurring_id', f.recurring);
   if (f.q?.trim()) {
     where.push('t.id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?)');
     params.push(ftsQuery(f.q));
@@ -130,7 +134,8 @@ export function listTransactions(db: DB, f: TxFilters) {
       `SELECT t.*,
         a.nom AS compte_nom, k.nom AS carte_nom, k.last4 AS carte_last4,
         c.nom AS categorie_nom, c.couleur AS categorie_couleur, cp.nom AS categorie_parent_nom, cp.couleur AS categorie_parent_couleur,
-        (SELECT COUNT(*) FROM transaction_split s WHERE s.transaction_id = t.id) AS nb_parts
+        (SELECT COUNT(*) FROM transaction_split s WHERE s.transaction_id = t.id) AS nb_parts,
+        (SELECT r.nom FROM recurring r WHERE r.id = t.recurring_id) AS charge_nom
        ${FROM} ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
     )
     .all(...params, pageSize, (page - 1) * pageSize);
@@ -251,7 +256,7 @@ export function accounts360(db: DB, ref = today()) {
 
 export interface Anomaly {
   id: string;
-  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche';
+  kind: 'ecart_solde' | 'reglement_non_rapproche' | 'transfert_ambigu' | 'releve_ancien' | 'reglement_rapproche' | 'charge_absente' | 'charge_montant';
   tone: 'danger' | 'warning' | 'success';
   date: string | null;
   data: Record<string, unknown>;
@@ -324,6 +329,16 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
   for (const e of externals)
     if (!e.date || e.date < limit)
       out.push({ id: `releve-${e.id}`, kind: 'releve_ancien', tone: 'warning', date: e.date, data: { compte: e.nom, accountId: e.id, montant: e.montant } });
+
+  // Charges fixes (V3) : échéance absente ou montant changé.
+  for (const c of recurringAlerts(db, ref))
+    out.push({
+      id: `charge-${c.recurringId}-${c.echeance.mois}`,
+      kind: c.statut === 'absente' ? 'charge_absente' : 'charge_montant',
+      tone: 'warning',
+      date: c.echeance.transaction?.date ?? c.echeance.prevue,
+      data: { recurringId: c.recurringId, nom: c.nom, accountId: c.accountId, attendu: c.attendu, ...c.echeance },
+    });
 
   const rank = { danger: 0, warning: 1, success: 2 };
   return out.sort((a, b) => rank[a.tone] - rank[b.tone] || (b.date ?? '').localeCompare(a.date ?? ''));
