@@ -20,6 +20,8 @@ export interface TxFilters {
   max?: number;
   sens?: 'debit' | 'credit';
   categories?: number[];
+  /** Catégories prises seules, sans leurs sous-catégories (le « sans sous-catégorie » d'une catégorie parente). */
+  exact?: boolean;
   types?: string[]; // par défaut : normal (règlements carte et transferts masqués)
   /** Personnes (identifiants) ; null = opérations partagées, sans personne. */
   personnes?: (number | null)[];
@@ -71,9 +73,15 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
   if (f.categories?.length) {
     // Une transaction découpée correspond si l'une de ses parts est dans la catégorie (ou ses sous-catégories).
     const marks = f.categories.map(() => '?').join(',');
-    where.push(`(((t.category_id IN (${marks}) OR c.parent_id IN (${marks})) AND NOT EXISTS (SELECT 1 FROM transaction_split s0 WHERE s0.transaction_id = t.id))
-      OR t.id IN (SELECT s.transaction_id FROM transaction_split s LEFT JOIN category sc ON sc.id = s.category_id WHERE s.category_id IN (${marks}) OR sc.parent_id IN (${marks})))`);
-    params.push(...f.categories, ...f.categories, ...f.categories, ...f.categories);
+    if (f.exact) {
+      where.push(`((t.category_id IN (${marks}) AND NOT EXISTS (SELECT 1 FROM transaction_split s0 WHERE s0.transaction_id = t.id))
+        OR t.id IN (SELECT s.transaction_id FROM transaction_split s WHERE s.category_id IN (${marks})))`);
+      params.push(...f.categories, ...f.categories);
+    } else {
+      where.push(`(((t.category_id IN (${marks}) OR c.parent_id IN (${marks})) AND NOT EXISTS (SELECT 1 FROM transaction_split s0 WHERE s0.transaction_id = t.id))
+        OR t.id IN (SELECT s.transaction_id FROM transaction_split s LEFT JOIN category sc ON sc.id = s.category_id WHERE s.category_id IN (${marks}) OR sc.parent_id IN (${marks})))`);
+      params.push(...f.categories, ...f.categories, ...f.categories, ...f.categories);
+    }
   }
   if (f.sources?.length) {
     const named = f.sources.filter((x) => x !== 'aucune');
@@ -137,12 +145,13 @@ function orderBy(f: TxFilters): string {
 function amountOf(f: TxFilters): { amountExpr: string; amountParams: unknown[] } {
   if (!f.categories?.length) return { amountExpr: 't.montant', amountParams: [] };
   const marks = f.categories.map(() => '?').join(',');
+  const inCats = f.exact ? `s2.category_id IN (${marks})` : `(s2.category_id IN (${marks}) OR c2.parent_id IN (${marks}))`;
   return {
     amountExpr: `(CASE WHEN EXISTS (SELECT 1 FROM transaction_split s1 WHERE s1.transaction_id = t.id)
       THEN (SELECT COALESCE(SUM(s2.montant), 0) FROM transaction_split s2 LEFT JOIN category c2 ON c2.id = s2.category_id
-            WHERE s2.transaction_id = t.id AND (s2.category_id IN (${marks}) OR c2.parent_id IN (${marks})))
+            WHERE s2.transaction_id = t.id AND ${inCats})
       ELSE t.montant END)`,
-    amountParams: [...f.categories, ...f.categories],
+    amountParams: f.exact ? [...f.categories] : [...f.categories, ...f.categories],
   };
 }
 

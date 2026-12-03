@@ -35,6 +35,8 @@ interface Filters {
   max: string;
   sens: '' | 'debit' | 'credit';
   categories: number[];
+  /** Catégories seules, sans leurs sous-catégories (lien depuis l'Analyse). */
+  exact: boolean;
   types: TypeKey[];
   /** Personnes retenues : identifiants, « aucune » = opérations partagées. */
   personnes: string[];
@@ -98,6 +100,7 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
     max: '',
     sens: (p.get('sens') ?? '') as Filters['sens'],
     categories: ids('categories'),
+    exact: p.get('exact') === '1',
     types: p.get('types') ? (p.get('types')!.split(',') as TypeKey[]) : DEFAULT_TYPES,
     personnes: p.get('personnes') ? p.get('personnes')!.split(',') : [],
     sources: p.get('sources') ? p.get('sources')!.split(',') : [],
@@ -148,6 +151,7 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
     max: f.max,
     sens: f.sens,
     categories: f.categories,
+    exact: f.exact && f.categories.length ? '1' : '',
     types: f.verifier && f.types.join() === DEFAULT_TYPES.join() ? Object.keys(TYPE_LABELS) : f.types,
     personnes: f.personnes,
     verifier: f.verifier ? '1' : '',
@@ -311,8 +315,12 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
         <ChipPopover label="Sens" value={f.sens === 'debit' ? 'Débit' : f.sens === 'credit' ? 'Crédit' : undefined} onRemove={f.sens ? () => set('sens', '') : undefined}>
           <Segmented label="Sens" value={f.sens} onChange={(v) => set('sens', v)} options={[{ value: '', label: 'Tous' }, { value: 'debit', label: 'Débit' }, { value: 'credit', label: 'Crédit' }]} />
         </ChipPopover>
-        <ChipPopover label="Catégorie" value={nameOf(meta?.categories ?? [], f.categories, (c) => c.nom)} onRemove={f.categories.length ? () => set('categories', []) : undefined}>
-          <CategoryChecklist meta={meta} value={f.categories} onChange={(v) => set('categories', v)} />
+        <ChipPopover
+          label="Catégorie"
+          value={f.categories.length ? `${nameOf(meta?.categories ?? [], f.categories, (c) => c.nom)}${f.exact ? ' (sans sous-catégorie)' : ''}` : undefined}
+          onRemove={f.categories.length ? () => setF((x) => ({ ...x, categories: [], exact: false })) : undefined}
+        >
+          <CategoryChecklist meta={meta} value={f.categories} onChange={(v) => setF((x) => ({ ...x, categories: v, exact: false }))} />
         </ChipPopover>
         <ChipPopover
           label="Catégorisation"

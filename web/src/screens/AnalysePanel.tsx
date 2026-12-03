@@ -46,6 +46,18 @@ interface TxPage {
 }
 
 /** Paramètres de /api/transactions pour un poste (null : sans catégorie) sur un intervalle. */
+/**
+ * Catégorie parente prise seule : avec un filtre de catégories, la liste détaille les sous-catégories et la ligne
+ * de la parente ne porte que ses propres opérations (« sans sous-catégorie »).
+ */
+function ownOnly(ctx: PanelContext, id: number | null | undefined): boolean {
+  return id != null && ctx.categories.length > 0 && !!ctx.meta?.categories.some((c) => c.parent_id === id);
+}
+/** La catégorie a des sous-catégories à détailler dans ce volet. */
+function detailsChildren(ctx: PanelContext, id: number | null): boolean {
+  return id !== null && !ownOnly(ctx, id) && !!ctx.meta?.categories.some((c) => c.parent_id === id);
+}
+
 function txParams(ctx: PanelContext, id: number | null | undefined, from: string, to: string, extra: Record<string, unknown> = {}) {
   return {
     from,
@@ -54,7 +66,7 @@ function txParams(ctx: PanelContext, id: number | null | undefined, from: string
     personnes: ctx.personnes,
     q: ctx.q.trim(),
     sens: ctx.sens === 'depenses' ? 'debit' : 'credit',
-    ...(id === undefined ? { categories: ctx.categories } : id === null ? { sources: 'aucune', categories: ctx.categories } : { categories: [id] }),
+    ...(id === undefined ? { categories: ctx.categories } : id === null ? { sources: 'aucune', categories: ctx.categories } : { categories: [id], exact: ownOnly(ctx, id) ? '1' : undefined }),
     ...extra,
   };
 }
@@ -313,7 +325,7 @@ function MonthPanel({ ctx, k, go, onClose, onOpen }: { ctx: PanelContext; k: str
 function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: number | null; go: (v: Volet) => void; onClose: () => void; onOpen: (t: Tx) => void }) {
   const { serie, loading } = usePosteSerie(ctx, id);
   const keys = ctx.data.mois;
-  const hasChildren = id !== null && !!ctx.meta?.categories.some((c) => c.parent_id === id);
+  const hasChildren = detailsChildren(ctx, id);
   const sub = useApi<Stats>(
     hasChildren && serie ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, personnes: ctx.personnes, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null,
   );
@@ -410,7 +422,7 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
   const keys = ctx.data.mois;
   const i = keys.indexOf(k);
   const [from, to] = clipRange(ctx, k);
-  const hasChildren = id !== null && !!ctx.meta?.categories.some((c) => c.parent_id === id);
+  const hasChildren = detailsChildren(ctx, id);
   const params = { ...txParams(ctx, id, from, to), ...biggest(ctx.sens) };
   const { data, error } = useTx(ctx, hasChildren ? { ...params, pageSize: 200 } : null);
   if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">{loading ? 'Chargement…' : 'Ce poste n’a rien sur la période.'}</p></Shell>;

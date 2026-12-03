@@ -80,6 +80,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     max: cents(q.max),
     sens: q.sens === 'debit' || q.sens === 'credit' ? q.sens : undefined,
     categories: nums(q.categories),
+    exact: q.exact === '1',
     types: list(q.types),
     personnes: personnesParam(q.personnes),
     recurring: nums(q.recurring),
