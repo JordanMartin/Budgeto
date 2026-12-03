@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useUrlState } from '../history';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
 import { AccountGroup, Alert, Amount, Button, Field, Panel, SelectField, type AccountItem, type RowMenuItem } from '../ds';
@@ -50,6 +51,9 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
   const [vue, setVue] = useState<Vue | null>(() =>
     params.get('cours') === '1' ? { kind: 'cours' } : params.get('positions') ? { kind: 'positions', id: Number(params.get('positions')) } : null,
   );
+
+  // Vue des positions ou des cours : dans l'URL, « Retour » la referme.
+  useUrlState('comptes', { cours: vue?.kind === 'cours' ? '1' : undefined, positions: vue?.kind === 'positions' ? vue.id : undefined });
 
   if (!data) return <main className="main" />;
   const pl = placements.data;

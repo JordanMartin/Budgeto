@@ -1,4 +1,5 @@
 import { CategoryIcon } from '../icons';
+import { useUrlState } from '../history';
 import { useState } from 'react';
 import type { Tx } from '../api';
 import type { ScreenProps, Screen } from '../App';
@@ -75,6 +76,7 @@ function ecart(total: number, moyenne: number | null): string {
 
 export function Accueil({ params }: ScreenProps) {
   const [mois, setMois] = useState<string | null>(params.get('mois'));
+  useUrlState('accueil', { mois });
   const { data, error } = useApi<Dashboard>(`/api/dashboard${mois ? `?mois=${mois}` : ''}`);
   const shown = data?.mois ?? mois;
   const go = (n: number) => shown && setMois(shift(shown, n));

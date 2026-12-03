@@ -1,4 +1,5 @@
 import { CommandPalette } from './CommandPalette';
+import { takeNavigation } from './history';
 import { setIconRegistry } from './icons';
 import { useCallback, useEffect, useState } from 'react';
 import { api, setUnauthorizedHandler, type Meta } from './api';
@@ -24,12 +25,12 @@ export type Screen = (typeof SCREENS)[number];
  */
 const ALIASES: Record<string, Screen> = { budgets: 'budget', charges: 'budget', placements: 'comptes', categorisation: 'categories' };
 
-function readRoute(): { screen: Screen; params: URLSearchParams } {
+function readRoute(): { screen: Screen; params: URLSearchParams; n: number } {
   const [raw, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?');
   const path = ALIASES[raw] ?? raw;
   const screen = (SCREENS as readonly string[]).includes(path) ? (path as Screen) : 'accueil';
   const params = new URLSearchParams(query);
-  return { screen, params };
+  return { screen, params, n: 0 };
 }
 
 export function navigate(screen: Screen, params?: Record<string, string>) {
@@ -104,9 +105,16 @@ export function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => setAuth('login'));
     checkAuth();
-    const onHash = () => setRoute(readRoute());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    // Retour, avant ou lien : l'écran est remonté depuis l'URL. Ses propres écritures d'état ne comptent pas.
+    const onNav = () => {
+      if (takeNavigation()) setRoute((r) => ({ ...readRoute(), n: r.n + 1 }));
+    };
+    window.addEventListener('hashchange', onNav);
+    window.addEventListener('popstate', onNav);
+    return () => {
+      window.removeEventListener('hashchange', onNav);
+      window.removeEventListener('popstate', onNav);
+    };
   }, [checkAuth]);
 
   useEffect(() => {
@@ -180,15 +188,15 @@ export function App() {
         }
       />
       <CommandPalette meta={meta} open={palette} onClose={() => setPalette(false)} onToggleTheme={() => setTheme(toggleTheme())} />
-      {route.screen === 'accueil' && <Accueil key={route.params.toString()} {...props} />}
-      {route.screen === 'transactions' && <Transactions key={route.params.toString()} {...props} />}
-      {route.screen === 'analyse' && <Analyse {...props} />}
-      {route.screen === 'budget' && <BudgetScreen key={route.params.toString()} {...props} />}
-      {route.screen === 'comptes' && <Comptes key={route.params.toString()} {...props} />}
-      {route.screen === 'import' && <ImportScreen {...props} />}
-      {route.screen === 'anomalies' && <Anomalies {...props} />}
-      {route.screen === 'configuration' && <Configuration key={route.params.toString()} {...props} />}
-      {route.screen === 'categories' && <Categories key={route.params.toString()} {...props} />}
+      {route.screen === 'accueil' && <Accueil key={route.n} {...props} />}
+      {route.screen === 'transactions' && <Transactions key={route.n} {...props} />}
+      {route.screen === 'analyse' && <Analyse key={route.n} {...props} />}
+      {route.screen === 'budget' && <BudgetScreen key={route.n} {...props} />}
+      {route.screen === 'comptes' && <Comptes key={route.n} {...props} />}
+      {route.screen === 'import' && <ImportScreen key={route.n} {...props} />}
+      {route.screen === 'anomalies' && <Anomalies key={route.n} {...props} />}
+      {route.screen === 'configuration' && <Configuration key={route.n} {...props} />}
+      {route.screen === 'categories' && <Categories key={route.n} {...props} />}
     </div>
   );
 }

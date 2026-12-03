@@ -9,6 +9,7 @@ import { TransactionDrawer } from './TransactionDrawer';
 import { CategoryChecklist } from '../CategoryPicker';
 import { TxMinimap, TxMinimapShow, type SeriePoint } from './TxMinimap';
 import { foyerOf } from '../personnes';
+import { useUrlState } from '../history';
 
 type TypeKey = Tx['type'];
 const TYPE_LABELS: Record<TypeKey, string> = {
@@ -92,12 +93,13 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
   return {
     q: p.get('q') ?? '',
     // Le choix de comptes est mémorisé ; un lien qui en impose un (depuis Comptes ou Anomalies) l'emporte.
-    accounts: p.get('accounts') ? ids('accounts') : keepAccounts ? savedAccounts() : [],
+    // « tous » : tous les comptes, choisi explicitement (retour dans l'historique).
+    accounts: p.get('accounts') === 'tous' ? [] : p.get('accounts') ? ids('accounts') : keepAccounts ? savedAccounts() : [],
     cards: ids('cards'),
     from: p.get('from') ?? '',
     to: p.get('to') ?? '',
-    min: '',
-    max: '',
+    min: p.get('min') ?? '',
+    max: p.get('max') ?? '',
     sens: (p.get('sens') ?? '') as Filters['sens'],
     categories: ids('categories'),
     exact: p.get('exact') === '1',
@@ -125,6 +127,28 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
     return () => clearTimeout(t);
   }, [q]);
   useEffect(() => setPage(1), [f, sort, dir]);
+  // Les filtres vont dans l'URL, une étape d'historique par changement : « Retour » annule le dernier.
+  useUrlState(
+    'transactions',
+    {
+      q: f.q,
+      accounts: f.accounts.length ? f.accounts.join(',') : 'tous',
+      cards: f.cards.join(','),
+      from: f.from,
+      to: f.to,
+      min: f.min,
+      max: f.max,
+      sens: f.sens,
+      categories: f.categories.join(','),
+      exact: f.exact && f.categories.length ? '1' : '',
+      types: f.types.join() !== DEFAULT_TYPES.join() ? f.types.join(',') : '',
+      personnes: f.personnes.join(','),
+      sources: f.sources.join(','),
+      recurring: f.charges.join(','),
+      verifier: f.verifier ? '1' : '',
+    },
+    ['q'],
+  );
   useEffect(() => save(ACCOUNTS_KEY, f.accounts), [f.accounts]);
   useEffect(() => save(COLUMNS_KEY, columns), [columns]);
   useEffect(() => save(MINIMAP_KEY, minimap), [minimap]);

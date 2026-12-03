@@ -19,6 +19,7 @@ import {
 } from './AnalyseParts';
 import { AnalyseToolbar, presetPeriode, type Periode, type Preset } from './AnalyseToolbar';
 import { TransactionDrawer } from './TransactionDrawer';
+import { useUrlState } from '../history';
 
 export { ym } from './AnalyseParts';
 export type { CategorySerie } from './AnalyseParts';
@@ -62,28 +63,26 @@ export function Analyse({ meta, params }: ScreenProps) {
   const [tri, setTri] = useState<Tri>(() => (['ecart', 'nom'].includes(params.get('tri') ?? '') ? (params.get('tri') as Tri) : 'montant'));
   const [volet, setVolet] = useState<Volet | null>(() => readVolet(params));
 
-  // L'URL suit l'état de l'écran (sans nouvelle entrée d'historique) : un rechargement ou un lien rouvre la même vue.
-  useEffect(() => {
-    const p = new URLSearchParams();
-    if (periode.preset !== 'perso') {
-      if (periode.preset !== '12m') p.set('periode', periode.preset);
-    } else {
-      p.set('du', periode.from);
-      p.set('au', periode.to);
-    }
-    if (sens !== 'depenses') p.set('sens', sens);
-    if (reference !== 'moy') p.set('ref', reference);
-    if (account) p.set('comptes', account);
-    if (personnes.length) p.set('personnes', personnes.join(','));
-    if (categories.length) p.set('categories', categories.join(','));
-    if (tri !== 'montant') p.set('tri', tri);
-    if (q.trim()) p.set('q', q);
-    const v = writeVolet(volet);
-    if (v) p.set('volet', v);
-    const query = p.toString();
-    const hash = `#/analyse${query ? '?' + query : ''}`;
-    if (window.location.hash !== hash) history.replaceState(null, '', hash);
-  }, [periode, sens, reference, account, personnes, categories, tri, q, volet]);
+  // L'URL suit l'état de l'écran, une étape d'historique par changement : « Retour » annule le dernier
+  // (filtre, période, volet ouvert…), un rechargement ou un lien rouvre la même vue.
+  const perso = periode.preset === 'perso';
+  useUrlState(
+    'analyse',
+    {
+      periode: !perso && periode.preset !== '12m' ? periode.preset : undefined,
+      du: perso ? periode.from : undefined,
+      au: perso ? periode.to : undefined,
+      sens: sens !== 'depenses' ? sens : undefined,
+      ref: reference !== 'moy' ? reference : undefined,
+      comptes: account,
+      personnes: personnes.join(','),
+      categories: categories.join(','),
+      tri: tri !== 'montant' ? tri : undefined,
+      q: q.trim() ? q : undefined,
+      volet: writeVolet(volet),
+    },
+    ['q'],
+  );
   const [editTx, setEditTx] = useState<Tx | null>(null);
   const [version, setVersion] = useState(0);
 

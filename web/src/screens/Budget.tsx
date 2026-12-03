@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useUrlState } from '../history';
 import type { ScreenProps } from '../App';
 import { Alert, Button, Icon, Panel, Stat } from '../ds';
 import { formatCents, formatMonth } from '../format';
@@ -29,6 +30,7 @@ const shift = (m: string, n: number) => {
 export function BudgetScreen({ meta, refreshMeta, params }: ScreenProps) {
   const current = ym(new Date());
   const [mois, setMois] = useState(params.get('mois') || current);
+  useUrlState('budget', { mois: mois === current ? undefined : mois });
   const charges = useApi<Overview>(`/api/recurring?mois=${mois}`);
   const revenus = useApi<Overview>(`/api/recurring?mois=${mois}&sens=credit`);
   const budgets = useApi<Budgets>(`/api/budgets?mois=${mois}`);
