@@ -1,7 +1,22 @@
 import { useEffect, useState } from 'react';
 import { api, type Meta, type Tx } from '../api';
-import { Alert, Amount, Button, Field, SelectField, TypeBadge } from '../ds';
-import { formatDate } from '../format';
+import { Alert, Amount, Button, Field, Icon, SelectField, TypeBadge } from '../ds';
+import { formatCents, formatDate, parseCents } from '../format';
+import { LABEL_OPS } from '../categories';
+import { CategoryField, CategoryPicker } from '../CategoryPicker';
+
+const SOURCES: Record<string, string> = {
+  manual: 'choisie à la main',
+  rule: 'posée par une règle',
+  bourso: 'catégorie Bourso',
+  llm: 'suggérée par l’IA, à vérifier',
+};
+interface Part {
+  montant: string; // saisie en euros, sans signe
+  category: string;
+  note: string;
+}
+const euros = (cents: number) => (Math.abs(cents) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, useGrouping: false });
 
 const TYPE_OPTIONS = [
   { value: 'auto', label: 'Automatique' },
@@ -20,6 +35,23 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
   const [contributeur, setContributeur] = useState(tx.contributeur ?? '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Correction = nouvelle règle : proposée dès que la catégorie change.
+  const [makeRule, setMakeRule] = useState(true);
+  const [ruleOp, setRuleOp] = useState('contient');
+  const [ruleValue, setRuleValue] = useState('');
+  // Découpage
+  const [parts, setParts] = useState<Part[] | null>(null);
+  const [partsLoaded, setPartsLoaded] = useState<Part[] | null>(null);
+
+  useEffect(() => {
+    api<{ valeur: string }>(`/api/rules/pattern?libelle=${encodeURIComponent(tx.libelle_brut)}`).then((r) => setRuleValue(r.valeur), () => undefined);
+    if (tx.nb_parts)
+      api<{ montant: number; category_id: number | null; note: string | null }[]>(`/api/transactions/${tx.id}/splits`).then((rows) => {
+        const p = rows.map((r) => ({ montant: euros(r.montant), category: r.category_id ? String(r.category_id) : '', note: r.note ?? '' }));
+        setParts(p);
+        setPartsLoaded(p);
+      });
+  }, [tx.id, tx.libelle_brut, tx.nb_parts]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -27,13 +59,28 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const cats = meta?.categories ?? [];
-  const categoryOptions = [
-    { value: '', label: 'Sans catégorie' },
-    ...cats
-      .filter((c) => c.parent_id === null)
-      .flatMap((p) => [{ value: String(p.id), label: p.nom }, ...cats.filter((c) => c.parent_id === p.id).map((c) => ({ value: String(c.id), label: `${p.nom} › ${c.nom}` }))]),
-  ];
+  const categoryChanged = category !== (tx.category_id ? String(tx.category_id) : '');
+  const sign = tx.montant < 0 ? -1 : 1;
+  const partCents = (parts ?? []).map((p) => parseCents(p.montant));
+  const partsSum = partCents.reduce<number>((s, c) => s + Math.abs(c ?? 0), 0);
+  const partsLeft = Math.abs(tx.montant) - partsSum;
+  // La première part absorbe le reste : saisir le montant des autres suffit.
+  const setPart = (i: number, patch: Partial<Part>) =>
+    setParts((ps) => {
+      const next = ps!.map((p, j) => (j === i ? { ...p, ...patch } : p));
+      if (i > 0 && patch.montant !== undefined) {
+        const others = next.slice(1).reduce((s, p) => s + Math.abs(parseCents(p.montant) ?? 0), 0);
+        const rest = Math.abs(tx.montant) - others;
+        if (rest > 0) next[0] = { ...next[0], montant: euros(rest) };
+      }
+      return next;
+    });
+  const missing = (parts ?? []).some((p) => !parseCents(p.montant));
+  const startSplit = () =>
+    setParts([
+      { montant: euros(tx.montant), category, note: '' },
+      { montant: '', category: '', note: '' },
+    ]);
 
   const save = async () => {
     setBusy(true);
@@ -42,12 +89,25 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
       const body: Record<string, unknown> = {
         libelle_perso: libelle.trim() || null,
         note: note.trim() || null,
-        category_id: category ? Number(category) : null,
       };
+      if (categoryChanged) {
+        body.category_id = category ? Number(category) : null;
+        if (category && makeRule && ruleValue.trim()) body.regle = { conditions: { libelle: { op: ruleOp, valeur: ruleValue.trim() } } };
+      }
+      const partsChanged = JSON.stringify(parts) !== JSON.stringify(partsLoaded);
+      if (parts && parts.length && partsChanged) {
+        if (partCents.some((c) => c === null || c === 0)) throw new Error('Chaque part a un montant.');
+        if (partsLeft !== 0) throw new Error(`Les parts doivent totaliser ${formatCents(Math.abs(tx.montant))}.`);
+      }
       const typeChanged = type !== (tx.type_manuel ? tx.type : 'auto');
       if (typeChanged) body.type = type;
       if ((contributeur || null) !== (tx.contributeur || null) && type !== 'auto') body.contributeur = contributeur || null;
       await api(`/api/transactions/${tx.id}`, { method: 'PATCH', body });
+      if (partsChanged)
+        await api(`/api/transactions/${tx.id}/splits`, {
+          method: 'PUT',
+          body: { parts: (parts ?? []).map((p, i) => ({ montant: sign * Math.abs(partCents[i]!), category_id: p.category ? Number(p.category) : null, note: p.note })) },
+        });
       onSaved();
     } catch (e) {
       setError((e as Error).message);
@@ -92,7 +152,87 @@ export function TransactionDrawer({ tx, meta, onClose, onSaved }: { tx: Tx; meta
           </dl>
 
           <Field label="Libellé" placeholder={tx.libelle_suggere || tx.libelle_brut} value={libelle} onChange={(e) => setLibelle(e.target.value)} hint="Remplace le libellé affiché." />
-          <SelectField label="Catégorie" options={categoryOptions} value={category} onChange={(e) => setCategory(e.target.value)} />
+          {parts ? null : (
+            <div className="stack" style={{ gap: 'var(--space-2)' }}>
+              <CategoryField
+                label="Catégorie"
+                meta={meta}
+                value={category}
+                onChange={setCategory}
+                hint={tx.category_source ? `Actuellement ${SOURCES[tx.category_source]}.` : undefined}
+              />
+              {categoryChanged && category ? (
+                <div className="rule-box">
+                  <label className="row">
+                    <input type="checkbox" checked={makeRule} onChange={(e) => setMakeRule(e.target.checked)} />
+                    Créer une règle pour les libellés semblables
+                  </label>
+                  {makeRule ? (
+                    <div className="form-row">
+                      <select className="bd-input" aria-label="Condition" value={ruleOp} onChange={(e) => setRuleOp(e.target.value)}>
+                        {LABEL_OPS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            Libellé {o.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input className="bd-input raw-input" aria-label="Motif" value={ruleValue} onChange={(e) => setRuleValue(e.target.value)} />
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="row">
+                {tx.category_source === 'manual' && !categoryChanged ? (
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    onClick={async () => {
+                      await api(`/api/transactions/${tx.id}`, { method: 'PATCH', body: { category_id: 'auto' } });
+                      onSaved();
+                    }}
+                  >
+                    Revenir à la catégorie automatique
+                  </Button>
+                ) : null}
+                {tx.type === 'normal' || tx.type === 'contribution' ? (
+                  <Button size="sm" variant="quiet" icon="split" onClick={startSplit}>
+                    Découper la transaction
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          )}
+          {parts ? (
+            <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0, gap: 'var(--space-2)' }}>
+              <legend className="bd-field-label" style={{ marginBottom: 'var(--space-2)' }}>
+                <Icon name="split" /> Parts de la transaction
+              </legend>
+              {parts.map((p, i) => (
+                <div key={i} className="split-part">
+                  <CategoryPicker meta={meta} aria-label={`Catégorie de la part ${i + 1}`} value={p.category} onChange={(v) => setPart(i, { category: v })} />
+                  <input className="bd-input bd-input-amount" inputMode="decimal" aria-label={`Montant de la part ${i + 1}`} value={p.montant} onChange={(e) => setPart(i, { montant: e.target.value })} />
+                  <Button size="sm" variant="quiet" icon="x" aria-label={`Retirer la part ${i + 1}`} disabled={parts.length <= 2} onClick={() => setParts(parts.filter((_, j) => j !== i))} />
+                </div>
+              ))}
+              {parts.length ? <div className="split-sum">
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  icon="plus"
+                  onClick={() => setParts([...parts, { montant: partsLeft > 0 ? euros(partsLeft) : '', category: '', note: '' }])}
+                >
+                  Ajouter une part
+                </Button>
+                <span className={partsLeft === 0 && !missing ? 'muted' : 'error-text'}>
+                  {missing ? 'Chaque part a un montant' : partsLeft === 0 ? 'Total juste' : partsLeft > 0 ? `Reste ${formatCents(partsLeft)} à répartir` : `Dépasse de ${formatCents(-partsLeft)}`}
+                </span>
+              </div> : null}
+              <Button size="sm" variant="quiet" onClick={() => setParts(partsLoaded && partsLoaded.length ? [] : null)}>
+                {partsLoaded && partsLoaded.length ? 'Supprimer le découpage' : 'Annuler le découpage'}
+              </Button>
+              {parts.length === 0 ? <p className="caption">Le découpage sera supprimé à l’enregistrement.</p> : null}
+            </fieldset>
+          ) : null}
           <SelectField label="Type" options={TYPE_OPTIONS} value={type} onChange={(e) => setType(e.target.value as Tx['type'] | 'auto')} hint="« Automatique » laisse les rapprochements décider." />
           {type === 'contribution' ? (
             <Field label="Contributeur" list="contributeurs" value={contributeur} onChange={(e) => setContributeur(e.target.value)} />

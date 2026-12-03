@@ -5,6 +5,11 @@ import { reconcile } from './domain/reconcile.js';
 import { buildDiagnostic } from './domain/diagnostic.js';
 import { accounts360, anomalies, exportTransactionsCsv, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
+import { categorize, createRule, getRule, listRules, previewRule, ruleMatches, suggestPattern, updateRule, validateRule, type RuleInput } from './domain/rules.js';
+import { getSplits, setSplits, SplitError, type SplitPart } from './domain/splits.js';
+import { budgetHistory, budgetsForMonth, setBudget, activeBudgets } from './domain/budgets.js';
+import { stats } from './domain/stats.js';
+import { categorisationOverview, llmAvailable, suggestWithLlm, LlmError } from './domain/llm.js';
 
 const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'proprietaire', 'groupe_360', 'actif'] as const;
 const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement', 'date_fin'] as const;
@@ -55,6 +60,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     categories: nums(q.categories),
     types: list(q.types),
     contributeur: (q.contributeur as string) || undefined,
+    sources: list(q.sources),
     q: (q.q as string) || undefined,
     sort: TX_SORTS.includes(q.sort as TxSort) ? (q.sort as TxSort) : 'date',
     dir: q.dir === 'asc' ? 'asc' : 'desc',
@@ -71,6 +77,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     categories: db.prepare('SELECT id, parent_id, nom, couleur FROM category ORDER BY nom').all(),
     contributeurs: db.prepare("SELECT DISTINCT contributeur FROM \"transaction\" WHERE contributeur IS NOT NULL UNION SELECT contributeur FROM contribution_rule UNION SELECT proprietaire FROM account WHERE proprietaire IS NOT NULL AND proprietaire <> 'Commun'").pluck().all(),
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
+    aVerifier: db.prepare("SELECT COUNT(*) FROM \"transaction\" WHERE category_source = 'llm'").pluck().get(),
+    llm: llmAvailable(),
   }));
 
   // ---------------------------------------------------------------- Comptes
@@ -205,8 +213,31 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/transactions/:id', async (req, reply) => {
     const id = Number(req.params.id);
     const b = req.body;
-    const v: Record<string, unknown> = pick(b, ['libelle_perso', 'note', 'category_id'] as const);
+    const v: Record<string, unknown> = pick(b, ['libelle_perso', 'note'] as const);
     let needsReconcile = false;
+    let needsCategorize = false;
+    if ('category_id' in b) {
+      if (b.category_id === 'auto') {
+        // Retour à la catégorie automatique (règle, Bourso ou suggestion).
+        v.category_source = null;
+        needsCategorize = true;
+      } else {
+        v.category_id = b.category_id || null;
+        v.category_source = 'manual';
+        v.rule_id = null;
+      }
+    }
+    // Correction = nouvelle règle : la catégorie choisie s'applique aussi aux libellés semblables.
+    if (b.regle && b.category_id && b.category_id !== 'auto') {
+      const input: RuleInput = { conditions: b.regle.conditions ?? b.regle, actions: { categoryId: Number(b.category_id) }, origine: 'correction', nom: b.regle.nom };
+      const err = validateRule(input.conditions, input.actions);
+      if (err) return reply.code(400).send({ error: err });
+      createRule(db, input);
+      const t = db.prepare('SELECT libelle_brut, montant, account_id FROM "transaction" WHERE id = ?').get(id) as any;
+      // Si la règle couvre cette transaction, c'est elle qui porte sa catégorie (supprimer la règle la libère).
+      if (t && ruleMatches(input.conditions, t)) v.category_source = null;
+      needsCategorize = true;
+    }
     if ('type' in b) {
       if (b.type === 'auto' || b.type == null) {
         v.type_manuel = 0;
@@ -224,8 +255,115 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     }
     update(db, 'transaction', id, v);
     if (needsReconcile) reconcile(db);
+    if (needsCategorize) categorize(db);
     return db.prepare('SELECT * FROM "transaction" WHERE id = ?').get(id);
   });
+
+  // ---------------------------------------------------------------- Découpage d'une transaction
+  app.get<{ Params: { id: string } }>('/api/transactions/:id/splits', async (req) => getSplits(db, Number(req.params.id)));
+  app.put<{ Params: { id: string }; Body: { parts: SplitPart[] } }>('/api/transactions/:id/splits', async (req, reply) => {
+    try {
+      setSplits(db, Number(req.params.id), req.body.parts ?? []);
+      return getSplits(db, Number(req.params.id));
+    } catch (e) {
+      if (e instanceof SplitError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+  });
+
+  // ---------------------------------------------------------------- Règles de catégorisation
+  app.get('/api/rules', async () => {
+    const counts = new Map(
+      (db.prepare('SELECT rule_id, COUNT(*) AS n FROM "transaction" WHERE rule_id IS NOT NULL GROUP BY rule_id').all() as { rule_id: number; n: number }[]).map((r) => [r.rule_id, r.n]),
+    );
+    return listRules(db).map((r) => ({ ...r, transactions: counts.get(r.id) ?? 0 }));
+  });
+  app.post<{ Body: RuleInput }>('/api/rules/preview', async (req) => previewRule(db, req.body.conditions ?? {}));
+  app.get<{ Querystring: { libelle?: string } }>('/api/rules/pattern', async (req) => ({ valeur: suggestPattern(req.query.libelle ?? '') }));
+  app.post<{ Body: RuleInput }>('/api/rules', async (req, reply) => {
+    const err = validateRule(req.body.conditions, req.body.actions);
+    if (err) return reply.code(400).send({ error: err });
+    const id = createRule(db, { ...req.body, origine: req.body.origine === 'llm' ? 'llm' : req.body.origine === 'correction' ? 'correction' : 'manual' });
+    return { id, ...categorize(db) };
+  });
+  app.patch<{ Params: { id: string }; Body: Partial<RuleInput> }>('/api/rules/:id', async (req, reply) => {
+    const cur = getRule(db, Number(req.params.id));
+    if (!cur) return reply.code(404).send({ error: 'Règle inconnue.' });
+    const err = validateRule(req.body.conditions ?? cur.conditions, req.body.actions ?? cur.actions);
+    if (err) return reply.code(400).send({ error: err });
+    updateRule(db, cur.id, req.body);
+    return categorize(db);
+  });
+  app.delete<{ Params: { id: string } }>('/api/rules/:id', async (req) => {
+    const id = Number(req.params.id);
+    db.prepare('UPDATE "transaction" SET category_source = NULL, rule_id = NULL WHERE rule_id = ?').run(id);
+    db.prepare('DELETE FROM rule WHERE id = ?').run(id);
+    return categorize(db);
+  });
+
+  // ---------------------------------------------------------------- Catégorisation : libellés inconnus et LLM
+  app.get('/api/categorisation', async () => categorisationOverview(db));
+  app.post<{ Body: { limit?: number } }>('/api/categorisation/llm', async (req, reply) => {
+    try {
+      return await suggestWithLlm(db, { limit: req.body?.limit });
+    } catch (e) {
+      if (e instanceof LlmError) return reply.code(e.status).send({ error: e.message });
+      throw e;
+    }
+  });
+  /** Valide les suggestions du LLM pour un libellé : la catégorie devient une règle. */
+  app.post<{ Body: { libelle: string; category_id: number; op?: 'contient' | 'commence' | 'egal'; valeur?: string } }>('/api/categorisation/valider', async (req, reply) => {
+    const valeur = (req.body.valeur ?? suggestPattern(req.body.libelle ?? '')).trim();
+    const conditions = { libelle: { op: req.body.op ?? 'contient', valeur } };
+    const actions = { categoryId: Number(req.body.category_id) };
+    const err = validateRule(conditions, actions);
+    if (err) return reply.code(400).send({ error: err });
+    const id = createRule(db, { conditions, actions, origine: 'llm' });
+    return { id, ...categorize(db) };
+  });
+
+  // ---------------------------------------------------------------- Statistiques
+  app.get<{ Querystring: Record<string, string> }>('/api/stats', async (req, reply) => {
+    const ok = /^\d{4}-\d{2}(-\d{2})?$/;
+    const { from, to } = req.query;
+    if (!ok.test(from ?? '') || !ok.test(to ?? '') || from > to) return reply.code(400).send({ error: 'Période invalide (AAAA-MM ou AAAA-MM-JJ).' });
+    return stats(db, {
+      from,
+      to,
+      accounts: nums(req.query.accounts),
+      categories: nums(req.query.categories),
+      parent: req.query.parent ? Number(req.query.parent) : undefined,
+    });
+  });
+
+  // ---------------------------------------------------------------- Budgets
+  app.get<{ Querystring: { mois?: string } }>('/api/budgets', async (req, reply) => {
+    const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
+    return budgetsForMonth(db, mois);
+  });
+  app.put<{ Body: { category_id: number; mois_debut: string; montant: number | string } }>('/api/budgets', async (req, reply) => {
+    const { category_id, mois_debut } = req.body;
+    if (!category_id || !/^\d{4}-\d{2}$/.test(mois_debut ?? '')) return reply.code(400).send({ error: 'Catégorie et mois de début obligatoires.' });
+    let montant: number;
+    try {
+      montant = typeof req.body.montant === 'number' ? req.body.montant : Math.abs(parseAmountFr(String(req.body.montant)));
+    } catch {
+      return reply.code(400).send({ error: 'Montant illisible.' });
+    }
+    // Un budget de niveau 1 couvre ses sous-catégories : on évite de compter deux fois la même dépense.
+    if (montant > 0) {
+      const cat = db.prepare('SELECT id, parent_id FROM category WHERE id = ?').get(category_id) as { id: number; parent_id: number | null } | undefined;
+      if (!cat) return reply.code(400).send({ error: 'Catégorie inconnue.' });
+      const active = new Set(activeBudgets(db, mois_debut).map((b) => b.category_id));
+      if (cat.parent_id && active.has(cat.parent_id)) return reply.code(400).send({ error: 'Sa catégorie parente a déjà un budget, qui la couvre.' });
+      const children = db.prepare('SELECT id FROM category WHERE parent_id = ?').pluck().all(cat.id) as number[];
+      if (children.some((c) => active.has(c))) return reply.code(400).send({ error: 'Une de ses sous-catégories a déjà un budget : arrêtez-le d’abord.' });
+    }
+    setBudget(db, Number(category_id), mois_debut, montant);
+    return { ok: true };
+  });
+  app.get<{ Params: { id: string } }>('/api/budgets/:id/history', async (req) => budgetHistory(db, Number(req.params.id)));
 
   // ---------------------------------------------------------------- Anomalies et transferts
   app.get('/api/anomalies', async () => anomalies(db));

@@ -8,8 +8,11 @@ import { Comptes } from './screens/Comptes';
 import { ImportScreen } from './screens/Import';
 import { Anomalies } from './screens/Anomalies';
 import { Configuration } from './screens/Configuration';
+import { Analyse } from './screens/Analyse';
+import { BudgetsScreen } from './screens/Budgets';
+import { Categorisation } from './screens/Categorisation';
 
-const SCREENS = ['import', 'transactions', 'comptes', 'anomalies', 'configuration'] as const;
+const SCREENS = ['import', 'transactions', 'analyse', 'budgets', 'comptes', 'categorisation', 'anomalies', 'configuration'] as const;
 export type Screen = (typeof SCREENS)[number];
 
 function readRoute(): { screen: Screen; params: URLSearchParams } {
@@ -62,7 +65,10 @@ export function App() {
   const items: AppNavItem[] = [
     { id: 'import', label: 'Import', icon: 'upload' },
     { id: 'transactions', label: 'Transactions', icon: 'list' },
+    { id: 'analyse', label: 'Analyse', icon: 'chart' },
+    { id: 'budgets', label: 'Budgets', icon: 'budget' },
     { id: 'comptes', label: 'Comptes', icon: 'wallet' },
+    { id: 'categorisation', label: 'Catégorisation', icon: 'tags', count: meta?.aVerifier || undefined },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined },
     { id: 'configuration', label: 'Configuration', icon: 'settings' },
   ];
@@ -91,6 +97,9 @@ export function App() {
         }
       />
       {route.screen === 'transactions' && <Transactions key={route.params.toString()} {...props} />}
+      {route.screen === 'analyse' && <Analyse {...props} />}
+      {route.screen === 'budgets' && <BudgetsScreen {...props} />}
+      {route.screen === 'categorisation' && <Categorisation {...props} />}
       {route.screen === 'comptes' && <Comptes {...props} />}
       {route.screen === 'import' && <ImportScreen {...props} />}
       {route.screen === 'anomalies' && <Anomalies {...props} />}

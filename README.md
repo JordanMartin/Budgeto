@@ -2,6 +2,8 @@
 
 Outil personnel de finances : import des exports CSV Boursorama, transactions filtrables, vue 360 des comptes, anomalies. Mono-utilisateur, protégé par passkey.
 
+V2 : catégorisation automatique (règles, puis catégorie Bourso, puis LLM sur les libellés inconnus ; une correction devient une règle), écran Analyse (dépenses et revenus par mois, par catégorie, épargne, contributions), budgets mensuels par catégorie, découpage d'une transaction en plusieurs catégories.
+
 ## Démarrer en local
 
 ```bash
@@ -21,7 +23,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 
 | Commande | Rôle |
 | --- | --- |
-| `npm test` | Tests de l'API (parseur, dédoublonnage, débit différé, transferts, soldes, authentification) |
+| `npm test` | Tests de l'API (parseur, dédoublonnage, débit différé, transferts, soldes, authentification, règles, LLM simulé, découpage, statistiques, budgets) |
 | `npm run typecheck` | Types de l'API et du front |
 | `npm run build` | Build du front (`web/dist`) et de l'API (`server/dist`) |
 
@@ -32,6 +34,9 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
   - `src/domain/importer.ts` : aperçu, import tracé et annulable, empreintes de dédoublonnage.
   - `src/domain/matching.ts` : rapprochement des règlements carte, appariement des transferts, contrôle des soldes en date de valeur.
   - `src/domain/reconcile.ts` : recalcul idempotent des types (règlement carte, transfert interne, contribution, intérêts).
+  - `src/domain/rules.ts` : règles de catégorisation et recalcul idempotent des catégories (`categorize`).
+  - `src/domain/llm.ts` : suggestions de catégorie par l'API Claude pour les libellés inconnus (libellés masqués, une seule demande par libellé).
+  - `src/domain/stats.ts`, `src/domain/budgets.ts`, `src/domain/splits.ts` : statistiques, budgets mensuels historisés, découpage. Tous lisent la vue SQL `ligne_budget` (une ligne par transaction, ou par part).
   - `src/auth.ts` : passkeys WebAuthn, codes de récupération, sessions. Toutes les routes métier exigent une session.
 - `web/` : React + Vite. `src/ds/` reprend le design system V1 (tokens et composants), icônes Lucide.
 
@@ -43,6 +48,8 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 | `RP_ID` | nom d'hôte de `ORIGIN` | Domaine des passkeys. |
 | `DB_FILE` | `data/budgeto.db` | Fichier SQLite. |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute de l'API. |
+| `ANTHROPIC_API_KEY` | — | Active les suggestions de catégorie par LLM (écran Catégorisation). Sans clé, tout le reste fonctionne. |
+| `LLM_MODEL` | `claude-opus-5-5` | Modèle utilisé pour ces suggestions. |
 
 ## Déploiement (Coolify)
 

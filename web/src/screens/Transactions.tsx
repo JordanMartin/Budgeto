@@ -5,6 +5,7 @@ import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Panel, Segmented, Stat,
 import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../format';
 import { useApi, useDismiss } from '../hooks';
 import { TransactionDrawer } from './TransactionDrawer';
+import { CategoryChecklist } from '../CategoryPicker';
 
 type TypeKey = Tx['type'];
 const TYPE_LABELS: Record<TypeKey, string> = {
@@ -14,6 +15,13 @@ const TYPE_LABELS: Record<TypeKey, string> = {
   reglement_carte: 'Règlement carte',
 };
 const DEFAULT_TYPES: TypeKey[] = ['normal', 'contribution'];
+const SOURCE_LABELS: Record<string, string> = {
+  aucune: 'Sans catégorie',
+  llm: 'Suggérée par l’IA',
+  rule: 'Par règle',
+  bourso: 'Catégorie Bourso',
+  manual: 'Choisie à la main',
+};
 
 interface Filters {
   q: string;
@@ -27,6 +35,8 @@ interface Filters {
   categories: number[];
   types: TypeKey[];
   contributeur: string;
+  /** Origine de la catégorie (V2) : rule, bourso, manual, llm, aucune. */
+  sources: string[];
 }
 
 function monthRange(offset: number): [string, string] {
@@ -69,10 +79,11 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
     to: p.get('to') ?? '',
     min: '',
     max: '',
-    sens: '',
+    sens: (p.get('sens') ?? '') as Filters['sens'],
     categories: ids('categories'),
     types: p.get('types') ? (p.get('types')!.split(',') as TypeKey[]) : DEFAULT_TYPES,
     contributeur: p.get('contributeur') ?? '',
+    sources: p.get('sources') ? p.get('sources')!.split(',') : [],
   };
 }
 
@@ -116,6 +127,7 @@ export function Transactions({ meta, params }: ScreenProps) {
     categories: f.categories,
     types: f.types,
     contributeur: f.contributeur,
+    sources: f.sources,
     sort,
     dir,
     page,
@@ -146,6 +158,8 @@ export function Transactions({ meta, params }: ScreenProps) {
     account: t.compte_nom,
     card: t.carte_last4 ? `Carte … ${t.carte_last4}` : null,
     cents: t.montant,
+    parts: t.nb_parts || undefined,
+    suggested: t.category_source === 'llm',
     type: t.type,
     contributor: t.contributeur,
   }));
@@ -161,7 +175,7 @@ export function Transactions({ meta, params }: ScreenProps) {
     f.types.includes('reglement_carte') || f.types.includes('transfert_interne') ? 'mouvements internes affichés' : 'hors règlements carte et transferts internes',
   ].join(' · ');
 
-  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.contributeur || f.types.join() !== DEFAULT_TYPES.join();
+  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.contributeur || f.sources.length || f.types.join() !== DEFAULT_TYPES.join();
   const clear = () => {
     setQ('');
     setF((x) => ({ ...initialFilters(new URLSearchParams(), false), accounts: x.accounts }));
@@ -236,7 +250,21 @@ export function Transactions({ meta, params }: ScreenProps) {
           <Segmented label="Sens" value={f.sens} onChange={(v) => set('sens', v)} options={[{ value: '', label: 'Tous' }, { value: 'debit', label: 'Débit' }, { value: 'credit', label: 'Crédit' }]} />
         </ChipPopover>
         <ChipPopover label="Catégorie" value={nameOf(meta?.categories ?? [], f.categories, (c) => c.nom)} onRemove={f.categories.length ? () => set('categories', []) : undefined}>
-          <CategoryList meta={meta} value={f.categories} onChange={(v) => set('categories', v)} />
+          <CategoryChecklist meta={meta} value={f.categories} onChange={(v) => set('categories', v)} />
+        </ChipPopover>
+        <ChipPopover
+          label="Catégorisation"
+          value={f.sources.length ? f.sources.map((x) => SOURCE_LABELS[x] ?? x).join(', ') : undefined}
+          onRemove={f.sources.length ? () => set('sources', []) : undefined}
+        >
+          <div className="check-list">
+            {Object.entries(SOURCE_LABELS).map(([k, label]) => (
+              <label key={k}>
+                <input type="checkbox" checked={f.sources.includes(k)} onChange={() => set('sources', f.sources.includes(k) ? f.sources.filter((x) => x !== k) : [...f.sources, k])} />
+                {label}
+              </label>
+            ))}
+          </div>
         </ChipPopover>
         <ChipPopover label="Contributeur" value={f.contributeur || undefined} onRemove={f.contributeur ? () => set('contributeur', '') : undefined}>
           <div className="check-list" role="radiogroup">
@@ -375,14 +403,6 @@ function CheckList<T extends string | number>({ items, value, onChange }: { item
       {items.length === 0 ? <span className="caption">Rien à filtrer pour l’instant.</span> : null}
     </div>
   );
-}
-
-function CategoryList({ meta, value, onChange }: { meta: Meta | null; value: number[]; onChange: (v: number[]) => void }) {
-  const cats = meta?.categories ?? [];
-  const items = cats
-    .filter((c) => c.parent_id === null)
-    .flatMap((p) => [{ id: p.id, label: p.nom }, ...cats.filter((c) => c.parent_id === p.id).map((c) => ({ id: c.id, label: c.nom, child: true }))]);
-  return <CheckList items={items} value={value} onChange={onChange} />;
 }
 
 function PeriodPicker({ from, to, onChange }: { from: string; to: string; onChange: (from: string, to: string) => void }) {

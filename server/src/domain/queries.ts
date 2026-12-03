@@ -19,6 +19,8 @@ export interface TxFilters {
   categories?: number[];
   types?: string[]; // par défaut : normal + contribution (règlements carte et transferts masqués)
   contributeur?: string;
+  /** Origine de la catégorie : manual, rule, bourso, llm, ou aucune (sans catégorie). */
+  sources?: string[];
   q?: string;
   sort?: TxSort;
   dir?: 'asc' | 'desc';
@@ -52,9 +54,21 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
   if (f.sens === 'debit') where.push('t.montant < 0');
   if (f.sens === 'credit') where.push('t.montant > 0');
   if (f.categories?.length) {
+    // Une transaction découpée correspond si l'une de ses parts est dans la catégorie (ou ses sous-catégories).
     const marks = f.categories.map(() => '?').join(',');
-    where.push(`(t.category_id IN (${marks}) OR c.parent_id IN (${marks}))`);
-    params.push(...f.categories, ...f.categories);
+    where.push(`(((t.category_id IN (${marks}) OR c.parent_id IN (${marks})) AND NOT EXISTS (SELECT 1 FROM transaction_split s0 WHERE s0.transaction_id = t.id))
+      OR t.id IN (SELECT s.transaction_id FROM transaction_split s LEFT JOIN category sc ON sc.id = s.category_id WHERE s.category_id IN (${marks}) OR sc.parent_id IN (${marks})))`);
+    params.push(...f.categories, ...f.categories, ...f.categories, ...f.categories);
+  }
+  if (f.sources?.length) {
+    const named = f.sources.filter((x) => x !== 'aucune');
+    const parts: string[] = [];
+    if (named.length) {
+      parts.push(`t.category_source IN (${named.map(() => '?').join(',')})`);
+      params.push(...named);
+    }
+    if (f.sources.includes('aucune')) parts.push('t.category_id IS NULL');
+    where.push(`(${parts.join(' OR ')})`);
   }
   inList('t.type', f.types?.length ? f.types : ['normal', 'contribution']);
   if (f.contributeur) (where.push('t.contributeur = ?'), params.push(f.contributeur));
@@ -96,7 +110,17 @@ function orderBy(f: TxFilters): string {
 
 export function listTransactions(db: DB, f: TxFilters) {
   const { sql, params } = buildWhere(f);
-  const amountExpr = 't.montant';
+  // Avec un filtre de catégorie, une transaction découpée ne compte que pour ses parts dans ces catégories.
+  let amountExpr = 't.montant';
+  const amountParams: unknown[] = [];
+  if (f.categories?.length) {
+    const marks = f.categories.map(() => '?').join(',');
+    amountExpr = `(CASE WHEN EXISTS (SELECT 1 FROM transaction_split s1 WHERE s1.transaction_id = t.id)
+      THEN (SELECT COALESCE(SUM(s2.montant), 0) FROM transaction_split s2 LEFT JOIN category c2 ON c2.id = s2.category_id
+            WHERE s2.transaction_id = t.id AND (s2.category_id IN (${marks}) OR c2.parent_id IN (${marks})))
+      ELSE t.montant END)`;
+    amountParams.push(...f.categories, ...f.categories);
+  }
   const order = orderBy(f);
   const pageSize = Math.min(Math.max(f.pageSize ?? 50, 1), 500);
   const page = Math.max(f.page ?? 1, 1);
@@ -105,7 +129,8 @@ export function listTransactions(db: DB, f: TxFilters) {
     .prepare(
       `SELECT t.*,
         a.nom AS compte_nom, k.nom AS carte_nom, k.last4 AS carte_last4,
-        c.nom AS categorie_nom, c.couleur AS categorie_couleur, cp.nom AS categorie_parent_nom, cp.couleur AS categorie_parent_couleur
+        c.nom AS categorie_nom, c.couleur AS categorie_couleur, cp.nom AS categorie_parent_nom, cp.couleur AS categorie_parent_couleur,
+        (SELECT COUNT(*) FROM transaction_split s WHERE s.transaction_id = t.id) AS nb_parts
        ${FROM} ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
     )
     .all(...params, pageSize, (page - 1) * pageSize);
@@ -117,7 +142,7 @@ export function listTransactions(db: DB, f: TxFilters) {
         COALESCE(SUM(CASE WHEN t.montant > 0 THEN ${amountExpr} END), 0) AS revenus
        ${FROM} ${sql} AND t.type NOT IN ('transfert_interne', 'reglement_carte')`,
     )
-    .get(...params) as { nombre: number; somme: number; depenses: number; revenus: number };
+    .get(...amountParams, ...amountParams, ...amountParams, ...params) as { nombre: number; somme: number; depenses: number; revenus: number };
   const total = db.prepare(`SELECT COUNT(*) ${FROM} ${sql}`).pluck().get(...params) as number;
 
   return {
