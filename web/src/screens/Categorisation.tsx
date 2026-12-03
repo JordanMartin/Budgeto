@@ -621,9 +621,11 @@ function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; me
 function SansCategorieSummary({ groups }: { groups: LabelGroup[] }) {
   const n = groups.reduce((s, g) => s + g.nb, 0);
   return (
-    <p className="caption" style={{ margin: 0 }}>
-      {groups.length} libellé{groups.length > 1 ? 's' : ''} · {n} transaction{n > 1 ? 's' : ''}
-      {groups.length ? ` · les plus fréquents : ${groups.slice(0, 3).map((g) => g.libelle_brut).join(', ')}` : ''}
+    <p className="fold-line">
+      <span className="fold-line-text">
+        {groups.length} libellé{groups.length > 1 ? 's' : ''} · {n} transaction{n > 1 ? 's' : ''}
+        {groups.length ? ` · les plus fréquents : ${groups.slice(0, 3).map((g) => g.libelle_brut).join(', ')}` : ''}
+      </span>
     </p>
   );
 }

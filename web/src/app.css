@@ -830,3 +830,4 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .config-card-todo { display: flex; flex-wrap: wrap; gap: 6px; }
 .page-crumb { display: inline-block; font-size: 13px; color: var(--ink-muted); text-decoration: none; margin-bottom: 2px; }
 .page-crumb:hover { color: var(--ink); text-decoration: underline; }
+.fold-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
