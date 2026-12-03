@@ -15,7 +15,7 @@ import {
   avg, Delta, endDay, firstDay, minusYear, monthShort, trimLeading, euros, focusIndex, isPartial, keyLabel, MiniBars, referenceAt,
   type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
-import { AnalyseToolbar, presetPeriode, type Periode } from './AnalyseToolbar';
+import { AnalyseToolbar, presetPeriode, type Periode, type Preset } from './AnalyseToolbar';
 import { TransactionDrawer } from './TransactionDrawer';
 
 export { ym } from './AnalyseParts';
@@ -23,15 +23,63 @@ export type { CategorySerie } from './AnalyseParts';
 
 type Tri = 'montant' | 'ecart' | 'nom';
 
-export function Analyse({ meta }: ScreenProps) {
-  const [periode, setPeriode] = useState<Periode>(() => presetPeriode('12m'));
-  const [reference, setReference] = useState<Reference>('moy');
-  const [sens, setSens] = useState<Sens>('depenses');
-  const [account, setAccount] = useState('');
-  const [categories, setCategories] = useState<number[]>([]);
-  const [q, setQ] = useState('');
-  const [tri, setTri] = useState<Tri>('montant');
-  const [volet, setVolet] = useState<Volet | null>(null);
+// ---------------------------------------------------------------- État dans l'URL
+// #/analyse?periode=12m (ou du=AAAA-MM&au=AAAA-MM)&sens=revenus&ref=n1&comptes=1,2&categories=3&tri=nom&q=…&volet=poste:12
+const PRESETS: Preset[] = ['mois', 'mois-1', '3m', '6m', '12m', 'annee', 'annee-1'];
+const MONTH = /^\d{4}-\d{2}$/;
+const idOf = (s: string) => (s === 'aucune' ? null : Number(s));
+function readPeriode(p: URLSearchParams): Periode {
+  const preset = p.get('periode') as Preset | null;
+  if (preset && preset !== 'perso' && PRESETS.includes(preset)) return presetPeriode(preset as Exclude<Preset, 'perso'>);
+  const du = p.get('du') ?? '';
+  const au = p.get('au') ?? '';
+  if (MONTH.test(du) && MONTH.test(au)) return { preset: 'perso', from: du <= au ? du : au, to: du <= au ? au : du };
+  return presetPeriode('12m');
+}
+function readVolet(p: URLSearchParams): Volet | null {
+  const [kind, a, b] = (p.get('volet') ?? '').split(':');
+  if (kind === 'poste' && a) return { kind: 'poste', id: idOf(a) };
+  if (kind === 'mois' && a) return { kind: 'mois', key: a };
+  if (kind === 'case' && a && b) return { kind: 'case', id: idOf(a), key: b };
+  return null;
+}
+function writeVolet(v: Volet | null): string | undefined {
+  const id = (x: number | null) => (x === null ? 'aucune' : String(x));
+  if (!v || v.kind === 'recherche') return undefined;
+  return v.kind === 'poste' ? `poste:${id(v.id)}` : v.kind === 'mois' ? `mois:${v.key}` : `case:${id(v.id)}:${v.key}`;
+}
+
+export function Analyse({ meta, params }: ScreenProps) {
+  const [periode, setPeriode] = useState<Periode>(() => readPeriode(params));
+  const [reference, setReference] = useState<Reference>(() => (params.get('ref') === 'n1' ? 'n1' : 'moy'));
+  const [sens, setSens] = useState<Sens>(() => (params.get('sens') === 'revenus' ? 'revenus' : 'depenses'));
+  const [account, setAccount] = useState(() => params.get('comptes') ?? '');
+  const [categories, setCategories] = useState<number[]>(() => (params.get('categories') ?? '').split(',').filter(Boolean).map(Number));
+  const [q, setQ] = useState(() => params.get('q') ?? '');
+  const [tri, setTri] = useState<Tri>(() => (['ecart', 'nom'].includes(params.get('tri') ?? '') ? (params.get('tri') as Tri) : 'montant'));
+  const [volet, setVolet] = useState<Volet | null>(() => readVolet(params));
+
+  // L'URL suit l'état de l'écran (sans nouvelle entrée d'historique) : un rechargement ou un lien rouvre la même vue.
+  useEffect(() => {
+    const p = new URLSearchParams();
+    if (periode.preset !== 'perso') {
+      if (periode.preset !== '12m') p.set('periode', periode.preset);
+    } else {
+      p.set('du', periode.from);
+      p.set('au', periode.to);
+    }
+    if (sens !== 'depenses') p.set('sens', sens);
+    if (reference !== 'moy') p.set('ref', reference);
+    if (account) p.set('comptes', account);
+    if (categories.length) p.set('categories', categories.join(','));
+    if (tri !== 'montant') p.set('tri', tri);
+    if (q.trim()) p.set('q', q);
+    const v = writeVolet(volet);
+    if (v) p.set('volet', v);
+    const query = p.toString();
+    const hash = `#/analyse${query ? '?' + query : ''}`;
+    if (window.location.hash !== hash) history.replaceState(null, '', hash);
+  }, [periode, sens, reference, account, categories, tri, q, volet]);
   const [editTx, setEditTx] = useState<Tx | null>(null);
   const [version, setVersion] = useState(0);
 
@@ -55,7 +103,9 @@ export function Analyse({ meta }: ScreenProps) {
     if (q.trim().length >= 2) setVolet({ kind: 'recherche' });
     else setVolet((v) => (v?.kind === 'recherche' ? null : v));
   }, [q]);
-  // Une autre période ou d'autres filtres invalident le mois ou le poste ouvert.
+  // Le poste ouvert reste ouvert quand la période ou les filtres changent ; un mois précis n'a plus de sens sur une autre période.
+  const keepPoste = () => setVolet((v) => (v?.kind === 'case' ? { kind: 'poste', id: v.id } : v?.kind === 'mois' ? null : v));
+  // Changer de sens (dépenses / revenus) change de postes : le panneau se ferme.
   const resetPanel = () => setVolet((v) => (v?.kind === 'recherche' ? v : null));
 
   const keys = data?.mois ?? [];
@@ -77,23 +127,26 @@ export function Analyse({ meta }: ScreenProps) {
   const ctx: PanelContext | null = data
     ? { meta, data, previous, reference, sens, list, from: skipped && data.mois[0] ? data.mois[0] : from, to, account, categories, q, version }
     : null;
-  const selectedId = volet && (volet.kind === 'poste' || volet.kind === 'case') ? volet.id : undefined;
-  const selectedKey = volet && (volet.kind === 'mois' || volet.kind === 'case') ? volet.key : undefined;
+  // Un mois venu d'un lien peut ne pas exister sur la période affichée : on retombe sur le poste.
+  const shown: Volet | null =
+    volet && (volet.kind === 'mois' || volet.kind === 'case') && data && !data.mois.includes(volet.key) ? (volet.kind === 'case' ? { kind: 'poste', id: volet.id } : null) : volet;
+  const selectedId = shown && (shown.kind === 'poste' || shown.kind === 'case') ? shown.id : undefined;
+  const selectedKey = shown && (shown.kind === 'mois' || shown.kind === 'case') ? shown.key : undefined;
 
   return (
     <main className="main main-analyse">
       <AnalyseToolbar
         meta={meta}
         periode={periode}
-        onPeriode={(p) => (setPeriode(p), resetPanel())}
+        onPeriode={(p) => (setPeriode(p), keepPoste())}
         reference={reference}
         onReference={setReference}
         sens={sens}
         onSens={(s) => (setSens(s), resetPanel())}
         account={account}
-        onAccount={(a) => (setAccount(a), resetPanel())}
+        onAccount={(a) => (setAccount(a), keepPoste())}
         categories={categories}
-        onCategories={(c) => (setCategories(c), resetPanel())}
+        onCategories={(c) => setCategories(c)}
         q={q}
         onQ={setQ}
       />
@@ -101,7 +154,7 @@ export function Analyse({ meta }: ScreenProps) {
       {error ? <Alert tone="danger" title="Statistiques indisponibles">{error}</Alert> : null}
 
       {data ? (
-        <div className={volet && ctx ? 'an-layout has-panel' : 'an-layout'}>
+        <div className={shown && ctx ? 'an-layout has-panel' : 'an-layout'}>
           <div className={loading ? 'an-content refetching' : 'an-content'}>
             <Recap data={data} previous={previous} reference={reference} sens={sens} selected={selectedKey} onSelect={(k) => setVolet({ kind: 'mois', key: k })} />
             {skipped && data.mois.length ? <p className="caption an-note">Aucune opération importée avant {monthShort(data.mois[0].slice(0, 7))} : la période commence là.</p> : null}
@@ -143,7 +196,7 @@ export function Analyse({ meta }: ScreenProps) {
                         values={c.mois}
                         keys={keys}
                         focus={unit === 'mois' ? focus : undefined}
-                        selected={selectedId === c.id && volet?.kind === 'case' ? keys.indexOf(volet.key) : undefined}
+                        selected={selectedId === c.id && shown?.kind === 'case' ? keys.indexOf(shown.key) : undefined}
                         active={selectedId === c.id}
                         footer={
                           focus >= 0 && unit === 'mois' ? (
@@ -204,10 +257,10 @@ export function Analyse({ meta }: ScreenProps) {
             ) : null}
           </div>
 
-          {volet && ctx ? (
+          {shown && ctx ? (
             <>
               <div className="an-panel-scrim" onClick={() => setVolet(null)} />
-              <AnalysePanel ctx={ctx} volet={volet} go={setVolet} onClose={() => (volet.kind === 'recherche' ? setQ('') : setVolet(null))} onOpen={setEditTx} />
+              <AnalysePanel ctx={ctx} volet={shown} go={setVolet} onClose={() => (shown.kind === 'recherche' ? setQ('') : setVolet(null))} onOpen={setEditTx} />
             </>
           ) : null}
         </div>
