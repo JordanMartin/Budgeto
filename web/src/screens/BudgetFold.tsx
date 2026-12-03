@@ -79,7 +79,14 @@ const GROUPS: { group: StatusSegment['group']; label: (n: number) => string }[] 
  * payées (vert), à vérifier (orange hachuré), à venir (vide), non suivies (gris). La légende donne
  * nombre et montant de chaque statut : la couleur n'est jamais la seule information.
  */
-export function StatusBar({ segments, ariaLabel }: { segments: StatusSegment[]; ariaLabel: string }) {
+export function StatusBar({
+  segments, ariaLabel, labels,
+}: {
+  segments: StatusSegment[];
+  ariaLabel: string;
+  /** Libellés de légende propres à un usage (revenus : « reçus », « non suivis »). */
+  labels?: Partial<Record<StatusSegment['group'], (n: number) => string>>;
+}) {
   const total = segments.reduce((s, x) => s + Math.max(0, x.value), 0) || 1;
   const ordered = GROUPS.flatMap((g) => segments.filter((s) => s.group === g.group));
   const sums = GROUPS.map((g) => {
@@ -102,7 +109,7 @@ export function StatusBar({ segments, ariaLabel }: { segments: StatusSegment[]; 
         {sums.map((g) => (
           <span key={g.group}>
             <i className={`status-swatch is-${g.group}`} aria-hidden="true" />
-            <b>{g.n}</b> {g.label(g.n)} · {formatCents(g.cents)}
+            <b>{g.n}</b> {(labels?.[g.group] ?? g.label)(g.n)} · {formatCents(g.cents)}
           </span>
         ))}
       </div>

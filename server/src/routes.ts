@@ -10,9 +10,10 @@ import { getSplits, setSplits, SplitError, type SplitPart } from './domain/split
 import { budgetHistory, budgetsForMonth, setBudget, activeBudgets } from './domain/budgets.js';
 import { stats } from './domain/stats.js';
 import {
-  createRecurring, deleteRecurring, detectRecurring, getRecurring, ignoreDetected, matchRecurring, previewRecurring, recurringOverview, updateRecurring, validateRecurring,
+  type Sens, createRecurring, deleteRecurring, detectRecurring, getRecurring, ignoreDetected, matchRecurring, previewRecurring, recurringOverview, updateRecurring, validateRecurring,
   type RecurringInput,
 } from './domain/recurring.js';
+import { monthBalance } from './domain/balance.js';
 import {
   accountPositions, createInstrument, deleteInstrument, deletePosition, listInstruments, placementsOverview, PlacementError, priceHistory, setCash, setPosition,
   setPrice, updateInstrument,
@@ -94,7 +95,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
     aVerifier: db.prepare("SELECT COUNT(*) FROM \"transaction\" WHERE category_source = 'llm'").pluck().get(),
     llm: llmAvailable(),
-    charges: db.prepare('SELECT id, nom, actif FROM recurring ORDER BY nom COLLATE NOCASE').all(),
+    charges: db.prepare('SELECT id, nom, actif, sens FROM recurring ORDER BY nom COLLATE NOCASE').all(),
   }));
 
   // ---------------------------------------------------------------- Accueil
@@ -497,7 +498,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   // ---------------------------------------------------------------- Charges fixes (V3)
   const recurringBody = (b: Record<string, any>): RecurringInput => {
     const v: RecurringInput = {};
-    for (const k of ['nom', 'libelle_op', 'libelle_valeur', 'periodicite', 'mois_debut', 'mois_fin', 'note'] as const) if (k in b) (v as any)[k] = b[k] === '' ? null : b[k];
+    for (const k of ['nom', 'libelle_op', 'libelle_valeur', 'periodicite', 'mois_debut', 'mois_fin', 'note', 'sens'] as const) if (k in b) (v as any)[k] = b[k] === '' ? null : b[k];
     for (const k of ['account_id', 'category_id', 'jour'] as const) if (k in b) (v as any)[k] = b[k] === '' || b[k] == null ? null : Number(b[k]);
     for (const k of ['montant_attendu', 'tolerance'] as const)
       if (k in b) {
@@ -515,10 +516,17 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     }
     return v;
   };
-  app.get<{ Querystring: { mois?: string } }>('/api/recurring', async (req, reply) => {
+  const sensOf = (v: unknown): Sens => (v === 'credit' ? 'credit' : 'debit');
+  // `sens=credit` : revenus fixes ; par défaut, charges fixes.
+  app.get<{ Querystring: { mois?: string; sens?: string } }>('/api/recurring', async (req, reply) => {
     const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
-    return recurringOverview(db, mois);
+    return recurringOverview(db, mois, undefined, sensOf(req.query.sens));
+  });
+  app.get<{ Querystring: { mois?: string } }>('/api/budget/balance', async (req, reply) => {
+    const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
+    return monthBalance(db, mois);
   });
   app.post<{ Body: Record<string, any> }>('/api/recurring', async (req, reply) => {
     let v: RecurringInput;
@@ -535,7 +543,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
   app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/recurring/:id', async (req, reply) => {
     const cur = getRecurring(db, Number(req.params.id));
-    if (!cur) return reply.code(404).send({ error: 'Charge fixe inconnue.' });
+    if (!cur) return reply.code(404).send({ error: 'Charge ou revenu fixe inconnu.' });
     let v: RecurringInput;
     try {
       v = recurringBody(req.body ?? {});
@@ -551,10 +559,14 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     deleteRecurring(db, Number(req.params.id));
     return { ok: true };
   });
-  app.post<{ Body: { libelle_op?: 'contient' | 'commence' | 'egal'; libelle_valeur?: string; account_id?: number | null; id?: number } }>('/api/recurring/preview', async (req) =>
-    previewRecurring(db, { libelle_op: req.body.libelle_op ?? 'contient', libelle_valeur: req.body.libelle_valeur ?? '', account_id: req.body.account_id ?? null }, req.body.id),
+  app.post<{ Body: { libelle_op?: 'contient' | 'commence' | 'egal'; libelle_valeur?: string; account_id?: number | null; id?: number; sens?: string } }>('/api/recurring/preview', async (req) =>
+    previewRecurring(
+      db,
+      { libelle_op: req.body.libelle_op ?? 'contient', libelle_valeur: req.body.libelle_valeur ?? '', account_id: req.body.account_id ?? null, sens: sensOf(req.body.sens) },
+      req.body.id,
+    ),
   );
-  app.get('/api/recurring/detect', async () => detectRecurring(db));
+  app.get<{ Querystring: { sens?: string } }>('/api/recurring/detect', async (req) => detectRecurring(db, sensOf(req.query.sens)));
   app.post<{ Body: { cle: string } }>('/api/recurring/ignore', async (req, reply) => {
     if (!req.body?.cle) return reply.code(400).send({ error: 'Clé manquante.' });
     ignoreDetected(db, req.body.cle);

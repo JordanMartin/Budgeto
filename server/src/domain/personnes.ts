@@ -99,7 +99,7 @@ export function deletePersonne(db: DB, id: number): { ok: true } | { error: stri
   const uses = [
     u.comptes ? `${u.comptes} compte${u.comptes > 1 ? 's' : ''}` : null,
     u.regles ? `${u.regles} règle${u.regles > 1 ? 's' : ''} de contribution` : null,
-    u.charges ? `${u.charges} charge${u.charges > 1 ? 's' : ''} fixe${u.charges > 1 ? 's' : ''}` : null,
+    u.charges ? `${u.charges} charge${u.charges > 1 ? 's' : ''} ou revenu${u.charges > 1 ? 's' : ''} fixe${u.charges > 1 ? 's' : ''}` : null,
     u.transactions ? `${u.transactions} contribution${u.transactions > 1 ? 's' : ''}` : null,
   ].filter(Boolean);
   if (uses.length) return { error: `${p.nom} est encore utilisé par ${uses.join(', ')}. Réattribuez-les d'abord.` };

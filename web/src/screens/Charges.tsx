@@ -15,6 +15,8 @@ import { COMMUN } from '../personnes';
 
 type Periodicite = 'mensuel' | 'trimestriel' | 'semestriel' | 'annuel';
 type Statut = 'payee' | 'montant_different' | 'a_venir' | 'non_importee' | 'absente' | 'externe';
+/** « debit » : charges fixes ; « credit » : revenus fixes (même modèle, même écran). */
+export type Sens = 'debit' | 'credit';
 
 interface Echeance {
   mois: string;
@@ -54,6 +56,7 @@ interface Charge {
 }
 export interface Overview {
   mois: string;
+  sens?: Sens;
   charges: Charge[];
   total: { attendu: number; paye: number; aVenir: number; mensuel: number; alertes: number };
   personnes: { personne: string | null; mois: number; mensuel: number; charges: number }[];
@@ -96,13 +99,78 @@ const PERIODICITES: { value: Periodicite; label: string; court: string }[] = [
 ];
 const periodLabel = (p: Periodicite) => PERIODICITES.find((x) => x.value === p)?.court ?? p;
 
-const STATUTS: Record<Statut, { label: string; tone: 'credit' | 'warning' | 'neutral' }> = {
+const STATUTS_DEBIT: Record<Statut, { label: string; tone: 'credit' | 'warning' | 'neutral' }> = {
   payee: { label: 'Payée', tone: 'credit' },
   montant_different: { label: 'Montant changé', tone: 'warning' },
   absente: { label: 'Absente', tone: 'warning' },
   a_venir: { label: 'À venir', tone: 'neutral' },
   non_importee: { label: 'Pas encore importée', tone: 'neutral' },
   externe: { label: 'Non suivie', tone: 'neutral' },
+};
+const STATUTS_CREDIT: typeof STATUTS_DEBIT = {
+  ...STATUTS_DEBIT,
+  payee: { label: 'Reçu', tone: 'credit' },
+  absente: { label: 'Absent', tone: 'warning' },
+  non_importee: { label: 'Pas encore importé', tone: 'neutral' },
+  externe: { label: 'Non suivi', tone: 'neutral' },
+};
+export const statutsOf = (sens: Sens) => (sens === 'credit' ? STATUTS_CREDIT : STATUTS_DEBIT);
+
+type GroupLabels = Partial<Record<StatusSegment['group'], (n: number) => string>>;
+
+/** Textes qui changent entre charges fixes et revenus fixes. */
+const TXT = {
+  debit: {
+    titre: 'Charges fixes',
+    colonne: 'Charge',
+    fait: 'Payé',
+    faits: 'payés',
+    id: 'charges-fixes',
+    idChacun: 'chacun-paie',
+    idDetectes: 'charges-detectees',
+    idAutres: 'autres-charges',
+    sousTitre: 'Prélèvements et abonnements attendus, rapprochés des opérations réelles.',
+    vide: 'Aucune charge fixe suivie pour l’instant.',
+    videAide: 'Suivez une charge détectée plus bas, ou déclarez-la avec son motif de libellé.',
+    chacun: 'Ce que chacun paie',
+    chacunSous: 'Charges fixes, selon la répartition de chacune.',
+    sansRep: (n: number) => `${n} charge${n > 1 ? 's' : ''} sans répartition.`,
+    colElements: 'Charges',
+    detectes: 'Charges détectées',
+    detectesSous: 'Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant.',
+    detectesLigne: (n: number) => (n > 1 ? 'débits réguliers à suivre ou écarter' : 'débit régulier à suivre ou écarter'),
+    suivre: 'Suivre cette charge',
+    autres: 'Autres charges fixes',
+    arretee: (n: number) => `arrêtée${n > 1 ? 's' : ''}`,
+    arreteeSeule: 'Arrêtée',
+    groupes: undefined as GroupLabels | undefined,
+  },
+  credit: {
+    titre: 'Revenus fixes',
+    colonne: 'Revenu',
+    fait: 'Reçu',
+    faits: 'reçus',
+    id: 'revenus-fixes',
+    idChacun: 'revenus-chacun',
+    idDetectes: 'revenus-detectes',
+    idAutres: 'autres-revenus',
+    sousTitre: 'Salaires, allocations et autres crédits attendus, rapprochés des opérations réelles.',
+    vide: 'Aucun revenu fixe suivi pour l’instant.',
+    videAide: 'Suivez un revenu détecté plus bas, ou déclarez-le avec son motif de libellé.',
+    chacun: 'Revenus de chacun',
+    chacunSous: 'Revenus fixes, selon l’attribution de chacun.',
+    sansRep: (n: number) => `${n} revenu${n > 1 ? 's' : ''} sans attribution.`,
+    colElements: 'Revenus',
+    detectes: 'Revenus détectés',
+    detectesSous:
+      'Crédits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant. Les virements venant de vos comptes suivis n’en font pas partie.',
+    detectesLigne: (n: number) => (n > 1 ? 'crédits réguliers à suivre ou écarter' : 'crédit régulier à suivre ou écarter'),
+    suivre: 'Suivre ce revenu',
+    autres: 'Autres revenus fixes',
+    arretee: () => 'arrêtés',
+    arreteeSeule: 'Arrêté',
+    groupes: { paid: (n: number) => (n > 1 ? 'reçus' : 'reçu'), off: (n: number) => (n > 1 ? 'non suivis' : 'non suivi') } as GroupLabels | undefined,
+  },
 };
 
 /** Regroupement des statuts pour la vue repliée. */
@@ -195,9 +263,11 @@ export interface ChargesHandle {
  */
 export const ChargesSection = forwardRef<
   ChargesHandle,
-  { mois: string; data: Overview | null; reload: () => void; meta: ScreenProps['meta']; refreshMeta: () => void; children?: ReactNode }
->(function ChargesSection({ mois, data, reload, meta, refreshMeta, children }, ref) {
-  const detected = useApi<Detected[]>('/api/recurring/detect');
+  { mois: string; data: Overview | null; reload: () => void; meta: ScreenProps['meta']; refreshMeta: () => void; children?: ReactNode; sens?: Sens }
+>(function ChargesSection({ mois, data, reload, meta, refreshMeta, children, sens = 'debit' }, ref) {
+  const detected = useApi<Detected[]>(`/api/recurring/detect?sens=${sens}`);
+  const T = TXT[sens];
+  const STATUTS = statutsOf(sens);
   const [form, setForm] = useState<Form | null>(null);
 
   // Personnes du foyer configurées, dans l'ordre de la configuration.
@@ -263,6 +333,7 @@ export const ChargesSection = forwardRef<
       {form ? (
         <ChargeForm
           key={form.id ?? form.cle ?? 'new'}
+          sens={sens}
           initial={form}
           meta={meta}
           personnes={personnes}
@@ -276,16 +347,17 @@ export const ChargesSection = forwardRef<
         />
       ) : null}
 
-      <section id="charges-fixes" className="budget-section">
+      <section id={T.id} className="budget-section">
         <FoldPanel
-          id="charges-fixes"
-          title="Charges fixes"
+          id={T.id}
+          title={T.titre}
           foldable={dues.length > 0}
           detailLabel={`Voir les ${dues.length} échéance${dues.length > 1 ? 's' : ''}`}
           summary={
             <div className="fold-body">
               <StatusBar
-                ariaLabel={`Charges fixes de ${formatMonth(mois)} : ${formatCents(t?.paye ?? 0)} payés sur ${formatCents(t?.attendu ?? 0)}`}
+                labels={T.groupes}
+                ariaLabel={`${T.titre} de ${formatMonth(mois)} : ${formatCents(t?.paye ?? 0)} ${T.faits} sur ${formatCents(t?.attendu ?? 0)}`}
                 segments={dues.map((c): StatusSegment => ({ key: String(c.id), label: `${c.nom} · ${STATUTS[c.echeance!.statut].label}`, value: dueAmount(c), group: GROUP[c.echeance!.statut] }))}
               />
               {aVerifier.length ? (
@@ -316,10 +388,10 @@ export const ChargesSection = forwardRef<
           }
           subtitle={
             dues.length && t
-              ? `${formatCents(t.paye)} payés sur ${formatCents(t.attendu)} · ${dues.length} échéance${dues.length > 1 ? 's' : ''}` +
+              ? `${formatCents(t.paye)} ${T.faits} sur ${formatCents(t.attendu)} · ${dues.length} échéance${dues.length > 1 ? 's' : ''}` +
                 (t.alertes ? ` · ${t.alertes} à vérifier` : '') +
                 (t.mensuel !== t.attendu ? ` · ${formatCents(t.mensuel)} par mois en moyenne` : '')
-              : 'Prélèvements et abonnements attendus, rapprochés des opérations réelles.'
+              : T.sousTitre
           }
         >
           {dues.length ? (
@@ -327,11 +399,11 @@ export const ChargesSection = forwardRef<
               <table className="bd-table simple-table charges-table">
                 <thead>
                   <tr>
-                    <th>Charge</th>
+                    <th>{T.colonne}</th>
                     <th>Prévue</th>
                     <th>Opération</th>
                     <th className="bd-num">Attendu</th>
-                    <th className="bd-num">Payé</th>
+                    <th className="bd-num">{T.fait}</th>
                     <th>Statut</th>
                     <th>Répartition</th>
                     <th aria-label="Actions" />
@@ -379,8 +451,8 @@ export const ChargesSection = forwardRef<
             </div>
           ) : (
             <div className="empty">
-              <p>{charges.length ? `Aucune échéance en ${formatMonth(mois)}.` : 'Aucune charge fixe suivie pour l’instant.'}</p>
-              {charges.length ? null : <p className="caption">Suivez une charge détectée plus bas, ou déclarez-la avec son motif de libellé.</p>}
+              <p>{charges.length ? `Aucune échéance en ${formatMonth(mois)}.` : T.vide}</p>
+              {charges.length ? null : <p className="caption">{T.videAide}</p>}
             </div>
           )}
         </FoldPanel>
@@ -390,13 +462,9 @@ export const ChargesSection = forwardRef<
 
       {data?.personnes.length ? (
         <FoldPanel
-          id="chacun-paie"
-          title="Ce que chacun paie"
-          subtitle={
-            sansRepartition
-              ? `Charges fixes, selon la répartition de chacune. ${sansRepartition} charge${sansRepartition > 1 ? 's' : ''} sans répartition.`
-              : 'Charges fixes, selon la répartition de chacune.'
-          }
+          id={T.idChacun}
+          title={T.chacun}
+          subtitle={sansRepartition ? `${T.chacunSous} ${T.sansRep(sansRepartition)}` : T.chacunSous}
           summary={
             <div className="fold-body">
               <RankBars rows={data.personnes.map((p) => ({ key: p.personne ?? '—', label: p.personne ?? <span className="muted">Non réparti</span>, value: p.mois }))} />
@@ -410,7 +478,7 @@ export const ChargesSection = forwardRef<
                   <th>Personne</th>
                   <th className="bd-num">{`En ${formatMonth(mois)}`}</th>
                   <th className="bd-num">Moyenne mensuelle</th>
-                  <th className="bd-num">Charges</th>
+                  <th className="bd-num">{T.colElements}</th>
                 </tr>
               </thead>
               <tbody>
@@ -429,17 +497,17 @@ export const ChargesSection = forwardRef<
       ) : null}
 
       {detected.data?.length ? (
-        <section id="charges-detectees" className="budget-section">
+        <section id={T.idDetectes} className="budget-section">
           <FoldPanel
-            id="charges-detectees"
-            title="Charges détectées"
-            subtitle="Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant."
+            id={T.idDetectes}
+            title={T.detectes}
+            subtitle={T.detectesSous}
             detailLabel="Examiner"
             summary={
               <p className="fold-line">
                 <Badge tone="neutral">{detectes.length}</Badge>
                 <span>
-                  {detectes.length > 1 ? 'débits réguliers à suivre ou écarter' : 'débit régulier à suivre ou écarter'} :{' '}
+                  {T.detectesLigne(detectes.length)} :{' '}
                   {detectes.slice(0, 3).map((d) => d.nom).join(', ')}
                   {detectes.length > 3 ? '…' : ''}
                 </span>
@@ -478,7 +546,7 @@ export const ChargesSection = forwardRef<
                       <td className="bd-num">
                         <span className="row row-end">
                           <Button size="sm" onClick={() => follow(d)}>
-                            Suivre cette charge
+                            {T.suivre}
                           </Button>
                           <Button size="sm" variant="quiet" onClick={() => ignore(d)}>
                             Écarter
@@ -496,15 +564,15 @@ export const ChargesSection = forwardRef<
 
       {autres.length ? (
         <FoldPanel
-          id="autres-charges"
-          title="Autres charges fixes"
+          id={T.idAutres}
+          title={T.autres}
           subtitle={`Sans échéance en ${formatMonth(mois)}, ou arrêtées.`}
           detailLabel="Voir la liste"
           summary={
             <p className="fold-line">
               <span>
                 {autresEnCours} en cours hors échéance
-                {autres.length - autresEnCours ? ` · ${autres.length - autresEnCours} arrêtée${autres.length - autresEnCours > 1 ? 's' : ''} ou hors période` : ''}
+                {autres.length - autresEnCours ? ` · ${autres.length - autresEnCours} ${T.arretee(autres.length - autresEnCours)} ou hors période` : ''}
               </span>
             </p>
           }
@@ -520,7 +588,7 @@ export const ChargesSection = forwardRef<
                       </button>
                     </td>
                     <td>{c.compte ?? <span className="muted">Externe (non suivi)</span>}</td>
-                    <td>{c.enCours ? `${periodLabel(c.periodicite)}, vers le ${c.jourEffectif}` : c.actif ? 'Hors période' : 'Arrêtée'}</td>
+                    <td>{c.enCours ? `${periodLabel(c.periodicite)}, vers le ${c.jourEffectif}` : c.actif ? 'Hors période' : T.arreteeSeule}</td>
                     <td className="bd-num">{formatCents(c.montant_attendu ?? c.dernierMontant ?? 0)}</td>
                     <td className="caption">{repartitionLabel(c.repartition)}</td>
                   </tr>
@@ -549,8 +617,9 @@ const OPTION_LIST: { key: OptionKey; label: string }[] = [
 ];
 
 function ChargeForm({
-  initial, meta, personnes, charge, defaultParts, onClose, onSaved,
+  initial, meta, personnes, charge, defaultParts, onClose, onSaved, sens,
 }: {
+  sens: Sens;
   initial: Form;
   meta: ScreenProps['meta'];
   personnes: string[];
@@ -567,6 +636,10 @@ function ChargeForm({
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
   const isNew = f.id == null;
   const externe = !f.account_id;
+  const revenu = sens === 'credit';
+  const STATUTS = statutsOf(sens);
+  /** Signe des montants d'opération : un débit est positif pour une charge, un crédit pour un revenu. */
+  const sign = revenu ? 1 : -1;
 
   // Critères facultatifs : repliés derrière un lien tant qu'ils sont vides.
   const [opened, setOpened] = useState<Set<OptionKey>>(() => {
@@ -586,7 +659,7 @@ function ChargeForm({
     const h = setTimeout(async () => {
       try {
         const p = await api<Preview>('/api/recurring/preview', {
-          body: { libelle_op: f.libelle_op, libelle_valeur: f.libelle_valeur, account_id: f.account_id ? Number(f.account_id) : null, id: f.id },
+          body: { libelle_op: f.libelle_op, libelle_valeur: f.libelle_valeur, account_id: f.account_id ? Number(f.account_id) : null, id: f.id, sens },
         });
         setPreview(p);
         if (isNew && p.total) {
@@ -604,7 +677,7 @@ function ChargeForm({
       }
     }, 300);
     return () => clearTimeout(h);
-  }, [f.libelle_op, f.libelle_valeur, f.account_id, f.id, isNew, externe]);
+  }, [f.libelle_op, f.libelle_valeur, f.account_id, f.id, isNew, externe, sens]);
 
   const partsTotal = f.parts.reduce((s, p) => s + (Number(p.part.replace(',', '.')) || 0), 0);
   const partsOk = !f.parts.length || Math.abs(partsTotal - 100) < 0.01;
@@ -633,6 +706,7 @@ function ChargeForm({
       actif: f.actif,
       repartition,
       note: f.note || null,
+      sens,
       ...(isNew && f.cle ? { ignorer: f.cle } : {}),
     };
     setBusy(true);
@@ -657,14 +731,14 @@ function ChargeForm({
   return (
     <Modal
       large
-      title={isNew ? 'Nouvelle charge fixe' : `Modifier « ${initial.nom} »`}
-      label={isNew ? 'Nouvelle charge fixe' : `Modifier ${initial.nom}`}
+      title={isNew ? (revenu ? 'Nouveau revenu fixe' : 'Nouvelle charge fixe') : `Modifier « ${initial.nom} »`}
+      label={isNew ? (revenu ? 'Nouveau revenu fixe' : 'Nouvelle charge fixe') : `Modifier ${initial.nom}`}
       subtitle={isNew && !externe ? 'Le motif de libellé reconnaît ses opérations, comme une règle de catégorisation.' : undefined}
       onClose={onClose}
     >
       <div className="stack">
         <div className="form-grid">
-          <Field label="Nom" placeholder="Électricité" value={f.nom} onChange={(e) => set('nom', e.target.value)} />
+          <Field label="Nom" placeholder={revenu ? 'Salaire' : 'Électricité'} value={f.nom} onChange={(e) => set('nom', e.target.value)} />
           <SelectField
             label="Compte"
             value={f.account_id}
@@ -673,10 +747,16 @@ function ChargeForm({
               setF((x) => ({ ...x, account_id: v, parts: x.parts.length || !shown('repartition') ? x.parts : defaultParts(v ? Number(v) : null) }));
             }}
             options={[...accounts.map((a) => ({ value: String(a.id), label: a.nom })), { value: '', label: 'Externe (non suivi)' }]}
-            hint={externe ? 'Payée depuis un compte non suivi : comptée pour son montant attendu, sans rapprochement.' : undefined}
+            hint={
+              externe
+                ? revenu
+                  ? 'Reçu sur un compte non suivi : compté pour son montant attendu, sans rapprochement.'
+                  : 'Payée depuis un compte non suivi : comptée pour son montant attendu, sans rapprochement.'
+                : undefined
+            }
           />
           <SelectField label="Périodicité" value={f.periodicite} onChange={(e) => set('periodicite', e.target.value as Periodicite)} options={PERIODICITES} />
-          {externe ? <Field label="Montant attendu" amount placeholder="45" value={f.montant} onChange={(e) => set('montant', e.target.value)} hint="Par échéance." /> : null}
+          {externe ? <Field label="Montant attendu" amount placeholder={revenu ? '2000' : '45'} value={f.montant} onChange={(e) => set('montant', e.target.value)} hint="Par échéance." /> : null}
         </div>
 
         {externe ? null : (
@@ -690,14 +770,14 @@ function ChargeForm({
                   </option>
                 ))}
               </select>
-              <input className="bd-input raw-input" aria-label="Motif" placeholder="PRLV SEPA EDF" value={f.libelle_valeur} onChange={(e) => set('libelle_valeur', e.target.value)} />
+              <input className="bd-input raw-input" aria-label="Motif" placeholder={revenu ? 'VIR SEPA RECU SALAIRE' : 'PRLV SEPA EDF'} value={f.libelle_valeur} onChange={(e) => set('libelle_valeur', e.target.value)} />
             </div>
             <span className="bd-field-hint">
               {preview
                 ? preview.total
-                  ? `${preview.total} opération${preview.total > 1 ? 's' : ''} au débit reconnue${preview.total > 1 ? 's' : ''}${preview.autres ? `, dont ${preview.autres} déjà rattachée${preview.autres > 1 ? 's' : ''} à une autre charge` : ''}.`
-                  : 'Aucune opération au débit ne correspond pour l’instant.'
-                : 'Reconnaît les opérations de la charge, sans tenir compte de la casse ni des accents.'}
+                  ? `${preview.total} opération${preview.total > 1 ? 's' : ''} ${revenu ? 'au crédit' : 'au débit'} reconnue${preview.total > 1 ? 's' : ''}${preview.autres ? `, dont ${preview.autres} déjà rattachée${preview.autres > 1 ? 's' : ''} à un autre élément fixe` : ''}.`
+                  : `Aucune opération ${revenu ? 'au crédit' : 'au débit'} ne correspond pour l’instant.`
+                : `Reconnaît les opérations ${revenu ? 'du revenu' : 'de la charge'}, sans tenir compte de la casse ni des accents.`}
             </span>
             {preview?.exemples.length ? (
               <ul className="charge-examples">
@@ -705,7 +785,7 @@ function ChargeForm({
                   <li key={x.id}>
                     <span className="caption">{formatDate(x.date)}</span>
                     <span className="raw">{x.libelle}</span>
-                    <span className="bd-num">{formatCents(-x.montant)}</span>
+                    <span className="bd-num">{formatCents(sign * x.montant)}</span>
                   </li>
                 ))}
               </ul>
@@ -729,7 +809,7 @@ function ChargeForm({
               />
             ) : null}
             {shown('jour') ? (
-              <Field label="Jour du prélèvement" inputMode="numeric" placeholder={charge ? String(charge.jourEffectif) : '5'} value={f.jour} onChange={(e) => set('jour', e.target.value.replace(/\D/g, '').slice(0, 2))} hint={externe ? undefined : 'Vide : jour habituel des opérations.'} />
+              <Field label={revenu ? 'Jour du versement' : 'Jour du prélèvement'} inputMode="numeric" placeholder={charge ? String(charge.jourEffectif) : '5'} value={f.jour} onChange={(e) => set('jour', e.target.value.replace(/\D/g, '').slice(0, 2))} hint={externe ? undefined : 'Vide : jour habituel des opérations.'} />
             ) : null}
             {shown('categorie') ? (
               <CategoryField label="Catégorie" meta={meta} value={f.category_id} onChange={(v) => set('category_id', v)} hint="Pour mémoire ; la catégorie des opérations reste celle des règles." />
@@ -743,13 +823,13 @@ function ChargeForm({
                 hint={externe ? undefined : !f.mois_debut && charge ? `Vide : ${formatMonth(charge.moisDebutEffectif)}, première opération.` : 'Vide : première opération reconnue.'}
               />
             ) : null}
-            {shown('fin') ? <Field label="Dernière échéance" type="month" value={f.mois_fin} onChange={(e) => set('mois_fin', e.target.value)} hint="Pour une charge résiliée." /> : null}
+            {shown('fin') ? <Field label="Dernière échéance" type="month" value={f.mois_fin} onChange={(e) => set('mois_fin', e.target.value)} hint={revenu ? 'Pour un revenu qui s’arrête.' : 'Pour une charge résiliée.'} /> : null}
           </div>
         ) : null}
 
         {shown('repartition') ? (
         <fieldset className="charge-parts">
-          <legend className="bd-field-label">Répartition entre les personnes</legend>
+          <legend className="bd-field-label">{revenu ? 'Attribution aux personnes' : 'Répartition entre les personnes'}</legend>
           {f.parts.map((p, i) => (
             <div key={i} className="charge-part">
               <select
@@ -800,14 +880,14 @@ function ChargeForm({
               </Button>
             ))}
             <span className={partsOk ? 'caption' : 'error-text'}>
-              {f.parts.length ? (partsOk ? 'Total 100 %' : `Total ${pct(partsTotal)}`) : 'Non répartie : la charge compte dans « Non réparti ».'}
+              {f.parts.length ? (partsOk ? 'Total 100 %' : `Total ${pct(partsTotal)}`) : revenu ? 'Non attribué : le revenu compte dans « Non réparti ».' : 'Non répartie : la charge compte dans « Non réparti ».'}
             </span>
           </div>
         </fieldset>
         ) : null}
 
         <OptionalLinks
-          options={OPTIONS.filter((o) => !shown(o.key))}
+          options={OPTIONS.filter((o) => !shown(o.key)).map((o) => (revenu ? { ...o, label: o.key === 'jour' ? 'Jour du versement' : o.key === 'repartition' ? 'Attribution aux personnes' : o.label } : o))}
           onReveal={(k) => {
             if (k === 'repartition' && !f.parts.length) set('parts', defaultParts(f.account_id ? Number(f.account_id) : null));
             reveal(k);
@@ -816,7 +896,7 @@ function ChargeForm({
 
         <label className="row">
           <input type="checkbox" checked={f.actif} onChange={(e) => set('actif', e.target.checked)} />
-          Charge suivie (décochée, elle n’a plus d’échéance ni d’alerte)
+          {revenu ? 'Revenu suivi (décoché, il n’a plus d’échéance ni d’alerte)' : 'Charge suivie (décochée, elle n’a plus d’échéance ni d’alerte)'}
         </label>
 
         {charge?.historique.length ? (
@@ -842,7 +922,7 @@ function ChargeForm({
           </div>
         ) : null}
 
-        {error ? <Alert tone="danger" title="Charge non enregistrée">{error}</Alert> : null}
+        {error ? <Alert tone="danger" title={revenu ? 'Revenu non enregistré' : 'Charge non enregistrée'}>{error}</Alert> : null}
         <div className="row row-end" style={{ flexWrap: 'wrap' }}>
           {!isNew ? (
             confirmDelete ? (
@@ -854,7 +934,7 @@ function ChargeForm({
               </>
             ) : (
               <Button variant="quiet" onClick={() => setConfirmDelete(true)}>
-                Supprimer la charge
+                {revenu ? 'Supprimer le revenu' : 'Supprimer la charge'}
               </Button>
             )
           ) : null}
@@ -863,7 +943,7 @@ function ChargeForm({
             Annuler
           </Button>
           <Button variant="primary" onClick={save} disabled={busy}>
-            {isNew ? 'Suivre cette charge' : 'Enregistrer la charge'}
+            {isNew ? (revenu ? 'Suivre ce revenu' : 'Suivre cette charge') : revenu ? 'Enregistrer le revenu' : 'Enregistrer la charge'}
           </Button>
         </div>
       </div>

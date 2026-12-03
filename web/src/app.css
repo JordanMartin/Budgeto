@@ -439,3 +439,34 @@ button.rank-bars-row:hover .rank-bars-label { color: var(--brand); }
 .config-line { justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .config-rule { display: flex; align-items: flex-start; gap: var(--space-4); }
 .config-links { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+
+/* Balance du mois : revenus fixes face aux dépenses prévues (écran Budget, accueil). */
+.balance { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
+.balance.is-compact { padding: 0; }
+.balance-row { display: grid; grid-template-columns: minmax(110px, 10rem) minmax(0, 1fr) 7rem; gap: var(--space-4); align-items: center; }
+.balance-label { color: var(--ink-muted); font-size: 13px; }
+.balance-track { position: relative; display: flex; height: 14px; border-radius: 4px; background: var(--surface-sunken); overflow: visible; }
+.balance-seg { display: block; height: 100%; flex: none; }
+.balance-seg:first-child { border-radius: 4px 0 0 4px; }
+.balance-seg.is-recu { background: var(--credit); }
+.balance-seg.is-attendu { background: color-mix(in srgb, var(--credit) 30%, var(--surface)); box-shadow: inset 0 0 0 1px var(--credit); }
+.balance-seg.is-charges { background: var(--brand); }
+.balance-seg.is-enveloppes { background: color-mix(in srgb, var(--brand) 45%, var(--surface)); }
+.balance-limit { position: absolute; top: -4px; width: 2px; height: 22px; margin-left: -1px; border-radius: 1px; background: var(--ink); }
+.balance-value { text-align: right; }
+.balance-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.balance-swatch.is-recu { background: var(--credit); }
+.balance-swatch.is-attendu { background: color-mix(in srgb, var(--credit) 30%, var(--surface)); box-shadow: inset 0 0 0 1px var(--credit); }
+.balance-swatch.is-charges { background: var(--brand); }
+.balance-swatch.is-enveloppes { background: color-mix(in srgb, var(--brand) 45%, var(--surface)); }
+.balance-legend { gap: var(--space-2) var(--space-5); }
+.balance-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.balance-result-label { font-weight: 600; }
+.balance-result .bd-amount-warning { color: var(--warning); }
+.balance-reel { margin: 0; }
+.balance-reel b { color: var(--ink); font-weight: 600; }
+.balance-reel .balance-neg { color: var(--warning); }
+@media (max-width: 640px) {
+  .balance-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
+  .balance-track { grid-column: 1 / -1; grid-row: 2; }
+}

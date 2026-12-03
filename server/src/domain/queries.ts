@@ -349,7 +349,7 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
       kind: c.statut === 'absente' ? 'charge_absente' : 'charge_montant',
       tone: 'warning',
       date: c.echeance.transaction?.date ?? c.echeance.prevue,
-      data: { recurringId: c.recurringId, nom: c.nom, accountId: c.accountId, attendu: c.attendu, ...c.echeance },
+      data: { recurringId: c.recurringId, nom: c.nom, sens: c.sens, accountId: c.accountId, attendu: c.attendu, ...c.echeance },
     });
 
   const rank = { danger: 0, warning: 1, success: 2 };

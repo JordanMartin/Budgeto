@@ -1,4 +1,5 @@
 import type { DB } from '../db.js';
+import { monthBalance } from './balance.js';
 import { budgetsForMonth } from './budgets.js';
 import { positionsValueAt, trackedAccountIds } from './placements.js';
 import { accounts360, anomalies, listTransactions, today } from './queries.js';
@@ -34,7 +35,7 @@ const TOP_CATEGORIES = 5;
 const NB_OPERATIONS = 5;
 
 export interface TodoItem {
-  kind: 'anomalies' | 'charges' | 'a_verifier' | 'detectees';
+  kind: 'anomalies' | 'charges' | 'a_verifier' | 'detectees' | 'revenus_detectes';
   nombre: number;
   titre: string;
   detail: string;
@@ -71,10 +72,13 @@ function todo(db: DB, ref: string): TodoItem[] {
   if (charges.length) {
     const noms = [...new Set(charges.map((a) => String(a.data.nom)))];
     const absentes = charges.filter((a) => a.kind === 'charge_absente').length;
+    const revenus = charges.filter((a) => a.data.sens === 'credit').length;
+    const quoi = revenus === charges.length ? (charges.length > 1 ? 'Revenus' : 'Revenu') : revenus ? 'Charges et revenus' : charges.length > 1 ? 'Charges' : 'Charge';
+    const absent = revenus === charges.length ? (charges.length > 1 ? 'absents' : 'absent') : charges.length > 1 ? 'absentes' : 'absente';
     items.push({
       kind: 'charges',
       nombre: charges.length,
-      titre: absentes === charges.length ? (absentes > 1 ? 'Charges absentes' : 'Charge absente') : 'Charges à vérifier',
+      titre: absentes === charges.length ? `${quoi} ${absent}` : `${quoi} à vérifier`,
       detail: noms.slice(0, 3).join(', ') + (noms.length > 3 ? '…' : ''),
       tone: 'warning',
       ecran: 'anomalies',
@@ -99,6 +103,17 @@ function todo(db: DB, ref: string): TodoItem[] {
       nombre: detectees.length,
       titre: detectees.length > 1 ? 'Charges détectées' : 'Charge détectée',
       detail: detectees.slice(0, 3).map((d) => d.nom).join(', ') + (detectees.length > 3 ? '…' : ''),
+      tone: 'brand',
+      ecran: 'budget',
+    });
+
+  const revenusDetectes = detectRecurring(db, 'credit');
+  if (revenusDetectes.length)
+    items.push({
+      kind: 'revenus_detectes',
+      nombre: revenusDetectes.length,
+      titre: revenusDetectes.length > 1 ? 'Revenus réguliers détectés' : 'Revenu régulier détecté',
+      detail: revenusDetectes.slice(0, 3).map((d) => d.nom).join(', ') + (revenusDetectes.length > 3 ? '…' : ''),
       tone: 'brand',
       ecran: 'budget',
     });
@@ -203,6 +218,8 @@ export function dashboard(db: DB, moisDemande?: string, ref = today()) {
     categories,
     budgets,
     charges,
+    /** Revenus fixes contre dépenses prévues (charges fixes + enveloppes), comme sur l'écran Budget. */
+    balance: monthBalance(db, mois, ref),
     aTraiter: todo(db, ref),
     patrimoine,
     operations,

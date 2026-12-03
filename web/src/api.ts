@@ -43,7 +43,7 @@ export interface Meta {
   aVerifier: number;
   llm: boolean;
   /** Charges fixes (V3), pour les rattachements. */
-  charges: { id: number; nom: string; actif: number }[];
+  charges: { id: number; nom: string; actif: number; sens?: 'debit' | 'credit' }[];
 }
 
 export interface Tx {
