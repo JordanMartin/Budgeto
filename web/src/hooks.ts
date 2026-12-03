@@ -32,32 +32,30 @@ export function useApi<T>(path: string | null) {
 /** Ferme un popover au clic extérieur ou sur Échap, et le décale pour qu'il ne déborde pas sur le côté de l'écran. */
 export function useDismiss(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement>(null);
+  // Placé avant l'affichage : le popover apparaît directement au bon endroit, sans saut.
   useLayoutEffect(() => {
     if (!open) return;
     const pop = ref.current?.querySelector<HTMLElement>('.popover');
     if (!pop) return;
-    // Le popover suit son badge, qui peut encore bouger après l'ouverture (barre qui se réorganise, liste
-    // qui se charge) : on vérifie à chaque image et on ne touche au style que si le décalage change.
-    let shift = 0;
-    let frame = 0;
     const place = () => {
+      pop.style.translate = '';
       const r = pop.getBoundingClientRect();
-      const left = r.left - shift;
-      const right = r.right - shift;
       const vw = document.documentElement.clientWidth;
       const margin = 16;
       let dx = 0;
-      if (right > vw - margin) dx = vw - margin - right;
-      if (left + dx < margin) dx = margin - left;
-      dx = Math.round(dx);
-      if (dx !== shift) {
-        shift = dx;
-        pop.style.translate = dx ? `${dx}px 0` : '';
-      }
-      frame = requestAnimationFrame(place);
+      if (r.right > vw - margin) dx = vw - margin - r.right;
+      if (r.left + dx < margin) dx = margin - r.left;
+      if (dx) pop.style.translate = `${Math.round(dx)}px 0`;
     };
     place();
-    return () => cancelAnimationFrame(frame);
+    // Le contenu peut encore changer de largeur après l'ouverture : on recale alors.
+    const ro = new ResizeObserver(place);
+    ro.observe(pop);
+    window.addEventListener('resize', place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', place);
+    };
   }, [open]);
   useEffect(() => {
     if (!open) return;

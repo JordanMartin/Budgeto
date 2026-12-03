@@ -355,6 +355,10 @@ export function CategoryChecklist({ meta, value, onChange }: { meta: Meta | null
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const listId = useId('catcheck');
+  // Focus sans défilement : avec autoFocus, le navigateur ferait défiler la page vers le champ avant
+  // que le popover qui le contient n'ait été recalé dans l'écran.
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => search.current?.focus({ preventScroll: true }), []);
   const options = useOptions(meta, query, null);
   // Cocher une sous-catégorie décoche son parent (qui l'inclut déjà), et cocher un parent décoche ses
   // sous-catégories : sans quoi le filtre garderait toute la catégorie parent.
@@ -371,7 +375,7 @@ export function CategoryChecklist({ meta, value, onChange }: { meta: Meta | null
       <label className="catpick-search">
         <Search size={16} aria-hidden />
         <input
-          autoFocus
+          ref={search}
           placeholder="Rechercher une catégorie"
           value={query}
           role="combobox"
