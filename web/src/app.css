@@ -787,3 +787,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .alim-row .caption { white-space: normal; }
 .alim-bar { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--surface-sunken); overflow: hidden; }
 .alim-bar > span { display: block; height: 100%; background: var(--p, var(--chart-2)); }
+
+/* Liste longue dépliée dans un panneau : défile sur place, l'en-tête du tableau reste visible. */
+.scroll-panel { max-height: 440px; overflow: auto; }
+.scroll-panel thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }

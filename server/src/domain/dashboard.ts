@@ -40,7 +40,7 @@ export interface TodoItem {
   titre: string;
   detail: string;
   tone: 'warning' | 'brand' | 'danger';
-  ecran: 'anomalies' | 'budget' | 'configuration';
+  ecran: 'anomalies' | 'budget' | 'categories';
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
@@ -93,7 +93,7 @@ function todo(db: DB, ref: string): TodoItem[] {
       titre: aVerifier > 1 ? 'Opérations à vérifier' : 'Opération à vérifier',
       detail: 'Catégories proposées automatiquement, en attente de confirmation',
       tone: 'brand',
-      ecran: 'configuration',
+      ecran: 'categories',
     });
 
   const detectees = detectRecurring(db);

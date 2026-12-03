@@ -29,6 +29,7 @@ const SCREENS: [Screen, string, IconName][] = [
   ['comptes', 'Comptes', 'wallet'],
   ['import', 'Import', 'upload'],
   ['anomalies', 'Anomalies', 'alert'],
+  ['categories', 'Catégories', 'tags'],
   ['configuration', 'Configuration', 'settings'],
 ];
 
@@ -51,7 +52,10 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
   }, [open]);
 
   useEffect(() => {
-    if (!open || query.length < 2) return setTxs([]);
+    if (!open || query.length < 2) {
+      setTxs([]);
+      return;
+    }
     let live = true;
     const t = setTimeout(() => {
       api<{ rows: Tx[] }>(`/api/transactions?q=${encodeURIComponent(query)}&pageSize=5&sort=date&dir=desc`)
@@ -74,8 +78,8 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
     const actions: Item[] = [
       { key: 'a-import', group: 'Actions', label: 'Importer des relevés', icon: badge('upload'), run: go('import') },
       { key: 'a-charge', group: 'Actions', label: 'Ajouter une charge ou un revenu fixe', icon: badge('plus'), run: go('budget', { voir: 'charges-fixes' }) },
-      { key: 'a-regle', group: 'Actions', label: 'Gérer les règles de catégorisation', icon: badge('filter'), run: go('configuration', { voir: 'regles' }) },
-      { key: 'a-icones', group: 'Actions', label: 'Modifier les catégories et leurs icônes', icon: badge('tags'), run: go('configuration', { voir: 'categories' }) },
+      { key: 'a-regle', group: 'Actions', label: 'Gérer les règles de catégorisation', icon: badge('filter'), run: go('categories', { voir: 'regles' }) },
+      { key: 'a-icones', group: 'Actions', label: 'Modifier les catégories et leurs icônes', icon: badge('tags'), run: go('categories', { voir: 'categories' }) },
       { key: 'a-theme', group: 'Actions', label: 'Changer de thème', icon: badge('moon'), run: () => (onToggleTheme(), onClose()) },
     ];
     out.push(...actions.filter((a) => match(a.label)));
@@ -120,8 +124,13 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
     return query ? out : [...out.filter((i) => i.group === 'Actions').slice(0, 2), ...out.filter((i) => i.group !== 'Actions')];
   }, [query, meta, txs, onClose, onToggleTheme]);
 
-  useEffect(() => setSel((s) => Math.min(s, Math.max(0, items.length - 1))), [items.length]);
-  useEffect(() => list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }), [sel]);
+  // Accolades : un effet ne doit rien renvoyer d'autre qu'une fonction de nettoyage (scrollIntoView peut renvoyer une promesse).
+  useEffect(() => {
+    setSel((s) => Math.min(s, Math.max(0, items.length - 1)));
+  }, [items.length]);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [sel]);
 
   if (!open) return null;
   let lastGroup = '';
