@@ -5,7 +5,7 @@ import { AccountGroup, Alert, Amount, Button, Field, Panel, SelectField, type Ac
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { personnesOf } from '../personnes';
-import { AccountDialog, ComptesReglages, NEW_EXTERNAL } from './ComptesReglages';
+import { AccountDialog, ComptesReglages, NEW_EXTERNAL, type Account } from './ComptesReglages';
 import { CoursDialog, LigneDialog, LiquiditesDialog, PositionsDialog, type Ligne, type PlacementsOverview } from './Positions';
 
 /** Fenêtre ouverte : une seule à la fois ; une ligne ou des liquidités modifiées ramènent aux positions du compte. */
@@ -22,7 +22,7 @@ interface Overview {
     groupe: 'courant' | 'epargne' | 'placement';
     total: number;
     comptes: {
-      id: number; nom: string; nature: string; institution: string | null; solde: number; date: string | null; manuel: boolean;
+      id: number; nom: string; nature: string; institution: string | null; proprietaire: string | null; solde: number; date: string | null; manuel: boolean;
       ancien: boolean; enCours: number; positions: number | null; cartes: { id: number; nom: string; last4: string; enCours: number }[];
     }[];
   }[];
@@ -32,11 +32,14 @@ const TITLES = { courant: 'Disponible', epargne: 'Épargne réglementée', place
 
 export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
   const { data, reload } = useApi<Overview>('/api/overview');
-  const [addExternal, setAddExternal] = useState(false);
+  const accounts = useApi<Account[]>('/api/accounts');
+  // Compte en cours de modification (ou nouveau compte externe) : une seule fenêtre à la fois.
+  const [editAccount, setEditAccount] = useState<Partial<Account> | null>(null);
   // Incrémentée après un ajout depuis l'en-tête : les tableaux de réglages se rechargent.
   const [version, setVersion] = useState(0);
   const changed = () => {
     reload();
+    accounts.reload();
     placements.reload();
     refreshMeta();
   };
@@ -68,11 +71,21 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
   const externals = groups.flatMap((g) => g.comptes).filter((c) => c.nature === 'external' && c.positions == null);
   const stale = externals.filter((c) => c.ancien);
 
+  const edit = (id: number) => {
+    const a = accounts.data?.find((x) => x.id === id);
+    if (a) setEditAccount(a);
+  };
+  const editLink = (id: number) => (
+    <a href="#/comptes" onClick={(e) => (e.preventDefault(), edit(id))} title="Nom, type, propriétaire, groupe de la vue 360">
+      Modifier
+    </a>
+  );
   const items = (g: (typeof groups)[number]): AccountItem[] =>
     g.comptes.map((c) => ({
       id: c.id,
       name: c.nom,
-      institution:
+      // Le propriétaire (une personne ou « Commun ») suit l'établissement et les cartes.
+      institution: [
         c.positions != null
           ? [c.institution, `${c.positions} ligne${c.positions > 1 ? 's' : ''}`].filter(Boolean).join(' · ')
           : c.nature === 'external'
@@ -80,6 +93,10 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
           : [c.institution || 'BoursoBank', c.cartes.length ? 'carte' + (c.cartes.length > 1 ? 's ' : ' ') + c.cartes.map((k) => '… ' + k.last4).join(' et ') : null]
               .filter(Boolean)
               .join(' · '),
+        c.proprietaire,
+      ]
+        .filter(Boolean)
+        .join(' · '),
       cents: c.solde,
       asOf: c.date,
       manual: c.manuel,
@@ -88,9 +105,12 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
       pendingCents: c.enCours,
       action:
         c.positions != null ? (
-          <a href="#/comptes" onClick={(e) => (e.preventDefault(), setVue({ kind: 'positions', id: c.id }))}>
-            Voir les positions
-          </a>
+          <>
+            <a href="#/comptes" onClick={(e) => (e.preventDefault(), setVue({ kind: 'positions', id: c.id }))}>
+              Voir les positions
+            </a>
+            {editLink(c.id)}
+          </>
         ) : c.nature === 'external' ? (
           <>
             <a href="#/comptes" onClick={(e) => (e.preventDefault(), setReleve(c.id))}>
@@ -101,8 +121,11 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
                 Suivre par positions
               </a>
             ) : null}
+            {editLink(c.id)}
           </>
-        ) : null,
+        ) : (
+          editLink(c.id)
+        ),
     }));
 
   const empty = groups.every((g) => g.comptes.length === 0);
@@ -121,7 +144,7 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
           <Button icon="plus" onClick={() => setReleve('choose')} disabled={externals.length === 0}>
             Saisir un relevé
           </Button>
-          <Button icon="plus" onClick={() => setAddExternal(true)}>
+          <Button icon="plus" onClick={() => setEditAccount(NEW_EXTERNAL)}>
             Ajouter un compte externe
           </Button>
         </div>
@@ -133,7 +156,7 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
             <p>Aucun compte pour l’instant. Importez un export Bourso ou ajoutez un compte externe.</p>
             <div className="row">
               <a className="bd-btn bd-btn-primary" href="#/import" style={{ textDecoration: 'none' }}>Importer des exports CSV</a>
-              <Button onClick={() => setAddExternal(true)}>Ajouter un compte externe</Button>
+              <Button onClick={() => setEditAccount(NEW_EXTERNAL)}>Ajouter un compte externe</Button>
             </div>
           </div>
         </Panel>
@@ -216,15 +239,16 @@ export function Comptes({ meta, refreshMeta, params }: ScreenProps) {
         />
       ) : null}
 
-      <ComptesReglages personnes={personnesOf(meta)} version={version} onAddExternal={() => setAddExternal(true)} onChange={changed} />
+      <ComptesReglages accounts={accounts.data ?? []} version={version} onEditAccount={setEditAccount} onChange={changed} />
 
-      {addExternal ? (
+      {editAccount ? (
         <AccountDialog
-          account={NEW_EXTERNAL}
+          key={editAccount.id ?? 'nouveau'}
+          account={editAccount}
           personnes={personnesOf(meta)}
-          onClose={() => setAddExternal(false)}
+          onClose={() => setEditAccount(null)}
           onSaved={() => {
-            setAddExternal(false);
+            setEditAccount(null);
             setVersion((v) => v + 1);
             changed();
           }}
