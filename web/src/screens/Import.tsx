@@ -743,8 +743,8 @@ function QontoManageDialog({ status, reload, onClose }: { status: QontoStatus; r
             <div className="stack" style={{ gap: 6 }}>
               <span className="bd-field-label">Comptes non synchronisés</span>
               {status.ignores.map((iban) => (
-                <div key={iban} className="row config-line">
-                  <span className="raw">{iban}</span>
+                <div key={iban} className="source-compte">
+                  <span className="source-compte-text raw">{iban}</span>
                   <Button size="sm" variant="quiet" onClick={async () => (await api(`/api/qonto/ignores/${encodeURIComponent(iban)}`, { method: 'DELETE' }), reload())}>
                     Synchroniser à nouveau
                   </Button>
@@ -777,9 +777,10 @@ function EbManageDialog({ connexion: c, reload, onClose }: { connexion: Connexio
       <div className="stack">
         <span className="bd-field-label">Comptes autorisés</span>
         {(c.comptes ?? []).map((a) => (
-          <div key={a.numero} className="row config-line">
-            <span>
-              {a.nom} <span className="raw caption">{a.numero}</span>
+          <div key={a.numero} className="source-compte">
+            <span className="source-compte-text">
+              <span className={ignores.has(a.numero) ? 'muted' : undefined}>{a.nom}</span>
+              <span className="raw caption">{a.numero}</span>
             </span>
             <Button
               size="sm"
