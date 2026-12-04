@@ -16,7 +16,7 @@ import {
 } from './domain/recurring.js';
 import { monthBalance } from './domain/balance.js';
 import {
-  createProjet, deleteProjet, etatProjet, financer, getProjet, listProjets, pilotageAnnee, pilotageMois, setObjectifEpargne, setSeuilAchatPonctuel,
+  createProjet, deleteProjet, etatProjet, financer, getProjet, listProjets, pilotageAnnee, pilotageMois, seuilAchatPonctuel, setObjectifEpargne, setSeuilAchatPonctuel,
   updateProjet, validateProjet, type Financement, type ProjetInput,
 } from './domain/pilotage.js';
 import {
@@ -676,6 +676,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     setObjectifEpargne(db, req.body.mois_debut, montant, moiDe(req));
     return { ok: true };
   });
+  app.get('/api/budget/reglages', async () => ({ seuil: seuilAchatPonctuel(db) }));
   app.put<{ Body: { seuil?: number | string } }>('/api/budget/reglages', async (req, reply) => {
     const seuil = typeof req.body?.seuil === 'number' ? req.body.seuil : cents(req.body?.seuil);
     if (seuil == null || seuil < 100) return reply.code(400).send({ error: 'Seuil d’achat ponctuel : 1 € au moins.' });
