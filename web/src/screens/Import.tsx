@@ -97,7 +97,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
   const [confirmCancel, setConfirmCancel] = useState<Batch | null>(null);
   const [origine, setOrigine] = useState<Origine>({ kind: 'csv' });
   const [adding, setAdding] = useState(false);
-  const [managing, setManaging] = useState<{ kind: 'qonto' } | { kind: 'eb'; id: number } | null>(null);
+  const [managing, setManaging] = useState<{ kind: 'qonto' } | { kind: 'eb'; id: number } | { kind: 'eb-app' } | null>(null);
   const dropRef = useRef<HTMLDivElement>(null);
 
   const analyse = async (fs: { name: string; content: string }[], o: Origine = origine) => {
@@ -256,6 +256,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
                   ? [
                       { label: 'Renouveler l’accès', icon: 'refresh', onClick: renouveler },
                       { label: 'Gérer la connexion', icon: 'settings', onClick: () => setManaging({ kind: 'eb', id: c.id }) },
+                      { label: 'Application Enable Banking', icon: 'key', onClick: () => setManaging({ kind: 'eb-app' }) },
                     ]
                   : undefined
               }
@@ -406,6 +407,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
           onClose={() => setAdding(false)}
           onQontoConnected={() => (setAdding(false), qonto.reload(), analyse([], { kind: 'qonto' }))}
           onEbConfigured={() => eb.reload()}
+          onManageEbApp={() => (setAdding(false), setManaging({ kind: 'eb-app' }))}
           onFile={() => {
             setAdding(false);
             dropRef.current?.querySelector<HTMLElement>('.bd-drop')?.focus();
@@ -417,7 +419,10 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
         <QontoManageDialog status={qonto.data} reload={qonto.reload} onClose={() => setManaging(null)} />
       ) : null}
       {managing?.kind === 'eb' && managed ? (
-        <EbManageDialog connexion={managed} reload={eb.reload} onClose={() => setManaging(null)} />
+        <EbManageDialog connexion={managed} reload={() => (eb.reload(), history.reload(), refreshMeta())} onClose={() => setManaging(null)} />
+      ) : null}
+      {managing?.kind === 'eb-app' && eb.data ? (
+        <EbAppDialog status={eb.data} reload={() => (eb.reload(), history.reload(), refreshMeta())} onClose={() => setManaging(null)} />
       ) : null}
 
       {configuring ? (
@@ -504,13 +509,14 @@ const INTEGRATIONS: { id: Integration | 'csv-autre'; icon: IconName; title: stri
 ];
 
 function AddSourceDialog({
-  qonto, eb, onClose, onQontoConnected, onEbConfigured, onFile,
+  qonto, eb, onClose, onQontoConnected, onEbConfigured, onManageEbApp, onFile,
 }: {
   qonto: QontoStatus | null | undefined;
   eb: EbStatus | null | undefined;
   onClose: () => void;
   onQontoConnected: () => void;
   onEbConfigured: () => void;
+  onManageEbApp: () => void;
   onFile: () => void;
 }) {
   const [step, setStep] = useState<Integration | null>(null);
@@ -544,7 +550,7 @@ function AddSourceDialog({
       ) : step === 'qonto' ? (
         <QontoForm onDone={onQontoConnected} onCancel={() => setStep(null)} />
       ) : step === 'banque' && eb ? (
-        eb.configure ? <BankPicker /> : <EbAppForm status={eb} onDone={onEbConfigured} />
+        eb.configure ? <BankPicker onManageApp={onManageEbApp} /> : <EbAppForm status={eb} onDone={onEbConfigured} />
       ) : null}
     </Modal>
   );
@@ -590,7 +596,7 @@ function QontoForm({ initialLogin = '', onDone, onCancel }: { initialLogin?: str
  * Application Enable Banking du foyer : chaque installation de Budgeto a la sienne (gratuite pour
  * ses propres comptes), qui signe les accès aux banques.
  */
-function EbAppForm({ status, onDone }: { status: EbStatus; onDone: () => void }) {
+function EbAppForm({ status, onDone, onCancel }: { status: EbStatus; onDone: () => void; onCancel?: () => void }) {
   const [appId, setAppId] = useState(status.appId ?? '');
   const [privateKey, setPrivateKey] = useState('');
   const [saving, setSaving] = useState(false);
@@ -601,7 +607,7 @@ function EbAppForm({ status, onDone }: { status: EbStatus; onDone: () => void })
     setSaving(true);
     setError(null);
     try {
-      const r = await api<{ environnement: string; retourDeclare: boolean; nom: string }>('/api/enablebanking/application', { method: 'PUT', body: { appId, privateKey } });
+      const r = await api<{ environnement: string; retourDeclare: boolean; nom: string }>('/api/enablebanking/application', { method: 'PUT', body: { appId: appId.trim(), privateKey } });
       if (!r.retourDeclare) setWarning(`L’application « ${r.nom} » ne déclare pas l’adresse de retour ${status.redirectUrl} : ajoutez-la dans Enable Banking, sinon la banque ne pourra pas vous renvoyer ici.`);
       onDone();
     } catch (e) {
@@ -638,10 +644,18 @@ function EbAppForm({ status, onDone }: { status: EbStatus; onDone: () => void })
           Collez le contenu du fichier, ou <label className="link-btn">choisissez-le<input type="file" accept=".pem,.key,text/plain" hidden onChange={(e) => readPem(e.target.files?.[0])} /></label>. Elle reste sur ce serveur.
         </span>
       </label>
+      {onCancel && status.connexions.length && appId.trim() !== (status.appId ?? '') ? (
+        <Alert tone="warning" title="Changement d’application">
+          Les banques connectées le sont par l’application actuelle : elles seront retirées et seront à reconnecter. Les opérations déjà importées restent.
+        </Alert>
+      ) : null}
       {warning ? <Alert tone="warning" title="Adresse de retour à déclarer">{warning}</Alert> : null}
       {error ? <Alert tone="danger" title="Application refusée">{error}</Alert> : null}
       <div className="row row-end">
-        <Button variant="primary" type="submit" disabled={saving || !appId.trim() || !privateKey.trim()}>{saving ? 'Vérification…' : 'Enregistrer et choisir ma banque'}</Button>
+        {onCancel ? <Button variant="quiet" onClick={onCancel}>Annuler</Button> : null}
+        <Button variant="primary" type="submit" disabled={saving || !appId.trim() || !privateKey.trim()}>
+          {saving ? 'Vérification…' : onCancel ? 'Enregistrer l’application' : 'Enregistrer et choisir ma banque'}
+        </Button>
       </div>
     </form>
   );
@@ -653,7 +667,7 @@ const PAYS = [
 ].map(([value, label]) => ({ value, label }));
 
 /** Choix de la banque, puis départ vers son écran d'identification. */
-function BankPicker() {
+function BankPicker({ onManageApp }: { onManageApp: () => void }) {
   const [pays, setPays] = useState('FR');
   const [psu, setPsu] = useState<'personal' | 'business'>('personal');
   const [q, setQ] = useState('');
@@ -710,6 +724,9 @@ function BankPicker() {
       <p className="caption" style={{ margin: 0 }}>
         Vous allez vous identifier sur le site de votre banque, qui vous renverra ici. Budgeto n’a accès qu’en lecture, et l’accès expire de lui-même (90 à 180 jours selon la banque).
       </p>
+      <p className="caption" style={{ margin: 0 }}>
+        <button type="button" className="link-btn" onClick={onManageApp}>Modifier ou déconnecter l’application Enable Banking</button>
+      </p>
     </div>
   );
 }
@@ -753,6 +770,7 @@ function QontoManageDialog({ status, reload, onClose }: { status: QontoStatus; r
 
 function EbManageDialog({ connexion: c, reload, onClose }: { connexion: Connexion; reload: () => void; onClose: () => void }) {
   const [confirm, setConfirm] = useState(false);
+  const [supprimer, setSupprimer] = useState(false);
   const ignores = new Set(c.comptes_ignores ?? []);
   return (
     <Modal title={c.banque} subtitle={c.valide_jusqu_au ? `Accès jusqu’au ${formatDate(c.valide_jusqu_au.slice(0, 10))}` : undefined} onClose={onClose}>
@@ -780,9 +798,16 @@ function EbManageDialog({ connexion: c, reload, onClose }: { connexion: Connexio
           <Alert
             tone="warning"
             title="Retirer cette connexion ?"
-            action={<Button size="sm" variant="danger" onClick={async () => (await api(`/api/enablebanking/connexions/${c.id}`, { method: 'DELETE' }), reload(), onClose())}>Retirer</Button>}
+            action={
+              <Button size="sm" variant="danger" onClick={async () => (await api(`/api/enablebanking/connexions/${c.id}${supprimer ? '?supprimer_operations=1' : ''}`, { method: 'DELETE' }), reload(), onClose())}>
+                Retirer
+              </Button>
+            }
           >
-            L’accès donné à la banque est révoqué. Les opérations déjà importées restent.
+            <span className="stack" style={{ gap: 8 }}>
+              <span>L’accès donné à la banque est révoqué.</span>
+              <SupprimerOperations checked={supprimer} onChange={setSupprimer} />
+            </span>
           </Alert>
         ) : (
           <div className="row row-end">
@@ -790,6 +815,68 @@ function EbManageDialog({ connexion: c, reload, onClose }: { connexion: Connexio
           </div>
         )}
       </div>
+    </Modal>
+  );
+}
+
+/** Garder ou non les opérations importées par une source qu'on retire. */
+function SupprimerOperations({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ marginTop: 3 }} />
+      <span>Supprimer aussi les opérations importées (leurs imports sont annulés)</span>
+    </label>
+  );
+}
+
+/** Application Enable Banking du foyer : la modifier, ou déconnecter Enable Banking (toutes les banques). */
+function EbAppDialog({ status, reload, onClose }: { status: EbStatus; reload: () => void; onClose: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [supprimer, setSupprimer] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const nb = status.connexions.length;
+  const deconnecter = async () => {
+    setError(null);
+    try {
+      await api(`/api/enablebanking/application${supprimer ? '?supprimer_operations=1' : ''}`, { method: 'DELETE' });
+      reload();
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <Modal title="Application Enable Banking" subtitle={status.appId ? <span className="raw">{status.appId}</span> : undefined} large={editing} onClose={onClose}>
+      {editing ? (
+        <EbAppForm status={status} onDone={() => (setEditing(false), reload())} onCancel={() => setEditing(false)} />
+      ) : status.source === 'env' ? (
+        <p className="muted" style={{ margin: 0 }}>
+          L’application est fournie par la configuration du serveur (ENABLE_BANKING_APP_ID, ENABLE_BANKING_PRIVATE_KEY) : elle se modifie là.
+        </p>
+      ) : (
+        <div className="stack">
+          <p className="muted" style={{ margin: 0 }}>
+            {nb ? `${nb} banque${nb > 1 ? 's' : ''} connectée${nb > 1 ? 's' : ''} par cette application.` : 'Aucune banque connectée pour l’instant.'}
+          </p>
+          {confirm ? (
+            <Alert tone="warning" title="Déconnecter Enable Banking ?" action={<Button size="sm" variant="danger" onClick={deconnecter}>Déconnecter</Button>}>
+              <span className="stack" style={{ gap: 8 }}>
+                <span>
+                  {nb ? 'Les accès donnés aux banques sont révoqués et les connexions retirées. ' : ''}L’identifiant et la clé privée sont oubliés.
+                </span>
+                {nb ? <SupprimerOperations checked={supprimer} onChange={setSupprimer} /> : null}
+              </span>
+            </Alert>
+          ) : (
+            <div className="row row-end">
+              <Button variant="danger" icon="trash" onClick={() => setConfirm(true)}>Déconnecter Enable Banking</Button>
+              <Button icon="pencil" onClick={() => setEditing(true)}>Modifier l’application</Button>
+            </div>
+          )}
+          {error ? <Alert tone="danger" title="Déconnexion impossible">{error}</Alert> : null}
+        </div>
+      )}
     </Modal>
   );
 }

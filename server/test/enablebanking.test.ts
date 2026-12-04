@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createVerify, generateKeyPairSync } from 'node:crypto';
 import {
-  clearEbCache, completeAuthorization, EbClient, ebJwt, listConnexions, natureEb, previewConnexion, startAuthorization, syncConnexion, toRows,
+  clearEbCache, completeAuthorization, removeAllConnexions, removeConnexion, EbClient, ebJwt, listConnexions, natureEb, previewConnexion, startAuthorization, syncConnexion, toRows,
   type EbAccountRef, type EbTransaction, type Fetcher,
 } from '../src/domain/enablebanking.js';
 import { cancelImport } from '../src/domain/importer.js';
@@ -157,5 +157,37 @@ describe('Enable Banking : connexion et synchronisation', () => {
     await completeAuthorization(db, client, { code: 'c2', state: new URL(again.url).searchParams.get('state')! });
     expect(listConnexions(db)).toHaveLength(1);
     expect(listConnexions(db)[0].etat).toBe('active');
+  });
+
+  it('retirer une connexion : garde les opérations, ou annule ses imports sur demande', async () => {
+    const db = memoryDb();
+    const calls: Parameters<typeof fakeEb>[1] = [];
+    const client = new EbClient(APP, fakeEb(TXS, calls));
+    const connect = async () => {
+      const { url, connexionId } = await startAuthorization(db, client, { banque: 'Banque Test', pays: 'FR', redirectUrl: 'https://x/retour-banque' });
+      await completeAuthorization(db, client, { code: 'c', state: new URL(url).searchParams.get('state')! });
+      return connexionId;
+    };
+    const acc = createAccount(db, { nom: 'Courant', iban: IBAN });
+    const n = db.prepare('SELECT COUNT(*) FROM "transaction" WHERE account_id = ?').pluck();
+    const id = await connect();
+    await syncConnexion(db, client, id);
+    expect(n.get(acc)).toBe(4);
+
+    calls.length = 0;
+    expect(await removeConnexion(db, client, id)).toEqual({ importsAnnules: 0 });
+    expect(calls.map((c) => [c.method, new URL(c.url).pathname])).toEqual([['DELETE', '/sessions/sess-1']]);
+    expect(listConnexions(db)).toEqual([]);
+    expect(n.get(acc)).toBe(4);
+
+    clearEbCache();
+    const id2 = await connect();
+    db.prepare('DELETE FROM "transaction"').run();
+    db.prepare("UPDATE import_batch SET statut = 'cancelled'").run();
+    await syncConnexion(db, client, id2);
+    expect(n.get(acc)).toBe(4);
+    expect(await removeAllConnexions(db, client, { supprimerOperations: true })).toEqual({ connexions: 1, importsAnnules: 1 });
+    expect(n.get(acc)).toBe(0);
+    expect(listConnexions(db)).toEqual([]);
   });
 });
