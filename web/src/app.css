@@ -1100,3 +1100,47 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 /* Configuration des comptes d'une connexion bancaire : un bloc par compte. */
 .compte-config { display: flex; flex-direction: column; gap: var(--space-3); padding-bottom: var(--space-4); border-bottom: 1px solid var(--line); }
 .compte-config:last-of-type { border-bottom: 0; }
+
+/* Tri des opérations sans catégorie */
+.tri { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 16px; }
+.tri-progress { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tri-progress-bar { flex: 1 1 200px; height: 8px; border-radius: 999px; background: var(--surface-sunken); overflow: hidden; }
+.tri-progress-bar span { display: block; height: 100%; background: var(--credit, var(--brand)); border-radius: inherit; transition: width .3s; }
+.tri-filtres { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tri-filtres .bd-input { width: auto; }
+.tri-q { flex: 1 1 220px; min-width: 180px; }
+.tri-montant { display: inline-flex; align-items: center; gap: 6px; }
+.tri-montant .bd-input { width: 128px; }
+.tri-restreindre { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.tri-restreindre input { margin-top: 3px; }
+.tri-actions { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.tri-affecter .catpick-trigger { min-width: 220px; }
+.tri-spacer { flex: 1; }
+.tri-info { margin: 0; color: var(--credit, var(--brand)); }
+.tri-table td { vertical-align: middle; }
+.tri-table tr.is-selected td { background: color-mix(in srgb, var(--brand) 7%, transparent); }
+.tri-check { width: 28px; }
+.tri-motif { display: inline-flex; align-items: center; gap: 6px; }
+.tri-edit { border: 0; background: none; padding: 0 2px; color: var(--ink-faint); cursor: pointer; font-size: 13px; }
+.tri-edit:hover, .tri-edit:focus-visible { color: var(--ink); }
+.tri-ex { display: block; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tri-minmax { white-space: nowrap; }
+.tri-table .catpick-trigger { min-width: 190px; max-width: 280px; }
+.tri-sugg { color: var(--brand); }
+.tri-boutons { white-space: nowrap; }
+.tri-boutons .bd-btn + .bd-btn { margin-left: 4px; }
+.tri-aide { margin: 0; }
+.tri-ignores-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tri-ignores-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* Catégorie en masse dans Transactions */
+.bd-tx-check { width: 32px; padding-right: 0 !important; }
+.bd-tx-checked td { background: color-mix(in srgb, var(--brand) 7%, transparent); }
+.tx-masse { position: sticky; top: 44px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; background: var(--brand-soft); border-bottom: 1px solid var(--line); }
+.tx-masse-pick .catpick-trigger { min-width: 220px; }
+.tx-masse-info { margin: 0; padding: 8px 16px; color: var(--credit, var(--brand)); }
+.rules-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px 4px; }
+.rules-bar .bd-input { width: auto; }
+.rules-bar input[type=search] { flex: 1 1 240px; }
+.rules-spacer { flex: 1; }
+.rules-info { margin: 4px 16px; }

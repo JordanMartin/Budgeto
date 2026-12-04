@@ -296,8 +296,13 @@ export interface TransactionTableProps {
   columns?: TxColumn[];
   sort?: { key: TxSortKey; dir: 'asc' | 'desc' };
   onSort?: (key: TxSortKey) => void;
+  /** Cases à cocher (catégorie en masse) : opérations cochées, et bascule d'une ligne ou de toute la page. */
+  checked?: Set<number>;
+  onCheck?: (id: number) => void;
+  onCheckAll?: (ids: number[], on: boolean) => void;
 }
-export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAULT_TX_COLUMNS, sort, onSort }: TransactionTableProps) {
+export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAULT_TX_COLUMNS, sort, onSort, checked, onCheck, onCheckAll }: TransactionTableProps) {
+  const allChecked = !!checked && rows.length > 0 && rows.every((r) => checked.has(r.id));
   const show = (k: TxColumn) => columns.includes(k) || k === 'libelle' || k === 'montant';
   const visible = TX_COLUMNS.filter((c) => c.key !== 'brut' && show(c.key));
   // Sans colonne Compte ni Carte, la carte reste visible sous le libellé.
@@ -320,7 +325,14 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
     <div className="bd-table-wrap">
       <table className="bd-table">
         <thead>
-          <tr>{visible.map(head)}</tr>
+          <tr>
+            {onCheck ? (
+              <th className="bd-tx-check">
+                <input type="checkbox" aria-label="Cocher toute la page" checked={allChecked} onChange={() => onCheckAll?.(rows.map((r) => r.id), !allChecked)} />
+              </th>
+            ) : null}
+            {visible.map(head)}
+          </tr>
         </thead>
         <tbody>
           {rows.map((r) => {
@@ -402,11 +414,16 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
             return (
               <tr
                 key={r.id}
-                className={cx(neutral && 'bd-tx-muted', r.flagged && 'bd-tx-flagged', onRowClick && 'bd-tx-clickable', selectedId === r.id && 'bd-tx-selected')}
+                className={cx(neutral && 'bd-tx-muted', r.flagged && 'bd-tx-flagged', onRowClick && 'bd-tx-clickable', selectedId === r.id && 'bd-tx-selected', checked?.has(r.id) && 'bd-tx-checked')}
                 onClick={onRowClick ? () => onRowClick(r) : undefined}
                 tabIndex={onRowClick ? 0 : undefined}
                 onKeyDown={onRowClick ? (e) => e.key === 'Enter' && onRowClick(r) : undefined}
               >
+                {onCheck ? (
+                  <td className="bd-tx-check" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                    <input type="checkbox" aria-label={`Cocher ${r.label}`} checked={!!checked?.has(r.id)} onChange={() => onCheck(r.id)} />
+                  </td>
+                ) : null}
                 {visible.map((c) => cell[c.key])}
               </tr>
             );

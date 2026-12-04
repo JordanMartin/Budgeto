@@ -27,6 +27,8 @@ import {
 import { dashboard } from './domain/dashboard.js';
 import { acces, VISIBILITES, voitOperation, type Visibilite } from './acces.js';
 import { categorisationOverview } from './domain/categorisation.js';
+import { reinstallerReglesDeBase } from './domain/regles-base.js';
+import { affecterMotifs, groupesATrier, ignorerMotifs, TriError, type FiltresTri } from './domain/tri.js';
 import { CategoryError, categoryUsage, deleteCategory, mergeCategory } from './domain/categories.js';
 import { CorrespondanceError, definirCorrespondance, listerCorrespondances, retablirCorrespondance, type Choix } from './domain/correspondances.js';
 import {
@@ -580,6 +582,22 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     reply.header('content-disposition', `attachment; filename="budgeto-transactions-${new Date().toISOString().slice(0, 10)}.csv"`);
     return exportTransactionsCsv(db, filtersFromQuery(req.query));
   });
+  // Catégorie de plusieurs opérations à la fois (choisie à la main, ou « auto » : retour au calcul).
+  app.post<{ Body: { ids?: number[]; category_id?: number | 'auto' | null } }>('/api/transactions/categorie', async (req, reply) => {
+    const ids = [...new Set((req.body?.ids ?? []).map(Number).filter((x) => Number.isInteger(x) && x > 0))];
+    if (!ids.length) return reply.code(400).send({ error: 'Aucune opération choisie.' });
+    if (ids.some((id) => !voitOperation(db, id))) return reply.code(404).send({ error: 'Opération introuvable.' });
+    const c = req.body?.category_id;
+    if (c !== 'auto' && c != null && !db.prepare('SELECT 1 FROM category WHERE id = ?').get(Number(c))) return reply.code(400).send({ error: 'Catégorie introuvable.' });
+    const set =
+      c === 'auto'
+        ? db.prepare("UPDATE \"transaction\" SET category_source = NULL WHERE id = ?")
+        : db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual', rule_id = NULL WHERE id = ?");
+    db.transaction(() => {
+      for (const id of ids) c === 'auto' ? set.run(id) : set.run(c == null ? null : Number(c), id);
+    })();
+    return { modifiees: ids.length, ...categorize(db) };
+  });
   app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/transactions/:id', async (req, reply) => {
     const id = Number(req.params.id);
     if (refuseOperation(reply, id)) return;
@@ -706,6 +724,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     const id = createRule(db, { ...req.body, origine: req.body.origine === 'correction' ? 'correction' : 'manual' });
     return { id, ...categorize(db) };
   });
+  // Règles de base supprimées : les remettre (celles qui restent ne changent pas).
+  app.post('/api/rules/base', async () => ({ ajoutees: reinstallerReglesDeBase(db), ...categorize(db) }));
   app.patch<{ Params: { id: string }; Body: Partial<RuleInput> }>('/api/rules/:id', async (req, reply) => {
     const cur = getRule(db, Number(req.params.id));
     if (!cur) return reply.code(404).send({ error: 'Règle inconnue.' });
@@ -723,6 +743,34 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
 
   // ---------------------------------------------------------------- Catégorisation : libellés sans catégorie
   app.get('/api/categorisation', async () => categorisationOverview(db));
+
+  // ---------------------------------------------------------------- Tri en masse des opérations sans catégorie
+  const filtresTri = (q: Record<string, string | undefined>): FiltresTri => {
+    const n = (v?: string) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
+    return {
+      sens: q.sens === 'debit' || q.sens === 'credit' ? q.sens : undefined,
+      accountId: n(q.compte),
+      montantMin: n(q.min),
+      montantMax: n(q.max),
+      q: q.q || undefined,
+    };
+  };
+  app.get<{ Querystring: Record<string, string | undefined> }>('/api/categorisation/tri', async (req) => groupesATrier(db, filtresTri(req.query)));
+  app.post<{ Body: { items?: { motif: string; categoryId: number }[]; conditions?: Record<string, any> } }>('/api/categorisation/tri', async (req, reply) => {
+    const b = req.body ?? {};
+    const c = b.conditions ?? {};
+    if (c.accountId != null && acces(Number(c.accountId)) < 2) return reply.code(400).send({ error: 'Compte inconnu.' });
+    try {
+      const regles = affecterMotifs(db, b.items ?? [], c);
+      return { regles, ...categorize(db) };
+    } catch (e) {
+      if (e instanceof TriError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+  });
+  app.post<{ Body: { motifs?: string[]; ignorer?: boolean } }>('/api/categorisation/tri/ignorer', async (req) => ({
+    ignores: ignorerMotifs(db, req.body?.motifs ?? [], req.body?.ignorer !== false),
+  }));
 
   // ---------------------------------------------------------------- Correspondances des catégories d'import
   // Elles touchent les opérations de tout le foyer : réservées aux membres qui le gèrent pour les modifications.
