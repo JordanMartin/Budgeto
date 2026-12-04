@@ -53,7 +53,11 @@ interface Connexion {
   /** Comptes ni rattachés à un compte de Budgeto, ni ignorés. */
   nbAConfigurer: number;
   /** Détail réservé aux membres qui gèrent le foyer. */
-  comptes?: { numero: string; nom: string; accountId: number | null; compteNom: string | null; ignore: boolean }[];
+  comptes?: {
+    numero: string; nom: string; accountId: number | null; compteNom: string | null; ignore: boolean;
+    /** Carte que la banque présente comme un compte : ses opérations vont sur une carte de Budgeto. */
+    carte: boolean; last4: string | null; cardId: number | null; carteNom: string | null;
+  }[];
   comptes_ignores?: string[];
 }
 interface EbStatus {
@@ -876,7 +880,12 @@ function EbManageDialog({ connexion: c, reload, onClose }: { connexion: Connexio
   );
 }
 
-type Choix = { mode: 'nouveau'; nom: string; type: string; titulaires: number[] } | { mode: 'existant'; accountId: string } | { mode: 'ignorer' };
+type Choix =
+  | { mode: 'nouveau'; nom: string; type: string; titulaires: number[] }
+  | { mode: 'existant'; accountId: string }
+  | { mode: 'carte'; cardId: string }
+  | { mode: 'nouvelleCarte'; accountId: string; nom: string; porteur: string; differe: boolean }
+  | { mode: 'ignorer' };
 
 /** Nom proposé pour un compte d'après son libellé à la banque. */
 function nomPropose(libelle: string): { nom: string; type: string; joint: boolean } {
@@ -896,10 +905,21 @@ function ComptesConnexionDialog({
   const comptes = c.comptes ?? [];
   const lies = new Set(comptes.map((a) => a.accountId).filter(Boolean));
   const existants = (meta?.accounts ?? []).filter((a) => a.nature === 'imported' && !lies.has(a.id));
+  const cartesLiees = new Set(comptes.map((a) => a.cardId).filter(Boolean));
+  const cartes = (meta?.cards ?? []).filter((x) => !x.date_fin && !cartesLiees.has(x.id));
+  const comptesImportes = (meta?.accounts ?? []).filter((a) => a.nature === 'imported');
+  const nomCompte = (id: number) => comptesImportes.find((x) => x.id === id)?.nom ?? '';
+  const nouvelleCarte = (a: (typeof comptes)[number]): Choix => ({
+    mode: 'nouvelleCarte', accountId: comptesImportes.length === 1 ? String(comptesImportes[0].id) : '', nom: a.nom, porteur: foyer.length === 1 ? String(foyer[0].id) : '', differe: true,
+  });
   const [choix, setChoix] = useState<Record<string, Choix>>(() =>
     Object.fromEntries(
-      comptes.filter((a) => !a.accountId).map((a) => {
+      comptes.filter((a) => !a.accountId && !a.cardId).map((a) => {
         if (a.ignore) return [a.numero, { mode: 'ignorer' }];
+        if (a.carte) {
+          const meme = cartes.filter((x) => a.last4 && x.last4 === a.last4);
+          return [a.numero, meme.length === 1 ? { mode: 'carte', cardId: String(meme[0].id) } : cartes.length ? { mode: 'carte', cardId: '' } : nouvelleCarte(a)];
+        }
         const p = nomPropose(a.nom);
         return [a.numero, { mode: 'nouveau', nom: p.nom, type: p.type, titulaires: p.joint || foyer.length === 1 ? foyer.map((x) => x.id) : [] }];
       }),
@@ -908,7 +928,9 @@ function ComptesConnexionDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (numero: string, v: Choix) => setChoix((x) => ({ ...x, [numero]: v }));
-  const incomplet = Object.values(choix).some((v) => (v.mode === 'nouveau' && !v.nom.trim()) || (v.mode === 'existant' && !v.accountId));
+  const incomplet = Object.values(choix).some(
+    (v) => (v.mode === 'nouveau' && !v.nom.trim()) || (v.mode === 'existant' && !v.accountId) || (v.mode === 'carte' && !v.cardId) || (v.mode === 'nouvelleCarte' && !v.accountId),
+  );
 
   const save = async () => {
     setSaving(true);
@@ -922,6 +944,15 @@ function ComptesConnexionDialog({
           continue;
         }
         if (a.ignore) await api(`/api/enablebanking/connexions/${c.id}/ignores/${encodeURIComponent(a.numero)}`, { method: 'DELETE' });
+        if (v.mode === 'carte' || v.mode === 'nouvelleCarte') {
+          await api(`/api/enablebanking/connexions/${c.id}/cartes`, {
+            method: 'PUT',
+            body: v.mode === 'carte'
+              ? { numero: a.numero, cardId: Number(v.cardId) }
+              : { numero: a.numero, nouvelle: { account_id: Number(v.accountId), nom: v.nom.trim(), porteur_id: v.porteur ? Number(v.porteur) : null, mode: v.differe ? 'deferred' : 'immediate' } },
+          });
+          continue;
+        }
         const iban = /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(a.numero) ? a.numero : null;
         if (v.mode === 'existant') {
           // Le compte existant est reconnu par son IBAN (ou l'identifiant donné par la banque).
@@ -955,7 +986,62 @@ function ComptesConnexionDialog({
                 <span className="raw caption">{a.numero}</span>
               </div>
               {!v ? (
-                <span className="caption">Suivi par « {a.compteNom ?? 'un compte de Budgeto'} »</span>
+                <span className="caption">
+                  {a.carte
+                    ? `Opérations sur la carte « ${a.carteNom ?? 'de Budgeto'} »${a.compteNom ? ` du compte « ${a.compteNom} »` : ''}`
+                    : `Suivi par « ${a.compteNom ?? 'un compte de Budgeto'} »`}
+                </span>
+              ) : a.carte ? (
+                <>
+                  <Segmented
+                    label={`Suivi de ${a.nom}`}
+                    value={v.mode}
+                    onChange={(m) => set(a.numero, m === 'ignorer' ? { mode: 'ignorer' } : m === 'carte' ? { mode: 'carte', cardId: '' } : nouvelleCarte(a))}
+                    options={[
+                      ...(cartes.length ? [{ value: 'carte' as const, label: 'Carte existante' }] : []),
+                      { value: 'nouvelleCarte', label: 'Nouvelle carte' },
+                      { value: 'ignorer', label: 'Ne pas suivre' },
+                    ]}
+                  />
+                  {v.mode === 'carte' ? (
+                    <SelectField
+                      label="Carte de Budgeto"
+                      value={v.cardId}
+                      onChange={(e) => set(a.numero, { mode: 'carte', cardId: e.target.value })}
+                      options={[
+                        { value: '', label: 'Choisir une carte' },
+                        ...cartes.map((x) => ({ value: String(x.id), label: `${x.nom} · … ${x.last4}${nomCompte(x.account_id) ? ` · ${nomCompte(x.account_id)}` : ''}` })),
+                      ]}
+                      hint="La banque présente cette carte comme un compte : ses achats iront sur la carte choisie, avec son mode (débit différé ou immédiat). Les achats déjà importés par fichier ne seront pas doublés."
+                    />
+                  ) : v.mode === 'nouvelleCarte' ? (
+                    <div className="stack">
+                      <div className="form-grid">
+                        <Field label="Nom de la carte" value={v.nom} onChange={(e) => set(a.numero, { ...v, nom: e.target.value })} />
+                        <SelectField
+                          label="Compte débité"
+                          value={v.accountId}
+                          onChange={(e) => set(a.numero, { ...v, accountId: e.target.value })}
+                          options={[{ value: '', label: 'Choisir un compte' }, ...comptesImportes.map((x) => ({ value: String(x.id), label: x.nom }))]}
+                        />
+                        <SelectField
+                          label="Porteur"
+                          value={v.porteur}
+                          onChange={(e) => set(a.numero, { ...v, porteur: e.target.value })}
+                          options={[{ value: '', label: 'Personne en particulier' }, ...foyer.map((x) => ({ value: String(x.id), label: x.nom }))]}
+                        />
+                        <SelectField
+                          label="Débit"
+                          value={v.differe ? 'deferred' : 'immediate'}
+                          onChange={(e) => set(a.numero, { ...v, differe: e.target.value === 'deferred' })}
+                          options={[{ value: 'deferred', label: 'Différé (une fois par mois)' }, { value: 'immediate', label: 'Immédiat' }]}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="caption">Ses achats ne seront pas récupérés. Vous pourrez changer d’avis ici.</span>
+                  )}
+                </>
               ) : (
                 <>
                   <Segmented
