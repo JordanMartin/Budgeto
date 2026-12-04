@@ -8,7 +8,7 @@ import { Button, Panel } from './ds';
 export function Modal({ title, label, subtitle, large, onClose, children }: { title: string; label?: string; subtitle?: ReactNode; large?: boolean; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.dialog .popover, .dialog [aria-expanded="true"]')) onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.bd-floating, .dialog [aria-expanded="true"]')) onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);

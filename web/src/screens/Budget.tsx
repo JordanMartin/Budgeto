@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUrlState } from '../history';
 import { navigate, vueMoi, type ScreenProps } from '../App';
-import { Alert, Button, Icon, Segmented } from '../ds';
+import { Alert, Button, Floating, Icon, MenuKeys, Segmented } from '../ds';
 import { formatMonth, moisParDefaut } from '../format';
 import { useApi } from '../hooks';
 import { ym } from './Analyse';
@@ -60,6 +60,7 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
   const reloadPilotage = () => (pilotage.reload(), budgets.reload());
   const enveloppesRef = useRef<EnveloppesHandle>(null);
   const [menu, setMenu] = useState(false);
+  const addRef = useRef<HTMLDivElement>(null);
   const voir = params.get('voir');
   const [ouvertes, setOuvertes] = useState<Set<string>>(() => new Set(voir ? [voir] : []));
   const fold = useMemo<FoldState>(
@@ -86,12 +87,6 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
     requestAnimationFrame(() => document.getElementById(cible)?.scrollIntoView({ block: 'start' }));
   }, [voir, loaded]);
 
-  useEffect(() => {
-    if (!menu) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false);
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [menu]);
 
   /** Ouvre une section du détail (ou la fenêtre des éléments détectés) et y descend. */
   const voirSection = (section: string) => {
@@ -145,14 +140,12 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
               ) : null}
             </>
           )}
-          <div className="add-menu">
+          <div className="add-menu" ref={addRef}>
             <Button variant="primary" icon="plus" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
               Ajouter
             </Button>
-            {menu ? (
-              <>
-                <div className="add-menu-backdrop" onClick={() => setMenu(false)} />
-                <div className="add-menu-list" role="menu">
+            <Floating anchor={addRef} open={menu} onClose={() => setMenu(false)} align="end" className="add-menu-list" role="menu" aria-label="Ajouter" focusFirst>
+              <MenuKeys>
                   <button
                     type="button"
                     role="menuitem"
@@ -212,9 +205,8 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
                       <span className="caption">Mettre de côté pour un achat ponctuel</span>
                     </span>
                   </button>
-                </div>
-              </>
-            ) : null}
+              </MenuKeys>
+            </Floating>
           </div>
         </div>
       </header>

@@ -1,10 +1,10 @@
 import { AccountIcon } from '../icons';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, qs, type Meta, type Tx } from '../api';
 import { filtreMoi, type ScreenProps } from '../App';
-import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Icon, Panel, Segmented, Stat, TransactionTable, TX_COLUMNS, type TransactionRow, type TxColumn, type TxSortKey } from '../ds';
+import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Floating, Icon, Panel, Segmented, Stat, TransactionTable, TX_COLUMNS, type TransactionRow, type TxColumn, type TxSortKey } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../format';
-import { useApi, useDismiss } from '../hooks';
+import { useApi } from '../hooks';
 import { TransactionDrawer } from './TransactionDrawer';
 import { CategoryChecklist } from '../CategoryPicker';
 import { foyerOf } from '../personnes';
@@ -541,15 +541,13 @@ function amountLabel(min: string, max: string) {
 
 function ChipPopover({ label, value, onRemove, up, children }: { label: string; value?: string; onRemove?: () => void; up?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const ref = useDismiss(open, () => setOpen(false));
+  const ref = useRef<HTMLDivElement>(null);
   return (
     <div className="pop-anchor" ref={ref}>
       <FilterChip label={label} value={value} active={!!value} onClick={() => setOpen(!open)} onRemove={onRemove} />
-      {open ? (
-        <div className={up ? 'popover popover-up' : 'popover'} role="dialog" aria-label={up ? label : `Filtre ${label}`}>
-          {children}
-        </div>
-      ) : null}
+      <Floating anchor={ref} open={open} onClose={() => setOpen(false)} placement={up ? 'top' : 'bottom'} align={up ? 'end' : 'start'} className="popover" role="dialog" aria-label={up ? label : `Filtre ${label}`}>
+        {children}
+      </Floating>
     </div>
   );
 }

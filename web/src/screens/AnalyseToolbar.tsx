@@ -3,8 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import type { Meta } from '../api';
 import { CategoryChecklist } from '../CategoryPicker';
-import { Segmented } from '../ds';
-import { useDismiss } from '../hooks';
+import { Floating, Segmented } from '../ds';
 import { foyerOf } from '../personnes';
 import { addMonths, monthsBetween, monthShort, ym, type Reference, type Sens } from './AnalyseParts';
 
@@ -73,7 +72,7 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
     setOpen(false);
     setStart(null);
   };
-  const ref = useDismiss(open, close);
+  const ref = useRef<HTMLDivElement>(null);
   const cur = ym(new Date());
   const { title, range } = periodeTitle(value);
   const canNext = value.to < cur;
@@ -113,71 +112,69 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
       >
         <ChevronRight size={16} strokeWidth={1.75} />
       </button>
-      {open ? (
-        <div className="popover an-period-pop" role="dialog" aria-label="Choisir la période">
-          <ul className="an-presets">
-            {PRESETS.map((p) => (
-              <li key={p.value}>
-                <button
-                  type="button"
-                  className={value.preset === p.value ? 'is-on' : undefined}
-                  onClick={() => {
-                    onChange(presetPeriode(p.value));
-                    close();
-                  }}
-                >
-                  {p.label(new Date().getFullYear())}
-                  {value.preset === p.value ? <Check size={14} aria-hidden="true" /> : null}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="an-cal">
-            <p className="caption an-cal-hint">{start ? `Du ${monthShort(start)} au… choisissez le dernier mois.` : 'Ou choisissez le premier puis le dernier mois.'}</p>
-            {[year - 1, year].map((y) => (
-              <div key={y}>
-                <div className="an-cal-year">
-                  {y === year - 1 ? (
-                    <button type="button" className="bd-btn bd-btn-quiet an-icon-btn" aria-label="Années précédentes" onClick={() => setYear(year - 1)}>
-                      <ChevronLeft size={14} />
-                    </button>
-                  ) : null}
-                  <span className="label">{y}</span>
-                  {y === year ? (
-                    <button type="button" className="bd-btn bd-btn-quiet an-icon-btn" aria-label="Années suivantes" disabled={y >= Number(cur.slice(0, 4))} onClick={() => setYear(year + 1)}>
-                      <ChevronRight size={14} />
-                    </button>
-                  ) : null}
-                </div>
-                <div className="an-cal-grid">
-                  {MOIS_GRILLE.map((label, i) => {
-                    const m = `${y}-${String(i + 1).padStart(2, '0')}`;
-                    const inRange = start ? m === start : m >= value.from && m <= value.to;
-                    const edge = start ? m === start : m === value.from || m === value.to;
-                    return (
-                      <button key={m} type="button" disabled={m > cur} className={[inRange ? 'is-in' : '', edge ? 'is-edge' : ''].join(' ')} onClick={() => pick(m)}>
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
+      <Floating anchor={ref} open={open} onClose={close} className="popover an-period-pop" role="dialog" aria-label="Choisir la période">
+        <ul className="an-presets">
+          {PRESETS.map((p) => (
+            <li key={p.value}>
+              <button
+                type="button"
+                className={value.preset === p.value ? 'is-on' : undefined}
+                onClick={() => {
+                  onChange(presetPeriode(p.value));
+                  close();
+                }}
+              >
+                {p.label(new Date().getFullYear())}
+                {value.preset === p.value ? <Check size={14} aria-hidden="true" /> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="an-cal">
+          <p className="caption an-cal-hint">{start ? `Du ${monthShort(start)} au… choisissez le dernier mois.` : 'Ou choisissez le premier puis le dernier mois.'}</p>
+          {[year - 1, year].map((y) => (
+            <div key={y}>
+              <div className="an-cal-year">
+                {y === year - 1 ? (
+                  <button type="button" className="bd-btn bd-btn-quiet an-icon-btn" aria-label="Années précédentes" onClick={() => setYear(year - 1)}>
+                    <ChevronLeft size={14} />
+                  </button>
+                ) : null}
+                <span className="label">{y}</span>
+                {y === year ? (
+                  <button type="button" className="bd-btn bd-btn-quiet an-icon-btn" aria-label="Années suivantes" disabled={y >= Number(cur.slice(0, 4))} onClick={() => setYear(year + 1)}>
+                    <ChevronRight size={14} />
+                  </button>
+                ) : null}
               </div>
-            ))}
-            <div className="an-cal-ref">
-              <span className="caption">Écarts calculés par rapport à</span>
-              <Segmented
-                label="Référence des écarts"
-                options={[
-                  { value: 'moy', label: 'Moyenne de la période' },
-                  { value: 'n1', label: 'Année précédente' },
-                ]}
-                value={reference}
-                onChange={onReference}
-              />
+              <div className="an-cal-grid">
+                {MOIS_GRILLE.map((label, i) => {
+                  const m = `${y}-${String(i + 1).padStart(2, '0')}`;
+                  const inRange = start ? m === start : m >= value.from && m <= value.to;
+                  const edge = start ? m === start : m === value.from || m === value.to;
+                  return (
+                    <button key={m} type="button" disabled={m > cur} className={[inRange ? 'is-in' : '', edge ? 'is-edge' : ''].join(' ')} onClick={() => pick(m)}>
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+          ))}
+          <div className="an-cal-ref">
+            <span className="caption">Écarts calculés par rapport à</span>
+            <Segmented
+              label="Référence des écarts"
+              options={[
+                { value: 'moy', label: 'Moyenne de la période' },
+                { value: 'n1', label: 'Année précédente' },
+              ]}
+              value={reference}
+              onChange={onReference}
+            />
           </div>
         </div>
-      ) : null}
+      </Floating>
     </div>
   );
 }
@@ -185,7 +182,7 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
 /** Comptes retenus : aucun coché = tous les comptes ; la valeur est la liste d'identifiants séparés par des virgules. */
 function AccountFilter({ meta, value, onChange }: { meta: Meta | null; value: string; onChange: (v: string) => void }) {
   const [open, setOpen] = useState(false);
-  const ref = useDismiss(open, () => setOpen(false));
+  const ref = useRef<HTMLDivElement>(null);
   const accounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif) ?? [];
   const ids = value ? value.split(',').map(Number) : [];
   const chosen = accounts.filter((a) => ids.includes(a.id));
@@ -209,23 +206,21 @@ function AccountFilter({ meta, value, onChange }: { meta: Meta | null; value: st
           <X size={12} />
         </button>
       ) : null}
-      {open ? (
-        <div className="popover popover-right" role="dialog" aria-label="Comptes">
-          <div className="check-list">
-            <label>
-              <input type="checkbox" checked={ids.length === 0} onChange={() => onChange('')} />
-              Tous les comptes
+      <Floating anchor={ref} open={open} onClose={() => setOpen(false)} align="end" className="popover" role="dialog" aria-label="Comptes">
+        <div className="check-list">
+          <label>
+            <input type="checkbox" checked={ids.length === 0} onChange={() => onChange('')} />
+            Tous les comptes
+          </label>
+          {accounts.map((a) => (
+            <label key={a.id}>
+              <input type="checkbox" checked={ids.includes(a.id)} onChange={() => toggle(a.id)} />
+              {a.nom}
             </label>
-            {accounts.map((a) => (
-              <label key={a.id}>
-                <input type="checkbox" checked={ids.includes(a.id)} onChange={() => toggle(a.id)} />
-                {a.nom}
-              </label>
-            ))}
-          </div>
-          <p className="caption">Cochez un ou plusieurs comptes.</p>
+          ))}
         </div>
-      ) : null}
+        <p className="caption">Cochez un ou plusieurs comptes.</p>
+      </Floating>
     </div>
   );
 }
@@ -233,7 +228,7 @@ function AccountFilter({ meta, value, onChange }: { meta: Meta | null; value: st
 /** Personnes retenues : identifiants, « aucune » = opérations partagées. Masqué tant que le foyer compte moins de 2 personnes. */
 function PersonFilter({ meta, value, onChange }: { meta: Meta | null; value: string[]; onChange: (v: string[]) => void }) {
   const [open, setOpen] = useState(false);
-  const ref = useDismiss(open, () => setOpen(false));
+  const ref = useRef<HTMLDivElement>(null);
   const foyer = foyerOf(meta);
   if (foyer.length < 2 && !value.length) return null;
   const options = [...foyer.map((p) => ({ value: String(p.id), label: p.nom })), { value: 'aucune', label: 'Partagées' }];
@@ -257,30 +252,28 @@ function PersonFilter({ meta, value, onChange }: { meta: Meta | null; value: str
           <X size={12} />
         </button>
       ) : null}
-      {open ? (
-        <div className="popover popover-right" role="dialog" aria-label="Personnes">
-          <div className="check-list">
-            <label>
-              <input type="checkbox" checked={value.length === 0} onChange={() => onChange([])} />
-              Toutes les personnes
+      <Floating anchor={ref} open={open} onClose={() => setOpen(false)} align="end" className="popover" role="dialog" aria-label="Personnes">
+        <div className="check-list">
+          <label>
+            <input type="checkbox" checked={value.length === 0} onChange={() => onChange([])} />
+            Toutes les personnes
+          </label>
+          {options.map((o) => (
+            <label key={o.value}>
+              <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} />
+              {o.label}
             </label>
-            {options.map((o) => (
-              <label key={o.value}>
-                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} />
-                {o.label}
-              </label>
-            ))}
-          </div>
-          <p className="caption">Carte : son porteur. Virement reçu : le titulaire du compte d’origine. Sinon le titulaire du compte, ou partagée.</p>
+          ))}
         </div>
-      ) : null}
+        <p className="caption">Carte : son porteur. Virement reçu : le titulaire du compte d’origine. Sinon le titulaire du compte, ou partagée.</p>
+      </Floating>
     </div>
   );
 }
 
 function CategoryFilter({ meta, value, onChange }: { meta: Meta | null; value: number[]; onChange: (v: number[]) => void }) {
   const [open, setOpen] = useState(false);
-  const ref = useDismiss(open, () => setOpen(false));
+  const ref = useRef<HTMLDivElement>(null);
   const names = value.map((id) => meta?.categories.find((c) => c.id === id)?.nom).filter(Boolean) as string[];
   const label = names.length === 0 ? null : names.length === 1 ? names[0] : `${names.length} catégories`;
   return (
@@ -300,12 +293,10 @@ function CategoryFilter({ meta, value, onChange }: { meta: Meta | null; value: n
           <X size={12} />
         </button>
       ) : null}
-      {open ? (
-        <div className="popover popover-right" role="dialog" aria-label="Filtre Catégories">
-          <CategoryChecklist meta={meta} value={value} onChange={onChange} />
-          <p className="caption">Une catégorie comprend ses sous-catégories ; les tuiles montrent alors le détail.</p>
-        </div>
-      ) : null}
+      <Floating anchor={ref} open={open} onClose={() => setOpen(false)} align="end" className="popover" role="dialog" aria-label="Filtre Catégories">
+        <CategoryChecklist meta={meta} value={value} onChange={onChange} />
+        <p className="caption">Une catégorie comprend ses sous-catégories ; les tuiles montrent alors le détail.</p>
+      </Floating>
     </div>
   );
 }
