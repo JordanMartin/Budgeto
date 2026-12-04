@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createVerify, generateKeyPairSync } from 'node:crypto';
 import {
-  clearEbCache, completeAuthorization, removeAllConnexions, removeConnexion, EbClient, ebJwt, listConnexions, natureEb, previewConnexion, startAuthorization, syncConnexion, toRows,
+  clearEbCache, comptesConnexion, completeAuthorization, getConnexion, removeAllConnexions, removeConnexion, EbClient, ebJwt, listConnexions, natureEb, previewConnexion, startAuthorization, syncConnexion, toRows,
   type EbAccountRef, type EbTransaction, type Fetcher,
 } from '../src/domain/enablebanking.js';
-import { cancelImport } from '../src/domain/importer.js';
+import { cancelImport, commitImport } from '../src/domain/importer.js';
 import { accounts360 } from '../src/domain/queries.js';
-import { createAccount, memoryDb } from './helpers.js';
+import { createAccount, csvBrut, memoryDb } from './helpers.js';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const APP = { appId: 'app-123', privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() };
@@ -189,5 +189,27 @@ describe('Enable Banking : connexion et synchronisation', () => {
     expect(await removeAllConnexions(db, client, { supprimerOperations: true })).toEqual({ connexions: 1, importsAnnules: 1 });
     expect(n.get(acc)).toBe(0);
     expect(listConnexions(db)).toEqual([]);
+  });
+
+  it('compte d’abord importé par fichier puis rattaché : comptes à configurer, pas de doublon', async () => {
+    const db = memoryDb();
+    const client = new EbClient(APP, fakeEb(TXS));
+    // Compte importé par fichier, sous son numéro de compte (pas l'IBAN).
+    const acc = createAccount(db, { nom: 'Courant', numero: '00040000099' });
+    commitImport(db, [{ name: 'a.csv', content: csvBrut([
+      { op: '2026-12-01', lib: 'VIR ACME SALAIRE', amount: 250000, num: '00040000099', compte: 'X' },
+      { op: '2026-12-03', lib: 'CARTE 30/11/26 CARREFOUR', amount: -4290, num: '00040000099', compte: 'X' },
+    ]) }]);
+    const { url, connexionId } = await startAuthorization(db, client, { banque: 'Banque Test', pays: 'FR', redirectUrl: 'https://x/retour-banque' });
+    await completeAuthorization(db, client, { code: 'c', state: new URL(url).searchParams.get('state')! });
+    expect(comptesConnexion(db, getConnexion(db, connexionId)!)).toEqual([{ numero: IBAN, nom: 'Compte de chèques', accountId: null, ignore: false }]);
+
+    // Rattachement : le compte reçoit l'IBAN.
+    db.prepare('UPDATE account SET iban = ? WHERE id = ?').run(IBAN, acc);
+    expect(comptesConnexion(db, getConnexion(db, connexionId)!)[0].accountId).toBe(acc);
+    const r = await syncConnexion(db, client, connexionId);
+    // Salaire (même jour) et Carrefour (un jour d'écart) déjà là : seuls l'EDF et le relevé différé arrivent.
+    expect(r.nouvelles).toBe(2);
+    expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE account_id = ?').pluck().get(acc)).toBe(4);
   });
 });

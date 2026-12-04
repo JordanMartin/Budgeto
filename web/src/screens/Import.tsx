@@ -4,6 +4,7 @@ import type { ScreenProps } from '../App';
 import { Alert, Badge, Button, Dropzone, Field, Icon, Panel, RowMenu, Segmented, SelectField, Stat, type IconName, type RowMenuItem } from '../ds';
 import { formatDate } from '../format';
 import { useApi } from '../hooks';
+import { useUrlState } from '../history';
 import { Modal } from '../Modal';
 import { foyerOf } from '../personnes';
 import { TitulairesField } from './ComptesReglages';
@@ -48,8 +49,10 @@ interface Connexion {
   derniere_synchro: string | null;
   derniere_erreur: string | null;
   nbComptes: number;
+  /** Comptes ni rattachés à un compte de Budgeto, ni ignorés. */
+  nbAConfigurer: number;
   /** Détail réservé aux membres qui gèrent le foyer. */
-  comptes?: { numero: string; nom: string }[];
+  comptes?: { numero: string; nom: string; accountId: number | null; compteNom: string | null; ignore: boolean }[];
   comptes_ignores?: string[];
 }
 interface EbStatus {
@@ -82,7 +85,7 @@ function joursRestants(iso: string | null): number | null {
   return iso ? Math.floor((Date.parse(iso) - Date.now()) / DAY) : null;
 }
 
-export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
+export function ImportScreen({ meta, refreshMeta, moi, params }: ScreenProps) {
   /** Ajouter, renouveler ou retirer une source : réglages du foyer, réservés à la gestion. Tout membre synchronise. */
   const gestion = !!moi?.gestion;
   const history = useApi<Batch[]>('/api/imports');
@@ -97,17 +100,19 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
   const [confirmCancel, setConfirmCancel] = useState<Batch | null>(null);
   const [origine, setOrigine] = useState<Origine>({ kind: 'csv' });
   const [adding, setAdding] = useState(false);
+  /** Connexion dont on configure les comptes (après l'accord donné à la banque, ou depuis sa carte). */
+  const [configComptes, setConfigComptes] = useState<number | null>(null);
   const [managing, setManaging] = useState<{ kind: 'qonto' } | { kind: 'eb'; id: number } | { kind: 'eb-app' } | null>(null);
   const dropRef = useRef<HTMLDivElement>(null);
 
-  const analyse = async (fs: { name: string; content: string }[], o: Origine = origine) => {
+  const analyse = async (fs: { name: string; content: string }[], o: Origine = origine, { cache = false } = {}) => {
     setError(null);
     setDone(null);
     setBusy(true);
     setOrigine(o);
     try {
       if (o.kind === 'qonto') setPreview(await api<Preview>('/api/qonto/preview', { method: 'POST' }));
-      else if (o.kind === 'eb') setPreview(await api<Preview>(`/api/enablebanking/connexions/${o.id}/preview`, { method: 'POST' }));
+      else if (o.kind === 'eb') setPreview(await api<Preview>(`/api/enablebanking/connexions/${o.id}/preview${cache ? '?cache=1' : ''}`, { method: 'POST' }));
       else setPreview(await api<Preview>('/api/import/preview', { body: { files: fs } }));
     } catch (e) {
       setPreview(null);
@@ -134,7 +139,9 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
         });
         eb.reload();
         setBusy(false);
-        await analyse([], { kind: 'eb', id: c.id, banque: c.banque });
+        // Comptes à configurer d'abord (tous dans un seul formulaire), puis l'aperçu des opérations.
+        if (c.nbAConfigurer > 0) setConfigComptes(c.id);
+        else await analyse([], { kind: 'eb', id: c.id, banque: c.banque });
       } catch (e) {
         setError((e as Error).message);
         setBusy(false);
@@ -142,6 +149,27 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // L'aperçu d'une synchronisation est gardé dans l'adresse : un rechargement le retrouve (sans relire la banque).
+  const sourceUrl = preview && origine.kind === 'eb' ? `eb-${origine.id}` : preview && origine.kind === 'qonto' ? 'qonto' : null;
+  useUrlState('import', { source: sourceUrl });
+  const aRestaurer = useRef(params.get('source'));
+  useEffect(() => {
+    const s = aRestaurer.current;
+    if (!s || sessionStorage.getItem(RETOUR_BANQUE) != null) return;
+    if (s === 'qonto' && qonto.data?.connecte) {
+      aRestaurer.current = null;
+      analyse([], { kind: 'qonto' });
+    }
+    const m = /^eb-(\d+)$/.exec(s);
+    const c = m && eb.data?.connexions.find((x) => x.id === Number(m[1]));
+    if (c) {
+      aRestaurer.current = null;
+      if (c.nbAConfigurer > 0 && gestion) setConfigComptes(c.id);
+      else analyse([], { kind: 'eb', id: c.id, banque: c.banque }, { cache: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qonto.data, eb.data]);
 
   const onFiles = async (list: File[]) => {
     const csv = list.filter((f) => /\.csv$/i.test(f.name) || f.type === 'text/csv');
@@ -242,6 +270,8 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
               etat={
                 expiree
                   ? { tone: 'danger', label: 'Accès expiré' }
+                  : c.nbAConfigurer > 0
+                    ? { tone: 'warning', label: `${c.nbAConfigurer} compte${c.nbAConfigurer > 1 ? 's' : ''} à configurer` }
                   : jours != null && jours <= 14
                     ? { tone: 'warning', label: `Expire dans ${Math.max(jours, 0)} j` }
                     : { tone: 'credit', label: 'Connectée' }
@@ -255,6 +285,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
                 gestion
                   ? [
                       { label: 'Renouveler l’accès', icon: 'refresh', onClick: renouveler },
+                      { label: 'Configurer les comptes', icon: 'wallet', onClick: () => setConfigComptes(c.id) },
                       { label: 'Gérer la connexion', icon: 'settings', onClick: () => setManaging({ kind: 'eb', id: c.id }) },
                       { label: 'Application Enable Banking', icon: 'key', onClick: () => setManaging({ kind: 'eb-app' }) },
                     ]
@@ -263,6 +294,12 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
               action={
                 expiree ? (
                   gestion ? <Button variant="primary" icon="key" onClick={renouveler}>Renouveler l’accès</Button> : <span className="muted">À renouveler par un membre qui gère le foyer</span>
+                ) : c.nbAConfigurer > 0 ? (
+                  gestion ? (
+                    <Button variant="primary" icon="settings" onClick={() => setConfigComptes(c.id)}>Configurer les comptes</Button>
+                  ) : (
+                    <span className="muted">À configurer par un membre qui gère le foyer</span>
+                  )
                 ) : (
                   <Button variant="primary" icon="refresh" disabled={busy} onClick={() => analyse([], { kind: 'eb', id: c.id, banque: c.banque })}>Synchroniser</Button>
                 )
@@ -354,7 +391,9 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
             <div className="row row-end">
               <Button variant="quiet" onClick={() => (setPreview(null), setFiles([]))}>Annuler</Button>
               {synchro && preview.pret && preview.total.nouvelles === 0 ? <span className="muted">Tout est déjà à jour.</span> : null}
-              {nextUnknown ? (
+              {nextUnknown && origine.kind === 'eb' && gestion ? (
+                <Button onClick={() => setConfigComptes(origine.id)}>Configurer les comptes</Button>
+              ) : nextUnknown ? (
                 <Button onClick={() => setConfiguring(nextUnknown)}>
                   {nextUnknown.kind === 'account' ? `Configurer le compte ${nextUnknown.item.libelleCompte}` : `Configurer la carte … ${nextUnknown.item.last4}`}
                 </Button>
@@ -420,6 +459,19 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
       ) : null}
       {managing?.kind === 'eb' && managed ? (
         <EbManageDialog connexion={managed} reload={() => (eb.reload(), history.reload(), refreshMeta())} onClose={() => setManaging(null)} />
+      ) : null}
+      {configComptes != null && eb.data?.connexions.find((c) => c.id === configComptes) ? (
+        <ComptesConnexionDialog
+          connexion={eb.data.connexions.find((c) => c.id === configComptes)!}
+          meta={meta}
+          onClose={() => setConfigComptes(null)}
+          onSaved={async (c) => {
+            setConfigComptes(null);
+            refreshMeta();
+            eb.reload();
+            await analyse([], { kind: 'eb', id: c.id, banque: c.banque }, { cache: true });
+          }}
+        />
       ) : null}
       {managing?.kind === 'eb-app' && eb.data ? (
         <EbAppDialog status={eb.data} reload={() => (eb.reload(), history.reload(), refreshMeta())} onClose={() => setManaging(null)} />
@@ -816,6 +868,139 @@ function EbManageDialog({ connexion: c, reload, onClose }: { connexion: Connexio
           </div>
         )}
       </div>
+    </Modal>
+  );
+}
+
+type Choix = { mode: 'nouveau'; nom: string; type: string; titulaires: number[] } | { mode: 'existant'; accountId: string } | { mode: 'ignorer' };
+
+/** Nom proposé pour un compte d'après son libellé à la banque. */
+function nomPropose(libelle: string): { nom: string; type: string; joint: boolean } {
+  const livret = /livret|ldd|lep|cel|pel|epargne|épargne/i.test(libelle);
+  const joint = /joint|\bou\b|\bet\b/i.test(libelle);
+  return { nom: joint && !livret ? 'Compte joint' : titleCase(libelle.length > 40 ? libelle.slice(0, 40).trim() : libelle), type: livret ? 'livret' : 'courant', joint };
+}
+
+/**
+ * Comptes autorisés par la banque, tous configurés d'un coup : nouveau compte de Budgeto, rattachement à un
+ * compte existant (déjà importé par fichier, par exemple : ses opérations ne seront pas doublées), ou ignoré.
+ */
+function ComptesConnexionDialog({
+  connexion: c, meta, onClose, onSaved,
+}: { connexion: Connexion; meta: ScreenProps['meta']; onClose: () => void; onSaved: (c: Connexion) => void }) {
+  const foyer = foyerOf(meta);
+  const comptes = c.comptes ?? [];
+  const lies = new Set(comptes.map((a) => a.accountId).filter(Boolean));
+  const existants = (meta?.accounts ?? []).filter((a) => a.nature === 'imported' && !lies.has(a.id));
+  const [choix, setChoix] = useState<Record<string, Choix>>(() =>
+    Object.fromEntries(
+      comptes.filter((a) => !a.accountId).map((a) => {
+        if (a.ignore) return [a.numero, { mode: 'ignorer' }];
+        const p = nomPropose(a.nom);
+        return [a.numero, { mode: 'nouveau', nom: p.nom, type: p.type, titulaires: p.joint || foyer.length === 1 ? foyer.map((x) => x.id) : [] }];
+      }),
+    ),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = (numero: string, v: Choix) => setChoix((x) => ({ ...x, [numero]: v }));
+  const incomplet = Object.values(choix).some((v) => (v.mode === 'nouveau' && !v.nom.trim()) || (v.mode === 'existant' && !v.accountId));
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      for (const a of comptes) {
+        const v = choix[a.numero];
+        if (!v) continue;
+        if (v.mode === 'ignorer') {
+          if (!a.ignore) await api(`/api/enablebanking/connexions/${c.id}/ignores`, { body: { numero: a.numero } });
+          continue;
+        }
+        if (a.ignore) await api(`/api/enablebanking/connexions/${c.id}/ignores/${encodeURIComponent(a.numero)}`, { method: 'DELETE' });
+        const iban = /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(a.numero) ? a.numero : null;
+        if (v.mode === 'existant') {
+          // Le compte existant est reconnu par son IBAN (ou l'identifiant donné par la banque).
+          await api(`/api/accounts/${v.accountId}`, { method: 'PATCH', body: iban ? { iban } : { numero: a.numero } });
+        } else {
+          await api('/api/accounts', {
+            body: {
+              nature: 'imported', nom: v.nom.trim(), type: v.type, numero: a.numero, iban, libelle_compte: a.nom, institution: c.banque,
+              groupe_360: v.type === 'livret' ? 'epargne' : 'courant', titulaires: v.titulaires,
+            },
+          });
+        }
+      }
+      onSaved(c);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal title={`Comptes de ${c.banque}`} subtitle="Choisissez pour chaque compte comment Budgeto le suit." large onClose={onClose}>
+      <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
+        {comptes.map((a) => {
+          const v = choix[a.numero];
+          return (
+            <div key={a.numero} className="compte-config">
+              <div className="source-compte-text">
+                <span className="source-title">{a.nom}</span>
+                <span className="raw caption">{a.numero}</span>
+              </div>
+              {!v ? (
+                <span className="caption">Suivi par « {a.compteNom ?? 'un compte de Budgeto'} »</span>
+              ) : (
+                <>
+                  <Segmented
+                    label={`Suivi de ${a.nom}`}
+                    value={v.mode}
+                    onChange={(m) => {
+                      if (m === 'ignorer') set(a.numero, { mode: 'ignorer' });
+                      else if (m === 'existant') set(a.numero, { mode: 'existant', accountId: '' });
+                      else {
+                        const p = nomPropose(a.nom);
+                        set(a.numero, { mode: 'nouveau', nom: p.nom, type: p.type, titulaires: p.joint || foyer.length === 1 ? foyer.map((x) => x.id) : [] });
+                      }
+                    }}
+                    options={[
+                      { value: 'nouveau', label: 'Nouveau compte' },
+                      ...(existants.length ? [{ value: 'existant' as const, label: 'Compte existant' }] : []),
+                      { value: 'ignorer', label: 'Ne pas suivre' },
+                    ]}
+                  />
+                  {v.mode === 'nouveau' ? (
+                    <div className="stack">
+                      <div className="form-grid">
+                        <Field label="Nom dans Budgeto" value={v.nom} onChange={(e) => set(a.numero, { ...v, nom: e.target.value })} />
+                        <SelectField label="Type" value={v.type} onChange={(e) => set(a.numero, { ...v, type: e.target.value })} options={ACCOUNT_TYPES} />
+                      </div>
+                      <TitulairesField foyer={foyer} value={v.titulaires} onChange={(t) => set(a.numero, { ...v, titulaires: t })} />
+                    </div>
+                  ) : v.mode === 'existant' ? (
+                    <SelectField
+                      label="Compte de Budgeto"
+                      value={v.accountId}
+                      onChange={(e) => set(a.numero, { mode: 'existant', accountId: e.target.value })}
+                      options={[{ value: '', label: 'Choisir un compte' }, ...existants.map((x) => ({ value: String(x.id), label: x.nom }))]}
+                      hint="Par exemple un compte déjà importé par fichier : les opérations déjà présentes ne seront pas doublées."
+                    />
+                  ) : (
+                    <span className="caption">Ses opérations ne seront pas récupérées. Vous pourrez changer d’avis ici.</span>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })}
+        {error ? <Alert tone="danger" title="Configuration non enregistrée">{error}</Alert> : null}
+        <div className="row row-end">
+          <Button variant="quiet" onClick={onClose}>Plus tard</Button>
+          <Button variant="primary" type="submit" disabled={saving || incomplet}>{saving ? 'Enregistrement…' : 'Enregistrer et voir les opérations'}</Button>
+        </div>
+      </form>
     </Modal>
   );
 }
