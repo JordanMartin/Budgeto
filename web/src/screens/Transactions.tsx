@@ -1,7 +1,7 @@
 import { AccountIcon } from '../icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, qs, type Meta, type Tx } from '../api';
-import type { ScreenProps } from '../App';
+import { vueMoi, type ScreenProps } from '../App';
 import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Icon, Panel, Segmented, Stat, TransactionTable, TX_COLUMNS, type TransactionRow, type TxColumn, type TxSortKey } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../format';
 import { useApi, useDismiss } from '../hooks';
@@ -86,7 +86,7 @@ function savedColumns(): TxColumn[] {
 // Sens de tri par défaut quand on clique une nouvelle colonne.
 const FIRST_DIR: Record<TxSortKey, 'asc' | 'desc'> = { date: 'desc', montant: 'asc', libelle: 'asc', categorie: 'asc', compte: 'asc' };
 
-function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
+function initialFilters(p: URLSearchParams, keepAccounts = true, moi: number | null = null): Filters {
   const ids = (k: string) => (p.get(k) ? p.get(k)!.split(',').map(Number) : []);
   return {
     q: p.get('q') ?? '',
@@ -102,7 +102,8 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
     categories: ids('categories'),
     exact: p.get('exact') === '1',
     types: p.get('types') ? (p.get('types')!.split(',') as TypeKey[]) : DEFAULT_TYPES,
-    personnes: p.get('personnes') ? p.get('personnes')!.split(',') : [],
+    // Vue Moi : ses opérations par défaut (le filtre se retire comme les autres).
+    personnes: p.get('personnes') ? p.get('personnes')!.split(',') : moi != null ? [String(moi)] : [],
     // « aucune » dans les origines : ancien lien vers les opérations sans catégorie.
     sources: p.get('sources') ? p.get('sources')!.split(',').filter((x) => x !== 'aucune') : [],
     sansCategorie: p.get('sansCategorie') === '1' || !!p.get('sources')?.split(',').includes('aucune'),
@@ -111,8 +112,8 @@ function initialFilters(p: URLSearchParams, keepAccounts = true): Filters {
   };
 }
 
-export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
-  const [f, setF] = useState<Filters>(() => initialFilters(params));
+export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
+  const [f, setF] = useState<Filters>(() => initialFilters(params, true, vueMoi(moi)));
   const [q, setQ] = useState(f.q);
   const [sort, setSort] = useState<TxSortKey>('date');
   const [columns, setColumns] = useState<TxColumn[]>(savedColumns);
@@ -192,7 +193,8 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
   const overview = useApi<{ groupes: { comptes: { id: number; nom: string; nature: string; solde: number; date: string | null; enCours: number }[] }[] }>('/api/overview');
 
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setF((x) => ({ ...x, [k]: v }));
-  const accounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif) ?? [];
+  // Comptes d'un autre membre qui ne partagent que leurs totaux : pas d'opérations à lister.
+  const accounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif && a.acces !== 1) ?? [];
   const balances = new Map((overview.data?.groupes.flatMap((g) => g.comptes) ?? []).map((c) => [c.id, c]));
   // Sélection : un clic ajoute ou retire le compte ; « Tous les comptes » vide la sélection.
   const toggleAccount = (id: number) => set('accounts', f.accounts.includes(id) ? f.accounts.filter((x) => x !== id) : [...f.accounts, id]);
@@ -227,7 +229,7 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
   const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.sansCategorie || f.personnes.length || f.sources.length || f.charges.length || f.verifier || f.types.join() !== DEFAULT_TYPES.join();
   const clear = () => {
     setQ('');
-    setF((x) => ({ ...initialFilters(new URLSearchParams(), false), accounts: x.accounts }));
+    setF((x) => ({ ...initialFilters(new URLSearchParams(), false, vueMoi(moi)), accounts: x.accounts }));
   };
 
   const catName = nameOf(meta?.categories ?? [], f.categories, (c) => c.nom);
@@ -266,11 +268,17 @@ export function Transactions({ meta, params, refreshMeta }: ScreenProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [page, pages, selected]);
 
+  const totauxSeuls = (meta?.accounts ?? []).filter((x) => x.acces === 1 && !x.non_suivi).length;
   return (
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Transactions</h1>
+          {totauxSeuls ? (
+            <p className="page-sub">
+              {totauxSeuls} compte{totauxSeuls > 1 ? 's' : ''} d’un autre membre ne partage{totauxSeuls > 1 ? 'nt' : ''} que ses totaux : leurs opérations ne sont pas listées.
+            </p>
+          ) : null}
         </div>
       </header>
 

@@ -185,7 +185,7 @@ export function updateRule(db: DB, id: number, input: Partial<RuleInput>): void 
 
 /** Nombre de transactions auxquelles une règle s'appliquerait (aperçu avant enregistrement). */
 export function previewRule(db: DB, c: RuleConditions) {
-  const rows = db.prepare('SELECT id, libelle_brut, montant, account_id, category_source FROM "transaction"').all() as (RuleTarget & {
+  const rows = db.prepare('SELECT id, libelle_brut, montant, account_id, category_source FROM "transaction" WHERE acces(account_id) = 2').all() as (RuleTarget & {
     id: number;
     category_source: string | null;
   })[];

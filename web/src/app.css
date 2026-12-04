@@ -827,3 +827,24 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .page-crumb { display: inline-block; font-size: 13px; color: var(--ink-muted); text-decoration: none; margin-bottom: 2px; }
 .page-crumb:hover { color: var(--ink); text-decoration: underline; }
 .fold-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------------------------------------------------------- Multi-utilisateur */
+.nav-vue .bd-seg { display: flex; width: 100%; }
+.nav-vue .bd-seg button { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-vue-choisir { display: block; padding: 6px 10px; border: 1px dashed var(--line); border-radius: var(--radius-md); color: var(--brand); text-decoration: none; }
+.membre-line { flex-wrap: wrap; gap: 8px; }
+.dash-shared { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dash-shared .dash-wealth-foot { border-top: 0; padding-top: 0; }
+.vis-pick { display: grid; gap: 6px; }
+.vis-opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); cursor: pointer; }
+.vis-opt.is-on { border-color: var(--brand); background: var(--brand-soft); }
+.vis-opt[aria-disabled="true"] { cursor: default; opacity: 0.7; }
+.vis-opt input { margin-top: 3px; accent-color: var(--brand); }
+.vis-opt > span { display: flex; flex-direction: column; }
+.foyer-orga { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.accueil-vue { display: none; }
+@media (max-width: 720px) {
+  .accueil-vue { display: block; margin-bottom: var(--space-3); }
+  .accueil-vue .bd-seg { display: flex; width: 100%; }
+  .accueil-vue .bd-seg button { flex: 1; }
+}

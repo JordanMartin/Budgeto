@@ -20,12 +20,13 @@ import {
   setPrice, updateInstrument,
 } from './domain/placements.js';
 import { dashboard } from './domain/dashboard.js';
+import { acces, VISIBILITES, voitOperation, type Visibilite } from './acces.js';
 import { categorisationOverview } from './domain/categorisation.js';
 import {
   createPersonne, deletePersonne, findPersonne, listPersonnes, personneExists, personneRefs, renamePersonne, setTitulaires, titulairesByAccount,
 } from './domain/personnes.js';
 
-const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'groupe_360', 'actif', 'icone', 'non_suivi'] as const;
+const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'groupe_360', 'actif', 'icone', 'non_suivi', 'visibilite'] as const;
 const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement', 'date_fin', 'porteur_id'] as const;
 const CATEGORY_FIELDS = ['parent_id', 'nom', 'couleur', 'icone'] as const;
 
@@ -100,21 +101,67 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
 export function registerApiRoutes(app: FastifyInstance, db: DB) {
   /** Porteur de carte inconnu (absent ou null : accepté). */
   const badPorteur = (v: Record<string, unknown>) => 'porteur_id' in v && v.porteur_id != null && !personneExists(db, Number(v.porteur_id));
+  /** Comptes visibles (au moins en totaux), avec leurs titulaires et le niveau d'accès de l'utilisateur (2 = tout, 1 = totaux). */
   const withTitulaires = <T extends { id: number }>(rows: T[]) => {
     const t = titulairesByAccount(db);
-    return rows.map((a) => ({ ...a, titulaires: t.get(a.id) ?? [] }));
+    return rows.filter((a) => acces(a.id) >= 1).map((a) => ({ ...a, titulaires: t.get(a.id) ?? [], acces: acces(a.id) }));
   };
+  /** 404 pour un compte invisible, 403 pour un compte vu seulement en totaux quand il faut le détail. */
+  const refuseCompte = (reply: any, accountId: number, niveau: 1 | 2) => {
+    const n = acces(accountId);
+    if (n >= niveau) return null;
+    return n === 0 ? reply.code(404).send({ error: 'Compte introuvable.' }) : reply.code(403).send({ error: 'Ce compte ne partage que ses totaux.' });
+  };
+  /** Vue Moi de l'utilisateur connecté : sa personne, sinon 0 (vue Foyer). */
+  const moiDe = (req: any): number => (req.utilisateur?.vue === 'moi' && req.utilisateur.personne_id != null ? req.utilisateur.personne_id : 0);
+  const refuseOperation = (reply: any, txId: number) => (voitOperation(db, txId) ? null : reply.code(404).send({ error: 'Opération introuvable.' }));
+  /** La visibilité d'un compte se règle par ses titulaires (par tous s'il n'en a pas). */
+  const peutRegler = (req: any, accountId: number) => {
+    const t = titulairesByAccount(db).get(accountId) ?? [];
+    return !t.length || t.includes(req.utilisateur?.personne_id);
+  };
+  /** Anomalies des seuls comptes vus en détail. */
+  const anomaliesVisibles = () => {
+    const cardAccount = new Map((db.prepare('SELECT id, account_id FROM card').all() as { id: number; account_id: number }[]).map((c) => [c.id, c.account_id]));
+    const chargeAccount = new Map((db.prepare('SELECT id, account_id FROM recurring').all() as { id: number; account_id: number | null }[]).map((c) => [c.id, c.account_id]));
+    const ok = (a: number | null | undefined) => acces(a) === 2;
+    return anomalies(db).filter((x) => {
+      const d = x.data as Record<string, any>;
+      if (d.accountId != null && !ok(d.accountId)) return false;
+      if (d.cardId != null && !ok(cardAccount.get(d.cardId))) return false;
+      if (d.recurringId != null && !ok(chargeAccount.get(d.recurringId))) return false;
+      if (d.sortie && (!voitOperation(db, d.sortie.id) || d.candidats.some((c: { id: number }) => !voitOperation(db, c.id)))) return false;
+      return true;
+    });
+  };
+  // Routes qui visent un compte, une carte ou une position : refusées si le compte n'est pas visible (lecture : totaux suffisent).
+  app.addHook('preHandler', async (req, reply) => {
+    const url = req.routeOptions.url ?? '';
+    const p = req.params as Record<string, string>;
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const niveau = req.method === 'GET' ? 1 : 2;
+    let compte: number | null | undefined;
+    if (url.startsWith('/api/placements/:id')) compte = Number(p.id);
+    else if (url.startsWith('/api/cards/:id')) compte = db.prepare('SELECT account_id FROM card WHERE id = ?').pluck().get(Number(p.id)) as number | undefined;
+    else if (url === '/api/positions/:id') compte = db.prepare('SELECT account_id FROM position WHERE id = ?').pluck().get(Number(p.id)) as number | undefined;
+    else if ((url === '/api/positions' || url === '/api/cards') && req.method !== 'GET' && b.account_id != null) compte = Number(b.account_id);
+    else return;
+    if (compte != null && refuseCompte(reply, compte, niveau as 1 | 2)) return reply;
+  });
+
   // ---------------------------------------------------------------- Référentiels
   app.get('/api/meta', async () => ({
-    accounts: withTitulaires(db.prepare('SELECT id, nom, nature, type, groupe_360, actif, icone, non_suivi FROM account ORDER BY nature, nom').all() as { id: number }[]),
-    cards: db.prepare('SELECT id, nom, last4, account_id, date_fin, porteur_id FROM card ORDER BY date_fin IS NOT NULL, nom').all(),
+    accounts: withTitulaires(db.prepare('SELECT id, nom, nature, type, groupe_360, actif, icone, non_suivi, visibilite FROM account ORDER BY nature, nom').all() as { id: number }[]),
+    cards: db.prepare('SELECT id, nom, last4, account_id, date_fin, porteur_id FROM card WHERE acces(account_id) >= 1 ORDER BY date_fin IS NOT NULL, nom').all(),
     categories: db.prepare('SELECT id, parent_id, nom, couleur, icone FROM category ORDER BY nom').all(),
     /** Personnes du foyer, dans l'ordre de la configuration. */
     personnes: personneRefs(db),
-    anomalies: anomalies(db).filter((a) => a.tone !== 'success').length,
+    anomalies: anomaliesVisibles().filter((a) => a.tone !== 'success').length,
     /** Opérations marquées « à vérifier » à la main. */
     marquees: db.prepare('SELECT COUNT(*) FROM "transaction" WHERE a_verifier = 1').pluck().get(),
-    charges: db.prepare('SELECT id, nom, actif, sens FROM recurring ORDER BY nom COLLATE NOCASE').all(),
+    charges: db.prepare('SELECT id, nom, actif, sens FROM recurring WHERE account_id IS NULL OR acces(account_id) >= 1 ORDER BY nom COLLATE NOCASE').all(),
+    /** Organisation du foyer : « commun » (tout en commun) ou « separe » (chacun ses comptes). */
+    organisation: (db.prepare("SELECT value FROM setting WHERE key = 'organisation_foyer'").pluck().get() as string | undefined) ?? 'commun',
     /** Date et heure (UTC) du dernier import non annulé, pour le rappel dans la navigation. */
     dernierImport: (db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE statut = 'imported'").pluck().get() as string | null) ?? null,
   }));
@@ -123,7 +170,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get<{ Querystring: { mois?: string } }>('/api/dashboard', async (req, reply) => {
     const mois = req.query.mois || undefined;
     if (mois && !/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
-    return dashboard(db, mois);
+    return dashboard(db, mois, undefined, moiDe(req) || undefined);
   });
 
   // ---------------------------------------------------------------- Comptes
@@ -143,6 +190,9 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (!v.nom || !v.nature) return reply.code(400).send({ error: 'Nom et nature obligatoires.' });
     if (v.non_suivi && v.nature !== 'external') return reply.code(400).send({ error: 'Seul un compte externe peut être non suivi.' });
     if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
+    if ('visibilite' in v && !VISIBILITES.includes(v.visibilite as Visibilite)) return reply.code(400).send({ error: 'Visibilité inconnue.' });
+    // Foyer « chacun ses comptes » : un nouveau compte ne partage que ses totaux, sauf choix contraire.
+    if (!('visibilite' in v) && db.prepare("SELECT 1 FROM setting WHERE key = 'organisation_foyer' AND value = 'separe'").get()) v.visibilite = 'totaux';
     try {
       const id = db.transaction(() => {
         const id = insert(db, 'account', v);
@@ -160,8 +210,13 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/accounts/:id', async (req, reply) => {
     const id = Number(req.params.id);
+    if (refuseCompte(reply, id, 2)) return;
     const v = accountValues(req.body);
     if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
+    if ('visibilite' in v) {
+      if (!VISIBILITES.includes(v.visibilite as Visibilite)) return reply.code(400).send({ error: 'Visibilité inconnue.' });
+      if (!peutRegler(req, id)) return reply.code(403).send({ error: 'Seuls les titulaires du compte règlent sa visibilité.' });
+    }
     try {
       db.transaction(() => {
         update(db, 'account', id, v);
@@ -176,17 +231,20 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     reconcile(db);
     return { ok: true };
   });
-  app.get<{ Params: { id: string } }>('/api/accounts/:id/balances', async (req) =>
+  app.get<{ Params: { id: string } }>('/api/accounts/:id/balances', async (req, reply) =>
+    refuseCompte(reply, Number(req.params.id), 1) ??
     db.prepare("SELECT id, date, montant, source FROM balance_snapshot WHERE account_id = ? AND source = 'manual' ORDER BY date DESC").all(Number(req.params.id)),
   );
   app.post<{ Params: { id: string }; Body: { date: string; montant: string | number } }>('/api/accounts/:id/balances', async (req, reply) => {
+    if (refuseCompte(reply, Number(req.params.id), 2)) return;
     const montant = typeof req.body.montant === 'number' ? req.body.montant : parseAmountFr(String(req.body.montant));
     if (!/^\d{4}-\d{2}-\d{2}$/.test(req.body.date ?? '')) return reply.code(400).send({ error: 'Date invalide.' });
     db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, ?, ?, 'manual')
       ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`).run(Number(req.params.id), req.body.date, montant);
     return { ok: true };
   });
-  app.delete<{ Params: { id: string; sid: string } }>('/api/accounts/:id/balances/:sid', async (req) => {
+  app.delete<{ Params: { id: string; sid: string } }>('/api/accounts/:id/balances/:sid', async (req, reply) => {
+    if (refuseCompte(reply, Number(req.params.id), 2)) return;
     db.prepare("DELETE FROM balance_snapshot WHERE id = ? AND account_id = ? AND source = 'manual'").run(Number(req.params.sid), Number(req.params.id));
     return { ok: true };
   });
@@ -242,7 +300,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get('/api/cards', async () => {
     const cards = db
       .prepare(`SELECT c.*, a.nom AS compte_nom, (SELECT MAX(date_op) FROM "transaction" t WHERE t.card_id = c.id) AS derniere_operation
-        FROM card c JOIN account a ON a.id = c.account_id ORDER BY c.date_fin IS NOT NULL, c.nom`)
+        FROM card c JOIN account a ON a.id = c.account_id WHERE acces(c.account_id) >= 1 ORDER BY c.date_fin IS NOT NULL, c.nom`)
       .all() as any[];
     const modes = db.prepare('SELECT id, card_id, mode, date_effet FROM card_mode ORDER BY date_effet').all() as any[];
     return cards.map((c) => ({ ...c, modes: modes.filter((m) => m.card_id === c.id) }));
@@ -314,10 +372,17 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
 
   // ---------------------------------------------------------------- Import
+  /** Qui a importé : affiché dans l'historique des imports. */
+  const importePar = (batches: number[], utilisateurId: number | undefined) => {
+    const set = db.prepare('UPDATE import_batch SET utilisateur_id = ? WHERE id = ?');
+    for (const id of batches) set.run(utilisateurId ?? null, id);
+  };
   app.post<{ Body: { files: UploadedFile[] } }>('/api/import/preview', async (req) => previewImport(db, req.body.files ?? []));
   app.post<{ Body: { files: UploadedFile[] } }>('/api/import', async (req, reply) => {
     try {
-      return commitImport(db, req.body.files ?? []);
+      const r = commitImport(db, req.body.files ?? []);
+      importePar(r.batches, req.utilisateur?.id);
+      return r;
     } catch (e) {
       if (e instanceof ImportError) return reply.code(409).send({ error: e.message });
       throw e;
@@ -358,15 +423,23 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       return qontoFail(reply, e);
     }
   });
-  app.post('/api/qonto/sync', async (_req, reply) => {
+  app.post('/api/qonto/sync', async (req, reply) => {
     try {
       const r = await syncQonto(db);
+      importePar(r.batches, req.utilisateur?.id);
       return { nouvelles: r.nouvelles, batches: r.batches };
     } catch (e) {
       return qontoFail(reply, e);
     }
   });
-  app.get('/api/imports', async () => db.prepare('SELECT * FROM import_batch ORDER BY importe_le DESC, id DESC').all());
+  app.get('/api/imports', async () =>
+    db
+      .prepare(
+        `SELECT b.*, p.nom AS importe_par FROM import_batch b LEFT JOIN utilisateur u ON u.id = b.utilisateur_id LEFT JOIN personne p ON p.id = u.personne_id
+         ORDER BY b.importe_le DESC, b.id DESC`,
+      )
+      .all(),
+  );
   app.post<{ Params: { id: string } }>('/api/imports/:id/cancel', async (req) => {
     cancelImport(db, Number(req.params.id));
     return { ok: true };
@@ -382,6 +455,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
   app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/transactions/:id', async (req, reply) => {
     const id = Number(req.params.id);
+    if (refuseOperation(reply, id)) return;
     const b = req.body;
     const v: Record<string, unknown> = pick(b, ['libelle_perso', 'note'] as const);
     if ('a_verifier' in b) v.a_verifier = b.a_verifier ? 1 : 0;
@@ -450,8 +524,9 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
 
   // ---------------------------------------------------------------- Découpage d'une transaction
-  app.get<{ Params: { id: string } }>('/api/transactions/:id/splits', async (req) => getSplits(db, Number(req.params.id)));
+  app.get<{ Params: { id: string } }>('/api/transactions/:id/splits', async (req, reply) => refuseOperation(reply, Number(req.params.id)) ?? getSplits(db, Number(req.params.id)));
   app.put<{ Params: { id: string }; Body: { parts: SplitPart[] } }>('/api/transactions/:id/splits', async (req, reply) => {
+    if (refuseOperation(reply, Number(req.params.id))) return;
     try {
       setSplits(db, Number(req.params.id), req.body.parts ?? []);
       return getSplits(db, Number(req.params.id));
@@ -521,7 +596,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get<{ Querystring: { mois?: string } }>('/api/budgets', async (req, reply) => {
     const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
-    return budgetsForMonth(db, mois);
+    return budgetsForMonth(db, mois, moiDe(req));
   });
   app.put<{ Body: { category_id: number; mois_debut: string; montant: number | string } }>('/api/budgets', async (req, reply) => {
     const { category_id, mois_debut } = req.body;
@@ -536,15 +611,15 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (montant > 0) {
       const cat = db.prepare('SELECT id, parent_id FROM category WHERE id = ?').get(category_id) as { id: number; parent_id: number | null } | undefined;
       if (!cat) return reply.code(400).send({ error: 'Catégorie inconnue.' });
-      const active = new Set(activeBudgets(db, mois_debut).map((b) => b.category_id));
+      const active = new Set(activeBudgets(db, mois_debut, moiDe(req)).map((b) => b.category_id));
       if (cat.parent_id && active.has(cat.parent_id)) return reply.code(400).send({ error: 'Sa catégorie parente a déjà un budget, qui la couvre.' });
       const children = db.prepare('SELECT id FROM category WHERE parent_id = ?').pluck().all(cat.id) as number[];
       if (children.some((c) => active.has(c))) return reply.code(400).send({ error: 'Une de ses sous-catégories a déjà un budget : arrêtez-le d’abord.' });
     }
-    setBudget(db, Number(category_id), mois_debut, montant);
+    setBudget(db, Number(category_id), mois_debut, montant, moiDe(req));
     return { ok: true };
   });
-  app.get<{ Params: { id: string } }>('/api/budgets/:id/history', async (req) => budgetHistory(db, Number(req.params.id)));
+  app.get<{ Params: { id: string } }>('/api/budgets/:id/history', async (req) => budgetHistory(db, Number(req.params.id), moiDe(req)));
 
   // ---------------------------------------------------------------- Charges fixes (V3)
   const recurringBody = (b: Record<string, any>): RecurringInput => {
@@ -577,7 +652,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get<{ Querystring: { mois?: string } }>('/api/budget/balance', async (req, reply) => {
     const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
-    return monthBalance(db, mois);
+    return monthBalance(db, mois, undefined, moiDe(req) || undefined);
   });
   app.post<{ Body: Record<string, any> }>('/api/recurring', async (req, reply) => {
     let v: RecurringInput;
@@ -625,8 +700,11 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
 
   // ---------------------------------------------------------------- Anomalies et transferts
-  app.get('/api/anomalies', async () => anomalies(db));
+  app.get('/api/anomalies', async () => anomaliesVisibles());
   app.get<{ Querystring: { masquer?: string } }>('/api/anomalies/diagnostic', async (req, reply) => {
+    // Le diagnostic décrit toute la base : réservé à qui voit tous les comptes en détail.
+    const ids = db.prepare('SELECT id FROM account').pluck().all() as number[];
+    if (ids.some((id) => acces(id) < 2)) return reply.code(403).send({ error: 'Le diagnostic demande de voir tous les comptes du foyer.' });
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     reply.header('content-type', 'application/json; charset=utf-8');
     reply.header('content-disposition', `attachment; filename="budgeto-diagnostic-${stamp}.json"`);
@@ -634,6 +712,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
   app.post<{ Body: { outId: number; inId: number } }>('/api/transfers', async (req, reply) => {
     const { outId, inId } = req.body;
+    if (!voitOperation(db, outId) || !voitOperation(db, inId)) return reply.code(400).send({ error: 'Paire invalide.' });
     const o = db.prepare('SELECT montant, account_id FROM "transaction" WHERE id = ?').get(outId) as any;
     const i = db.prepare('SELECT montant, account_id FROM "transaction" WHERE id = ?').get(inId) as any;
     if (!o || !i || o.montant !== -i.montant || o.account_id === i.account_id) return reply.code(400).send({ error: 'Paire invalide.' });

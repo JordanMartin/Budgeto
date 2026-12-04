@@ -10,6 +10,9 @@ import { addMonths, DEPENSE_SQL, monthEnd } from './stats.js';
  * Écran Budget unique : les budgets par catégorie sont des « enveloppes » à côté des charges fixes.
  * Une opération rattachée à une charge fixe active est déjà suivie par sa charge : elle ne compte ni dans
  * une enveloppe ni dans les dépenses hors budget, pour ne pas la compter deux fois.
+ *
+ * Portée : les enveloppes du foyer (personne 0) comptent toutes les dépenses visibles ; celles d'une personne
+ * (vue Moi) ne comptent que ses opérations. Chaque vue a ses propres enveloppes.
  */
 
 /** Exclut les lignes dont l'opération est rattachée à une charge fixe active (alias de ligne_budget : l). */
@@ -30,37 +33,41 @@ export interface BudgetLine {
 }
 
 /** Budgets actifs pour un mois (AAAA-MM) : la dernière ligne de chaque catégorie dont le début est ≤ ce mois. */
-export function activeBudgets(db: DB, mois: string) {
+export function activeBudgets(db: DB, mois: string, personne = 0) {
   return db
     .prepare(
       `SELECT b.category_id, b.montant, b.mois_debut FROM budget b
-       WHERE b.mois_debut = (SELECT MAX(mois_debut) FROM budget x WHERE x.category_id = b.category_id AND x.mois_debut <= ?)
+       WHERE b.personne_id = ? AND b.mois_debut = (SELECT MAX(mois_debut) FROM budget x WHERE x.category_id = b.category_id AND x.personne_id = b.personne_id AND x.mois_debut <= ?)
          AND b.montant > 0`,
     )
-    .all(mois) as { category_id: number; montant: number; mois_debut: string }[];
+    .all(personne, mois) as { category_id: number; montant: number; mois_debut: string }[];
 }
 
+/** Filtre sur la personne d'une ligne de budget (alias l) : aucune pour le foyer. */
+const personneDe = (personne: number) => (personne ? ` AND l.personne_id = ${Number(personne)}` : '');
+
 /** Dépense d'une catégorie (et de ses sous-catégories) entre deux mois inclus. */
-function spentStmt(db: DB) {
+function spentStmt(db: DB, personne: number) {
   return db.prepare(
     `SELECT COALESCE(-SUM(l.montant), 0) FROM ligne_budget l LEFT JOIN category c ON c.id = l.category_id
-     WHERE l.date_budget BETWEEN ? AND ? AND (l.category_id = ? OR c.parent_id = ?) AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL}`,
+     WHERE l.date_budget BETWEEN ? AND ? AND (l.category_id = ? OR c.parent_id = ?) AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL}${personneDe(personne)}`,
   ).pluck();
 }
 
-export function budgetsForMonth(db: DB, mois: string) {
+/** `personne` : 0 pour les enveloppes du foyer, sinon celles de cette personne (et ses seules dépenses). */
+export function budgetsForMonth(db: DB, mois: string, personne = 0) {
   const cats = new Map(
     (db.prepare('SELECT c.id, c.nom, c.couleur, c.parent_id, p.nom AS parent, p.couleur AS parent_couleur FROM category c LEFT JOIN category p ON p.id = c.parent_id').all() as {
       id: number; nom: string; couleur: string | null; parent_id: number | null; parent: string | null; parent_couleur: string | null;
     }[]).map((c) => [c.id, c]),
   );
-  const spent = spentStmt(db);
+  const spent = spentStmt(db, personne);
   const start = `${mois}-01`;
   const end = monthEnd(mois);
   const prevStart = `${addMonths(mois, -3)}-01`;
   const prevEnd = monthEnd(addMonths(mois, -1));
 
-  const lignes: BudgetLine[] = activeBudgets(db, mois)
+  const lignes: BudgetLine[] = activeBudgets(db, mois, personne)
     .map((b) => {
       const c = cats.get(b.category_id);
       const depense = spent.get(start, end, b.category_id, b.category_id) as number;
@@ -87,7 +94,7 @@ export function budgetsForMonth(db: DB, mois: string) {
   const rows = db
     .prepare(
       `SELECT l.category_id AS id, -SUM(l.montant) AS s FROM ligne_budget l LEFT JOIN category c ON c.id = l.category_id
-       WHERE l.date_budget BETWEEN ? AND ? AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL} GROUP BY l.category_id`,
+       WHERE l.date_budget BETWEEN ? AND ? AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL}${personneDe(personne)} GROUP BY l.category_id`,
     )
     .all(start, end) as { id: number | null; s: number }[];
   const hors = new Map<number | null, { categoryId: number | null; nom: string; couleur: string | null; depense: number }>();
@@ -105,6 +112,7 @@ export function budgetsForMonth(db: DB, mois: string) {
   const depense = lignes.reduce((s, l) => s + l.depense, 0);
   return {
     mois,
+    personne,
     lignes,
     total: { budget, depense, reste: budget - depense },
     horsBudget: [...hors.values()].filter((h) => h.depense > 0).sort((a, b) => b.depense - a.depense),
@@ -112,15 +120,15 @@ export function budgetsForMonth(db: DB, mois: string) {
 }
 
 /** Pose (ou modifie) le budget d'une catégorie à partir d'un mois ; un montant nul l'arrête. */
-export function setBudget(db: DB, categoryId: number, moisDebut: string, montant: number): void {
+export function setBudget(db: DB, categoryId: number, moisDebut: string, montant: number, personne = 0): void {
   db.prepare(
-    `INSERT INTO budget (category_id, mois_debut, montant) VALUES (?, ?, ?)
-     ON CONFLICT (category_id, mois_debut) DO UPDATE SET montant = excluded.montant`,
-  ).run(categoryId, moisDebut, Math.max(0, Math.round(montant)));
+    `INSERT INTO budget (category_id, personne_id, mois_debut, montant) VALUES (?, ?, ?, ?)
+     ON CONFLICT (category_id, personne_id, mois_debut) DO UPDATE SET montant = excluded.montant`,
+  ).run(categoryId, personne, moisDebut, Math.max(0, Math.round(montant)));
   // Les lignes postérieures de la même catégorie sont remplacées par ce nouveau montant.
-  db.prepare('DELETE FROM budget WHERE category_id = ? AND mois_debut > ?').run(categoryId, moisDebut);
+  db.prepare('DELETE FROM budget WHERE category_id = ? AND personne_id = ? AND mois_debut > ?').run(categoryId, personne, moisDebut);
 }
 
-export function budgetHistory(db: DB, categoryId: number) {
-  return db.prepare('SELECT id, mois_debut, montant FROM budget WHERE category_id = ? ORDER BY mois_debut DESC').all(categoryId);
+export function budgetHistory(db: DB, categoryId: number, personne = 0) {
+  return db.prepare('SELECT id, mois_debut, montant FROM budget WHERE category_id = ? AND personne_id = ? ORDER BY mois_debut DESC').all(categoryId, personne);
 }

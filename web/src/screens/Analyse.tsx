@@ -7,7 +7,7 @@ import { CategoryIcon } from '../icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, ZoomIn } from 'lucide-react';
 import { qs, type Tx } from '../api';
-import type { ScreenProps } from '../App';
+import { vueMoi, type ScreenProps } from '../App';
 import { navigate } from '../App';
 import { Alert, PersonTag, Segmented } from '../ds';
 import { useApi } from '../hooks';
@@ -52,12 +52,15 @@ function writeVolet(v: Volet | null): string | undefined {
   return v.kind === 'poste' ? `poste:${id(v.id)}` : v.kind === 'mois' ? `mois:${v.key}` : `case:${id(v.id)}:${v.key}`;
 }
 
-export function Analyse({ meta, params }: ScreenProps) {
+export function Analyse({ meta, params, moi }: ScreenProps) {
   const [periode, setPeriode] = useState<Periode>(() => readPeriode(params));
   const [reference, setReference] = useState<Reference>(() => (params.get('ref') === 'n1' ? 'n1' : 'moy'));
   const [sens, setSens] = useState<Sens>(() => (params.get('sens') === 'revenus' ? 'revenus' : 'depenses'));
   const [account, setAccount] = useState(() => params.get('comptes') ?? '');
-  const [personnes, setPersonnes] = useState<string[]>(() => (params.get('personnes') ?? '').split(',').filter(Boolean));
+  // Vue Moi : ses opérations par défaut.
+  const [personnes, setPersonnes] = useState<string[]>(() =>
+    params.get('personnes') ? params.get('personnes')!.split(',').filter(Boolean) : vueMoi(moi) != null ? [String(vueMoi(moi))] : [],
+  );
   const [categories, setCategories] = useState<number[]>(() => (params.get('categories') ?? '').split(',').filter(Boolean).map(Number));
   const [q, setQ] = useState(() => params.get('q') ?? '');
   const [tri, setTri] = useState<Tri>(() => (['ecart', 'nom'].includes(params.get('tri') ?? '') ? (params.get('tri') as Tri) : 'montant'));

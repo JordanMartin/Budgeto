@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { Tx } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
-import { Alert, Badge, Button, Icon, Panel, Stat } from '../ds';
+import { Alert, Badge, Button, Icon, Panel, Segmented, Stat } from '../ds';
 import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi } from '../hooks';
 import { BalanceView, type MonthBalance } from './Balance';
@@ -15,6 +15,9 @@ type Tone = 'neutral' | 'brand' | 'credit' | 'warning' | 'danger';
 interface Dashboard {
   mois: string;
   ref: string;
+  vue: 'moi' | 'foyer';
+  /** Vue Moi : virements avec le commun et dépenses communes du mois. */
+  commun: { verse: number; recu: number; depensesCommunes: number; partages: number[] } | null;
   moisParDefaut: boolean;
   rythme: number;
   derniereOperation: string | null;
@@ -34,7 +37,11 @@ interface Dashboard {
   };
   balance: MonthBalance;
   aVerifier: { total: number; operations: Tx[] };
-  patrimoine: { date: string; total: number; groupes: { groupe: 'courant' | 'epargne' | 'placement'; total: number }[]; enCours: number; variation: number | null; depuis: string };
+  patrimoine: {
+    date: string; total: number; groupes: { groupe: 'courant' | 'epargne' | 'placement'; total: number }[]; enCours: number; variation: number | null; depuis: string;
+    /** Vue Moi : comptes partagés, hors du total. */
+    partages: { id: number; nom: string; solde: number; titulaires: string[] }[];
+  };
   operations: Tx[];
 }
 
@@ -75,7 +82,7 @@ function ecart(total: number, moyenne: number | null): string {
   return (p > 0 ? '+' : '−') + Math.abs(p) + ' %';
 }
 
-export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
+export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps) {
   const [mois, setMois] = useState<string | null>(params.get('mois'));
   useUrlState('accueil', { mois });
   const [ouverte, setOuverte] = useState<Tx | null>(null);
@@ -84,7 +91,10 @@ export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
   const go = (n: number) => shown && setMois(shift(shown, n));
 
   const t = data?.totaux;
-  const solde = t ? t.revenus - t.depenses : 0;
+  const c = data?.commun ?? null;
+  // Vue Moi : ce qui est versé au commun sort de « mes » finances, ce qui en revient y entre.
+  const solde = t ? t.revenus - t.depenses - (c ? c.verse - c.recu : 0) : 0;
+  const prenom = data?.vue === 'moi' ? moi?.personne : null;
   // Revenus détaillés par personne quand ils viennent de plusieurs personnes.
   const parPersonne = (t?.personnes ?? []).filter((p) => p.id != null && p.revenus > 0);
   const pace = Math.round((data?.rythme ?? 0) * 100);
@@ -100,10 +110,26 @@ export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
 
   return (
     <main className="main dash">
+      {/* Mobile : la bascule Moi / Foyer de la barre latérale est rangée dans « Plus » ; on la garde à portée ici. */}
+      {setVue && moi?.personne_id != null && (meta?.personnes.length ?? 0) > 1 ? (
+        <div className="accueil-vue">
+          <Segmented
+            label="Vue"
+            value={moi.vue}
+            onChange={setVue}
+            options={[
+              { value: 'moi', label: moi.personne ?? 'Moi' },
+              { value: 'foyer', label: 'Foyer' },
+            ]}
+          />
+        </div>
+      ) : null}
       <header className="page-head">
         <div className="page-head-text">
-          <h1 className="page-title">Accueil</h1>
-          <p className="page-sub">{fraicheur} · règlements carte et transferts internes exclus des totaux</p>
+          <h1 className="page-title">{prenom ? `Accueil · ${prenom}` : 'Accueil'}</h1>
+          <p className="page-sub">
+            {fraicheur} · {prenom ? 'vos opérations ; les virements vers les comptes partagés comptent comme « versé au commun »' : 'règlements carte et transferts internes exclus des totaux'}
+          </p>
         </div>
         <div className="page-actions">
           <Button size="sm" variant="quiet" icon="prev" aria-label="Mois précédent" onClick={() => go(-1)} />
@@ -126,20 +152,30 @@ export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
         <>
           <section className="stats" aria-label={`Totaux de ${formatMonth(data.mois)}`}>
             <Stat
-              label="Dépenses du mois"
+              label={c ? 'Mes dépenses' : 'Dépenses du mois'}
               icon="spend"
               value={<span className="bd-amount bd-amount-lg">{formatCents(-t!.depenses)}</span>}
               hint={t!.depensesMoyenne3 ? `${formatCents(t!.depensesMoyenne3)} en moyenne sur 3 mois` : undefined}
             />
             <Stat
-              label="Revenus"
+              label={c ? 'Mes revenus' : 'Revenus'}
               icon="receive"
               cents={t!.revenus}
               variant="transaction"
-              hint={parPersonne.length > 1 ? 'dont ' + parPersonne.map((p) => `${formatCents(p.revenus)} de ${p.nom}`).join(', ') : undefined}
+              hint={!c && parPersonne.length > 1 ? 'dont ' + parPersonne.map((p) => `${formatCents(p.revenus)} de ${p.nom}`).join(', ') : undefined}
             />
-            <Stat icon="scale" label="Solde du mois" cents={solde} variant="transaction" hint="revenus − dépenses" />
-            <Stat icon="budget" label="Épargne du mois" value={<span className="bd-amount bd-amount-lg">{formatCents(t!.epargne)}</span>} hint="vers livrets et placements" />
+            {c ? (
+              <Stat
+                icon="users"
+                label="Versé au commun"
+                value={<span className="bd-amount bd-amount-lg">{formatCents(c.verse - c.recu)}</span>}
+                hint={c.recu ? `${formatCents(c.verse)} versés, ${formatCents(c.recu)} reçus` : c.partages.length ? 'vers les comptes partagés' : 'aucun compte partagé'}
+              />
+            ) : null}
+            <Stat icon="scale" label={c ? 'Reste' : 'Solde du mois'} cents={solde} variant="transaction" hint={c ? 'revenus − dépenses − versé au commun' : 'revenus − dépenses'} />
+            {c ? null : (
+              <Stat icon="budget" label="Épargne du mois" value={<span className="bd-amount bd-amount-lg">{formatCents(t!.epargne)}</span>} hint="vers livrets et placements" />
+            )}
           </section>
 
           <div className="dash-grid">
@@ -174,6 +210,7 @@ export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
                         {data.charges.nombre ? (
                           <span className="caption">
                             {data.charges.payees} sur {data.charges.nombre} payées
+                            {prenom ? ` · votre part ${formatCents(data.charges.personnes.find((p) => p.personne?.toLowerCase() === prenom.toLowerCase())?.mois ?? 0)}` : ''}
                           </span>
                         ) : null}
                       </div>
@@ -298,8 +335,12 @@ export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
               <Panel
                 className="dash-o4"
                 icon="pie"
-                title="Où part l’argent"
-                subtitle="Dépenses du mois par catégorie, écart à la moyenne des 3 mois précédents"
+                title={c ? 'Où part mon argent' : 'Où part l’argent'}
+                subtitle={
+                  c
+                    ? `Vos dépenses par catégorie, écart à la moyenne des 3 mois précédents${c.depensesCommunes ? ` · dépenses communes à part : ${formatCents(c.depensesCommunes)}` : ''}`
+                    : 'Dépenses du mois par catégorie, écart à la moyenne des 3 mois précédents'
+                }
                 actions={<PanelLink label="Voir l’analyse" onClick={() => navigate('analyse')} />}
               >
                 {data.categories.length ? (
@@ -377,7 +418,7 @@ export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
                 )}
               </Panel>
 
-              <Panel className="dash-o5" icon="landmark" title="Patrimoine" subtitle={`Vue 360 au ${formatDate(data.patrimoine.date)}`} actions={<PanelLink label="Comptes" onClick={() => navigate('comptes')} />}>
+              <Panel className="dash-o5" icon="landmark" title={c ? 'Mon patrimoine' : 'Patrimoine'} subtitle={c ? `Vos comptes au ${formatDate(data.patrimoine.date)}` : `Vue 360 au ${formatDate(data.patrimoine.date)}`} actions={<PanelLink label="Comptes" onClick={() => navigate('comptes')} />}>
                 <div className="dash-wealth">
                   <div className="dash-wealth-total">
                     <span className="bd-amount bd-amount-xl">{formatCents(data.patrimoine.total)}</span>
@@ -408,6 +449,25 @@ export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
                       </li>
                     ))}
                   </ul>
+                  {data.patrimoine.partages.length ? (
+                    <div className="dash-shared">
+                      <span className="caption">Comptes partagés, hors total</span>
+                      {data.patrimoine.partages.map((a) => (
+                        <div key={a.id} className="dash-wealth-foot">
+                          <span>
+                            {a.nom} <span className="muted">· avec {a.titulaires.filter((n) => n !== prenom).join(', ')}</span>
+                          </span>
+                          <span className="bd-amount">{formatCents(a.solde)}</span>
+                        </div>
+                      ))}
+                      {c?.depensesCommunes ? (
+                        <div className="dash-wealth-foot">
+                          <span className="muted">Dépenses communes du mois</span>
+                          <span className="bd-amount muted">{formatCents(c.depensesCommunes)}</span>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {data.patrimoine.enCours ? (
                     <div className="dash-wealth-foot">
                       <span className="muted">En-cours cartes non réglé</span>
@@ -417,7 +477,7 @@ export function Accueil({ meta, params, refreshMeta }: ScreenProps) {
                 </div>
               </Panel>
 
-              <Panel className="dash-o6" icon="history" title="Dernières opérations" flush actions={<PanelLink label="Toutes les transactions" onClick={() => navigate('transactions')} />}>
+              <Panel className="dash-o6" icon="history" title={c ? 'Mes dernières opérations' : 'Dernières opérations'} flush actions={<PanelLink label="Toutes les transactions" onClick={() => navigate('transactions')} />}>
                 {data.operations.length ? (
                   <ul className="dash-list">
                     {data.operations.map((o) => {

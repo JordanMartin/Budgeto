@@ -31,6 +31,17 @@ export const qs = (params: Record<string, unknown>) =>
 
 // ---------------------------------------------------------------- Types partagés
 
+/** Utilisateur connecté : sa personne du foyer et sa vue (Moi : ses opérations, Foyer : tout le foyer). */
+export interface Moi {
+  id: number;
+  personne_id: number | null;
+  personne: string | null;
+  gestion: number;
+  vue: 'moi' | 'foyer';
+  /** Personnes sans connexion, quand l'utilisateur n'a pas encore choisi la sienne. */
+  libres: { id: number; nom: string }[];
+}
+
 export interface Meta {
   accounts: {
     id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; actif: number; icone: string | null;
@@ -38,6 +49,10 @@ export interface Meta {
     titulaires: number[];
     /** Compte non suivi : compte d'un proche, reconnu seulement dans les libellés de virement. */
     non_suivi: number;
+    /** Ce que voient les membres non titulaires : tout, totaux ou prive. */
+    visibilite: 'tout' | 'totaux' | 'prive';
+    /** Accès de l'utilisateur connecté : 2 = tout, 1 = totaux seulement. */
+    acces: number;
   }[];
   cards: { id: number; nom: string; last4: string; account_id: number; date_fin: string | null; porteur_id: number | null }[];
   categories: { id: number; parent_id: number | null; nom: string; couleur: string | null; icone: string | null }[];
@@ -50,6 +65,8 @@ export interface Meta {
   charges: { id: number; nom: string; actif: number; sens?: 'debit' | 'credit' }[];
   /** Dernier import (« AAAA-MM-JJ HH:MM:SS », UTC), null avant le premier. */
   dernierImport: string | null;
+  /** Organisation du foyer : « commun » (tout en commun) ou « separe » (chacun ses comptes). */
+  organisation: 'commun' | 'separe';
 }
 
 export interface Tx {

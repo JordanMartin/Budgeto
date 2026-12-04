@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { buildApp } from '../src/app.js';
 import { openDb, type DB } from '../src/db.js';
 
 export const HEADER =
@@ -78,3 +80,15 @@ export function createCard(db: DB, accountId: number, numero: string, mode: 'def
   db.prepare('INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(id, mode, '1900-01-01');
   return id;
 }
+
+/** Crée un utilisateur rattaché à une personne et ouvre sa session (par un code de récupération). */
+export async function connecter(db: DB, app: Awaited<ReturnType<typeof buildApp>>, nom: string | null, gestion = 0) {
+  const pid = nom ? personneId(db, nom) : null;
+  const uid = Number(db.prepare('INSERT INTO utilisateur (personne_id, gestion) VALUES (?, ?)').run(pid, gestion).lastInsertRowid);
+  const code = `code${uid}${Math.random().toString(16).slice(2, 10)}`;
+  db.prepare('INSERT INTO recovery_code (hash, utilisateur_id) VALUES (?, ?)').run(createHash('sha256').update(code).digest('hex'), uid);
+  const r = await app.inject({ method: 'POST', url: '/api/auth/recovery', payload: { code } });
+  if (r.statusCode !== 200) throw new Error(`Connexion refusée (${r.statusCode})`);
+  return { uid, pid, cookies: { bg_sid: r.cookies.find((c) => c.name === 'bg_sid')!.value } };
+}
+

@@ -1,4 +1,5 @@
 import type { DB } from '../db.js';
+import { acces } from '../acces.js';
 import { addDays, today } from './queries.js';
 import { titulaireNames } from './personnes.js';
 
@@ -147,7 +148,7 @@ export function placementsOverview(db: DB, ref = today()) {
     .prepare("SELECT id FROM account WHERE actif = 1 AND (groupe_360 = 'placement' OR type IN ('pea', 'cto', 'crypto', 'assurance_vie', 'per'))")
     .pluck()
     .all() as number[];
-  const comptes = [...new Set([...tracked, ...candidates])].map((id) => ({ ...accountPositions(db, id, ref)!, suivi: tracked.has(id) }));
+  const comptes = [...new Set([...tracked, ...candidates])].filter((id) => acces(id) >= 1).map((id) => ({ ...accountPositions(db, id, ref)!, suivi: tracked.has(id) }));
   return {
     date: ref,
     total: comptes.filter((c) => c.suivi).reduce((s, c) => s + c.total, 0),

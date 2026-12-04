@@ -9,32 +9,51 @@ import {
 } from '@simplewebauthn/server';
 import type { DB } from './db.js';
 import type { Config } from './config.js';
+import { poserAcces } from './acces.js';
 
 /**
- * Authentification par passkey (WebAuthn) : plusieurs passkeys enregistrables, plus des codes
- * de récupération à usage unique. Mono-utilisateur : la première passkey ne peut être
- * enregistrée que tant qu'aucune n'existe ; les suivantes nécessitent d'être connecté.
+ * Authentification par passkey (WebAuthn) : plusieurs passkeys par utilisateur, plus des codes
+ * de récupération à usage unique. Plusieurs utilisateurs par foyer, chacun rattaché à une personne :
+ *  - la toute première passkey crée le premier utilisateur (gestionnaire du foyer) ;
+ *  - les membres suivants arrivent par une invitation (lien à usage unique) ;
+ *  - un utilisateur connecté peut ajouter ses propres passkeys.
  */
 
 const SESSION_COOKIE = 'bg_sid';
 const CHALLENGE_COOKIE = 'bg_chal';
 const SESSION_DAYS = 30;
-const USER_ID = new TextEncoder().encode('budgeto-owner');
+const INVITATION_HOURS = 48;
+
+export interface Utilisateur {
+  id: number;
+  personne_id: number | null;
+  gestion: number;
+  vue: 'moi' | 'foyer';
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    utilisateur?: Utilisateur;
+  }
+}
+
+/** Identifiant WebAuthn de l'utilisateur : stable, pour que le gestionnaire de passkeys range ses passkeys ensemble. */
+const userHandle = (key: string) => new TextEncoder().encode(key);
 
 const challenges = new Map<string, { challenge: string; expires: number }>();
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const normalizeCode = (c: string) => c.replace(/[\s-]/g, '').toLowerCase();
 
-function newRecoveryCodes(db: DB): string[] {
+function newRecoveryCodes(db: DB, utilisateurId: number): string[] {
   const codes = Array.from({ length: 10 }, () => {
     const raw = randomBytes(6).toString('hex'); // 12 caractères hexadécimaux
     return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
   });
   db.transaction(() => {
-    db.prepare('DELETE FROM recovery_code').run();
-    const ins = db.prepare('INSERT INTO recovery_code (hash) VALUES (?)');
-    for (const c of codes) ins.run(sha256(normalizeCode(c)));
+    db.prepare('DELETE FROM recovery_code WHERE utilisateur_id = ? OR utilisateur_id IS NULL').run(utilisateurId);
+    const ins = db.prepare('INSERT INTO recovery_code (hash, utilisateur_id) VALUES (?, ?)');
+    for (const c of codes) ins.run(sha256(normalizeCode(c)), utilisateurId);
   })();
   return codes;
 }
@@ -43,16 +62,62 @@ function hasCredentials(db: DB): boolean {
   return (db.prepare('SELECT COUNT(*) FROM credential').pluck().get() as number) > 0;
 }
 
-export function isAuthenticated(db: DB, req: FastifyRequest): boolean {
+/** Utilisateur de la session en cours, ou null. */
+export function currentUser(db: DB, req: FastifyRequest): Utilisateur | null {
   const sid = req.cookies[SESSION_COOKIE];
-  if (!sid) return false;
-  const row = db.prepare("SELECT 1 FROM session WHERE id = ? AND expires_at > datetime('now')").get(sha256(sid));
-  return !!row;
+  if (!sid) return null;
+  return (
+    (db
+      .prepare(
+        `SELECT u.id, u.personne_id, u.gestion, u.vue FROM session s JOIN utilisateur u ON u.id = s.utilisateur_id
+         WHERE s.id = ? AND s.expires_at > datetime('now')`,
+      )
+      .get(sha256(sid)) as Utilisateur | undefined) ?? null
+  );
 }
 
-function startSession(db: DB, reply: FastifyReply, config: Config) {
+export function isAuthenticated(db: DB, req: FastifyRequest): boolean {
+  return currentUser(db, req) !== null;
+}
+
+/** Crée un utilisateur. Le premier du foyer est gestionnaire. */
+function createUtilisateur(db: DB, personneId: number | null): number {
+  const first = (db.prepare('SELECT COUNT(*) FROM utilisateur').pluck().get() as number) === 0;
+  // Foyer d'une seule personne : le premier utilisateur la représente d'office.
+  const seule = first && personneId == null ? ((db.prepare('SELECT MIN(id) FROM personne HAVING COUNT(*) = 1').pluck().get() as number | undefined) ?? null) : personneId;
+  return Number(db.prepare('INSERT INTO utilisateur (personne_id, gestion) VALUES (?, ?)').run(seule, first ? 1 : 0).lastInsertRowid);
+}
+
+/** Invitation valide (non utilisée, non expirée) correspondant au jeton, ou null. */
+function findInvitation(db: DB, token: unknown): { id: number; personne_id: number; nom: string; expires_at: string } | null {
+  if (typeof token !== 'string' || !token) return null;
+  return (
+    (db
+      .prepare(
+        `SELECT i.id, i.personne_id, p.nom, i.expires_at FROM invitation i JOIN personne p ON p.id = i.personne_id
+         WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > datetime('now')
+           AND NOT EXISTS (SELECT 1 FROM utilisateur u WHERE u.personne_id = i.personne_id)`,
+      )
+      .get(sha256(token)) as { id: number; personne_id: number; nom: string; expires_at: string } | undefined) ?? null
+  );
+}
+
+/** Crée une invitation pour une personne du foyer : renvoie le jeton (montré une seule fois). */
+export function createInvitation(db: DB, personneId: number, parId: number): { token: string; expires_at: string } {
+  const token = randomBytes(24).toString('base64url');
+  db.prepare('DELETE FROM invitation WHERE personne_id = ? AND used_at IS NULL').run(personneId);
+  db.prepare(`INSERT INTO invitation (token_hash, personne_id, cree_par, expires_at) VALUES (?, ?, ?, datetime('now', '+${INVITATION_HOURS} hours'))`).run(
+    sha256(token),
+    personneId,
+    parId,
+  );
+  const expires_at = db.prepare('SELECT expires_at FROM invitation WHERE token_hash = ?').pluck().get(sha256(token)) as string;
+  return { token, expires_at };
+}
+
+function startSession(db: DB, reply: FastifyReply, config: Config, utilisateurId: number) {
   const sid = randomBytes(32).toString('base64url');
-  db.prepare(`INSERT INTO session (id, expires_at) VALUES (?, datetime('now', '+${SESSION_DAYS} days'))`).run(sha256(sid));
+  db.prepare(`INSERT INTO session (id, expires_at, utilisateur_id) VALUES (?, datetime('now', '+${SESSION_DAYS} days'), ?)`).run(sha256(sid), utilisateurId);
   db.prepare("DELETE FROM session WHERE expires_at <= datetime('now')").run();
   reply.setCookie(SESSION_COOKIE, sid, {
     path: '/',
@@ -85,15 +150,42 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     setupRequired: !hasCredentials(db),
   }));
 
-  app.post('/api/auth/register/options', async (req, reply) => {
-    if (hasCredentials(db) && !isAuthenticated(db, req)) return reply.code(401).send({ error: 'Connexion requise pour ajouter une passkey.' });
-    const existing = db.prepare('SELECT id, transports FROM credential').all() as { id: string; transports: string | null }[];
+  /**
+   * Pour qui la passkey est créée : l'utilisateur connecté, l'invité (jeton d'invitation valide),
+   * ou le tout premier utilisateur quand aucune passkey n'existe encore.
+   */
+  const registrant = (req: FastifyRequest, invitation: unknown) => {
+    const me = currentUser(db, req);
+    if (me) return { kind: 'self' as const, me };
+    const inv = findInvitation(db, invitation);
+    if (inv) return { kind: 'invitation' as const, inv };
+    if (!hasCredentials(db)) return { kind: 'first' as const };
+    return null;
+  };
+  const personneNom = (id: number | null) => (id == null ? null : ((db.prepare('SELECT nom FROM personne WHERE id = ?').pluck().get(id) as string | undefined) ?? null));
+
+  app.get<{ Params: { token: string } }>('/api/auth/invitation/:token', async (req, reply) => {
+    const inv = findInvitation(db, req.params.token);
+    if (!inv) return reply.code(404).send({ error: 'Invitation invalide, expirée ou déjà utilisée.' });
+    return { personne: inv.nom, expires_at: inv.expires_at };
+  });
+
+  app.post<{ Body: { invitation?: string } | undefined }>('/api/auth/register/options', async (req, reply) => {
+    const who = registrant(req, req.body?.invitation);
+    if (!who) return reply.code(401).send({ error: 'Connexion requise pour ajouter une passkey.' });
+    const personneId = who.kind === 'self' ? who.me.personne_id : who.kind === 'invitation' ? who.inv.personne_id : null;
+    const nom = personneNom(personneId);
+    // Le premier utilisateur garde l'identifiant historique (passkeys créées avant le multi-utilisateur).
+    const key = who.kind === 'first' || (who.kind === 'self' && who.me.id === 1) ? 'budgeto-owner' : `budgeto-p${personneId ?? 'x'}`;
+    const existing = (
+      who.kind === 'self' ? db.prepare('SELECT id, transports FROM credential WHERE utilisateur_id = ?').all(who.me.id) : []
+    ) as { id: string; transports: string | null }[];
     const options = await generateRegistrationOptions({
       rpName: 'Budgeto',
       rpID: config.rpId,
-      userName: 'budgeto',
-      userDisplayName: 'Budgeto',
-      userID: USER_ID,
+      userName: nom ? `budgeto · ${nom}` : 'budgeto',
+      userDisplayName: nom ? `Budgeto · ${nom}` : 'Budgeto',
+      userID: userHandle(key),
       attestationType: 'none',
       excludeCredentials: existing.map((c) => ({ id: c.id, transports: c.transports ? (JSON.parse(c.transports) as AuthenticatorTransport[]) : undefined })),
       authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
@@ -102,9 +194,9 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     return options;
   });
 
-  app.post<{ Body: { response: any; nom?: string } }>('/api/auth/register/verify', async (req, reply) => {
-    const first = !hasCredentials(db);
-    if (!first && !isAuthenticated(db, req)) return reply.code(401).send({ error: 'Connexion requise pour ajouter une passkey.' });
+  app.post<{ Body: { response: any; nom?: string; invitation?: string } }>('/api/auth/register/verify', async (req, reply) => {
+    const who = registrant(req, req.body.invitation);
+    if (!who) return reply.code(401).send({ error: 'Connexion requise pour ajouter une passkey.' });
     const expectedChallenge = takeChallenge(req);
     if (!expectedChallenge) return reply.code(400).send({ error: 'Demande expirée, recommencez.' });
     let verification;
@@ -121,15 +213,25 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     }
     if (!verification.verified || !verification.registrationInfo) return reply.code(400).send({ error: 'Passkey refusée.' });
     const { credential } = verification.registrationInfo;
-    db.prepare('INSERT INTO credential (id, public_key, counter, transports, nom) VALUES (?, ?, ?, ?, ?)').run(
-      credential.id,
-      Buffer.from(credential.publicKey),
-      credential.counter,
-      JSON.stringify(credential.transports ?? []),
-      req.body.nom?.trim() || 'Passkey',
-    );
-    const recoveryCodes = first ? newRecoveryCodes(db) : undefined;
-    if (first) startSession(db, reply, config);
+    // Revérifié après l'attente WebAuthn : une invitation ne sert qu'une fois, la première passkey aussi.
+    const now = registrant(req, req.body.invitation);
+    if (!now || now.kind !== who.kind) return reply.code(409).send({ error: 'Demande dépassée, recommencez.' });
+    const utilisateurId = db.transaction(() => {
+      const id = who.kind === 'self' ? who.me.id : createUtilisateur(db, who.kind === 'invitation' ? who.inv.personne_id : null);
+      if (who.kind === 'invitation') db.prepare("UPDATE invitation SET used_at = datetime('now') WHERE id = ?").run(who.inv.id);
+      db.prepare('INSERT INTO credential (id, public_key, counter, transports, nom, utilisateur_id) VALUES (?, ?, ?, ?, ?, ?)').run(
+        credential.id,
+        Buffer.from(credential.publicKey),
+        credential.counter,
+        JSON.stringify(credential.transports ?? []),
+        req.body.nom?.trim() || 'Passkey',
+        id,
+      );
+      return id;
+    })();
+    const fresh = who.kind !== 'self';
+    const recoveryCodes = fresh ? newRecoveryCodes(db, utilisateurId) : undefined;
+    if (fresh) startSession(db, reply, config, utilisateurId);
     return { ok: true, recoveryCodes };
   });
 
@@ -142,10 +244,10 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
   app.post<{ Body: { response: any } }>('/api/auth/login/verify', async (req, reply) => {
     const expectedChallenge = takeChallenge(req);
     if (!expectedChallenge) return reply.code(400).send({ error: 'Demande expirée, recommencez.' });
-    const cred = db.prepare('SELECT id, public_key, counter, transports FROM credential WHERE id = ?').get(req.body.response?.id) as
-      | { id: string; public_key: Buffer; counter: number; transports: string | null }
+    const cred = db.prepare('SELECT id, public_key, counter, transports, utilisateur_id FROM credential WHERE id = ?').get(req.body.response?.id) as
+      | { id: string; public_key: Buffer; counter: number; transports: string | null; utilisateur_id: number | null }
       | undefined;
-    if (!cred) return reply.code(401).send({ error: 'Passkey inconnue.' });
+    if (!cred || cred.utilisateur_id == null) return reply.code(401).send({ error: 'Passkey inconnue.' });
     try {
       const v = await verifyAuthenticationResponse({
         response: req.body.response,
@@ -165,15 +267,22 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     } catch (e) {
       return reply.code(401).send({ error: (e as Error).message });
     }
-    startSession(db, reply, config);
+    startSession(db, reply, config, cred.utilisateur_id);
     return { ok: true };
   });
 
   app.post<{ Body: { code: string } }>('/api/auth/recovery', async (req, reply) => {
     const hash = sha256(normalizeCode(String(req.body?.code ?? '')));
-    const res = db.prepare("UPDATE recovery_code SET used_at = datetime('now') WHERE hash = ? AND used_at IS NULL").run(hash);
-    if (res.changes !== 1) return reply.code(401).send({ error: 'Code de récupération invalide ou déjà utilisé.' });
-    startSession(db, reply, config);
+    const row = db.prepare('SELECT id, utilisateur_id FROM recovery_code WHERE hash = ? AND used_at IS NULL').get(hash) as
+      | { id: number; utilisateur_id: number | null }
+      | undefined;
+    if (!row) return reply.code(401).send({ error: 'Code de récupération invalide ou déjà utilisé.' });
+    db.prepare("UPDATE recovery_code SET used_at = datetime('now') WHERE id = ?").run(row.id);
+    // Code sans utilisateur (installation antérieure au multi-utilisateur) : il revient au gestionnaire.
+    const utilisateurId =
+      row.utilisateur_id ??
+      ((db.prepare('SELECT id FROM utilisateur WHERE gestion = 1 ORDER BY id LIMIT 1').pluck().get() as number | undefined) ?? createUtilisateur(db, null));
+    startSession(db, reply, config, utilisateurId);
     return { ok: true };
   });
 
@@ -184,22 +293,27 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     return { ok: true };
   });
 
-  // Gestion des passkeys et codes (connecté).
-  app.get('/api/auth/credentials', { preHandler: requireAuth(db) }, async () => ({
-    credentials: db.prepare('SELECT id, nom, created_at FROM credential ORDER BY created_at').all(),
-    recoveryCodesLeft: db.prepare('SELECT COUNT(*) FROM recovery_code WHERE used_at IS NULL').pluck().get(),
+  // Gestion de ses propres passkeys et codes (connecté).
+  app.get('/api/auth/credentials', { preHandler: requireAuth(db) }, async (req) => ({
+    credentials: db.prepare('SELECT id, nom, created_at FROM credential WHERE utilisateur_id = ? ORDER BY created_at').all(req.utilisateur!.id),
+    recoveryCodesLeft: db.prepare('SELECT COUNT(*) FROM recovery_code WHERE used_at IS NULL AND utilisateur_id = ?').pluck().get(req.utilisateur!.id),
   }));
   app.delete<{ Params: { id: string } }>('/api/auth/credentials/:id', { preHandler: requireAuth(db) }, async (req, reply) => {
-    if ((db.prepare('SELECT COUNT(*) FROM credential').pluck().get() as number) <= 1)
-      return reply.code(400).send({ error: 'Impossible de supprimer la dernière passkey.' });
-    db.prepare('DELETE FROM credential WHERE id = ?').run(req.params.id);
+    const uid = req.utilisateur!.id;
+    if ((db.prepare('SELECT COUNT(*) FROM credential WHERE utilisateur_id = ?').pluck().get(uid) as number) <= 1)
+      return reply.code(400).send({ error: 'Impossible de supprimer votre dernière passkey.' });
+    db.prepare('DELETE FROM credential WHERE id = ? AND utilisateur_id = ?').run(req.params.id, uid);
     return { ok: true };
   });
-  app.post('/api/auth/recovery-codes', { preHandler: requireAuth(db) }, async () => ({ recoveryCodes: newRecoveryCodes(db) }));
+  app.post('/api/auth/recovery-codes', { preHandler: requireAuth(db) }, async (req) => ({ recoveryCodes: newRecoveryCodes(db, req.utilisateur!.id) }));
 }
 
+/** Exige une session ; l'utilisateur connecté est alors disponible dans `req.utilisateur`. */
 export function requireAuth(db: DB) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!isAuthenticated(db, req)) return reply.code(401).send({ error: 'Authentification requise.' });
+    const u = currentUser(db, req);
+    if (!u) return reply.code(401).send({ error: 'Authentification requise.' });
+    req.utilisateur = u;
+    poserAcces(db, u.personne_id);
   };
 }
