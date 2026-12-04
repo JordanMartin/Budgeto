@@ -4,7 +4,7 @@ import type { Config } from './config.js';
 import { ImportError } from './domain/importer.js';
 import { acces } from './acces.js';
 import {
-  CHEMIN_RETOUR, checkPrivateKey, comptesConnexion, completeAuthorization, ebApplication, EbClient, EnableBankingError, getApplication, getConnexion, listAspsps,
+  CHEMIN_RETOUR, checkPrivateKey, comptesConnexion, completeAuthorization, completerComptes, estCarte, setCarteLiee, ebApplication, EbClient, EnableBankingError, getApplication, getConnexion, listAspsps,
   listConnexions, previewConnexion, removeAllConnexions, removeConnexion, saveEbApplication, setCompteIgnore, startAuthorization, syncConnexion, type Connexion, type Fetcher,
 } from './domain/enablebanking.js';
 
@@ -42,20 +42,33 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
       id: c.id, banque: c.banque, pays: c.pays, psu_type: c.psu_type, etat: c.etat, valide_jusqu_au: c.valide_jusqu_au,
       derniere_synchro: c.derniere_synchro, derniere_erreur: c.derniere_erreur, nbComptes: c.comptes.length - c.comptes_ignores.length,
       /** Comptes ni rattachés à un compte de Budgeto, ni ignorés : à configurer avant de synchroniser. */
-      nbAConfigurer: comptes.filter((a) => !a.accountId && !a.ignore).length,
+      nbAConfigurer: comptes.filter((a) => !a.accountId && !a.cardId && !a.ignore).length,
     };
     if (!gestion(req)) return base;
     const nomDe = db.prepare('SELECT nom FROM account WHERE id = ?').pluck();
+    const carteNom = db.prepare('SELECT nom FROM card WHERE id = ?').pluck();
     return {
       ...base,
-      // Le nom d'un compte rattaché n'est donné qu'à qui le voit.
-      comptes: comptes.map((a) => ({ ...a, compteNom: a.accountId && acces(a.accountId) >= 1 ? (nomDe.get(a.accountId) as string) : null })),
+      // Le nom d'un compte rattaché (ou d'une carte et de son compte) n'est donné qu'à qui le voit.
+      comptes: comptes.map((a) => {
+        const compte = a.accountId ?? a.carteCompteId;
+        const voit = !!compte && acces(compte) >= 1;
+        return {
+          ...a,
+          compteNom: voit ? (nomDe.get(compte) as string) : null,
+          carteNom: a.cardId && voit ? (carteNom.get(a.cardId) as string) : null,
+        };
+      }),
       comptes_ignores: c.comptes_ignores,
     };
   };
 
   app.get('/api/enablebanking', async (req) => {
     const a = ebApplication(db);
+    // Connexions d'avant la reconnaissance des cartes : on demande une fois à la banque lesquels de leurs
+    // comptes sont des cartes (sans bloquer l'écran si la banque ne répond pas).
+    if (a && gestion(req))
+      for (const c of listConnexions(db)) await completerComptes(db, new EbClient(a, fetcher, psu(req)), c).catch(() => undefined);
     return {
       configure: !!a,
       source: a?.source ?? null,
@@ -161,6 +174,44 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
     return { ok: true };
   });
 
+  /**
+   * Carte de Budgeto d'un compte carte de la banque : une carte existante (`cardId`), une nouvelle carte
+   * sur un compte (`nouvelle`), ou aucune (`cardId: null`, la carte redevient à configurer).
+   */
+  app.put<{ Params: { id: string }; Body: { numero?: string; cardId?: number | null; nouvelle?: { account_id?: number; nom?: string; porteur_id?: number | null; mode?: string } } }>(
+    '/api/enablebanking/connexions/:id/cartes',
+    async (req, reply) => {
+      if (refuseHorsGestion(req, reply)) return;
+      const c = getConnexion(db, Number(req.params.id));
+      const numero = String(req.body?.numero ?? '');
+      const ref = c?.comptes.find((x) => x.numero === numero);
+      if (!c || !ref) return reply.code(404).send({ error: 'Compte de la connexion introuvable.' });
+      const carte = estCarte(ref);
+      if (!carte) return reply.code(400).send({ error: 'Ce compte n’est pas une carte.' });
+      const n = req.body?.nouvelle;
+      if (n) {
+        const accountId = Number(n.account_id);
+        if (!accountId || acces(accountId) < 2) return reply.code(400).send({ error: 'Choisissez le compte débité par la carte.' });
+        if (n.porteur_id != null && !db.prepare('SELECT 1 FROM personne WHERE id = ?').get(n.porteur_id))
+          return reply.code(400).send({ error: 'Porteur inconnu.' });
+        const last4 = carte.last4 ?? '';
+        const existe = db.prepare('SELECT id FROM card WHERE numero_masque = ?').pluck().get(numero) as number | undefined;
+        const cardId = existe ?? Number(db.prepare('INSERT INTO card (account_id, last4, numero_masque, nom, libelle_compte, porteur_id) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(accountId, last4, numero, String(n.nom || '').trim() || `Carte … ${last4 || ref.nom}`, ref.nom, n.porteur_id ?? null).lastInsertRowid);
+        if (!existe)
+          db.prepare('INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(cardId, n.mode === 'immediate' ? 'immediate' : 'deferred', '1900-01-01');
+        setCarteLiee(db, c.id, numero, cardId);
+        return { ok: true, cardId };
+      }
+      const cardId = req.body?.cardId == null ? null : Number(req.body.cardId);
+      if (cardId != null) {
+        const acc = db.prepare('SELECT account_id FROM card WHERE id = ?').pluck().get(cardId) as number | undefined;
+        if (acc == null || acces(acc) < 2) return reply.code(404).send({ error: 'Carte introuvable.' });
+      }
+      setCarteLiee(db, c.id, numero, cardId);
+      return { ok: true, cardId };
+    },
+  );
   app.post<{ Params: { id: string }; Querystring: { cache?: string } }>('/api/enablebanking/connexions/:id/preview', async (req, reply) => {
     try {
       return await previewConnexion(db, client(req), Number(req.params.id), { fresh: !['1', 'true'].includes(String(req.query.cache)) });
