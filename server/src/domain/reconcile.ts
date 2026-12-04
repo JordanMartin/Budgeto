@@ -1,7 +1,7 @@
 import type { DB } from '../db.js';
 import { addDays } from './queries.js';
 import { matchRecurring } from './recurring.js';
-import { matchSettlements, pairTransfers, settlementLast4, type CardOp } from './matching.js';
+import { matchSettlements, pairTransfers, type CardOp } from './matching.js';
 import { personneOf, titulairesByAccount } from './personnes.js';
 
 interface TxRow {
@@ -11,6 +11,8 @@ interface TxRow {
   date_op: string;
   montant: number;
   libelle_brut: string;
+  nature_op: string | null;
+  carte_reglee: string | null;
   type_manuel: number;
 }
 
@@ -28,7 +30,7 @@ export function reconcile(db: DB): void {
       UPDATE "transaction" SET type = 'normal', sous_type = NULL WHERE type_manuel = 0;
       UPDATE "transaction" SET contrepartie_id = NULL WHERE contrepartie_id IS NOT NULL;`);
 
-    const all = db.prepare('SELECT id, account_id, card_id, date_op, montant, libelle_brut, type_manuel FROM "transaction"').all() as TxRow[];
+    const all = db.prepare('SELECT id, account_id, card_id, date_op, montant, libelle_brut, nature_op, carte_reglee, type_manuel FROM "transaction"').all() as TxRow[];
     const setTypeStmt = db.prepare('UPDATE "transaction" SET type = ?, sous_type = ? WHERE id = ? AND type_manuel = 0');
     const setType = (type: string, sousType: string | null, id: number) => setTypeStmt.run(type, sousType, id);
     // Compte d'où vient l'argent d'un virement reçu : sert à rattacher l'opération à une personne.
@@ -37,7 +39,7 @@ export function reconcile(db: DB): void {
     const contrepartie = new Map<number, number>();
 
     // 1. Intérêts des livrets : revenu d'épargne.
-    for (const t of all) if (!t.card_id && /INTER\.?\s*BRUTS/i.test(t.libelle_brut)) setType('normal', 'interet', t.id);
+    for (const t of all) if (!t.card_id && t.nature_op === 'interet') setType('normal', 'interet', t.id);
 
     // 2. Règlements carte.
     // Les cartes en service passent avant les cartes expirées : une carte renouvelée garde souvent
@@ -58,7 +60,8 @@ export function reconcile(db: DB): void {
     const neutral = new Set<number>();
     for (const t of all) {
       if (t.card_id) continue;
-      const last4 = settlementLast4(t.libelle_brut);
+      // Carte réglée : fournie par l'importeur, ou motif de libellé configuré sur la carte.
+      const last4 = t.carte_reglee;
       const card =
         cards.find((c) => c.motif_reglement && t.libelle_brut.toUpperCase().includes(c.motif_reglement.toUpperCase())) ??
         (last4
@@ -114,7 +117,7 @@ export function reconcile(db: DB): void {
     // 4. Appariement automatique entre comptes suivis (hors opérations carte).
     const candidates = all
       .filter((t) => !t.card_id && !neutral.has(t.id) && t.type_manuel === 0)
-      .map((t) => ({ id: t.id, accountId: t.account_id, dateOp: t.date_op, montant: t.montant, libelle: t.libelle_brut }));
+      .map((t) => ({ id: t.id, accountId: t.account_id, dateOp: t.date_op, montant: t.montant, libelle: t.libelle_brut, nature: t.nature_op }));
     const insertLink = db.prepare('INSERT INTO transfer_link (tx_out_id, tx_in_id, external_account_id, confirme) VALUES (?, ?, ?, 0)');
     for (const p of pairTransfers(candidates).pairs) {
       insertLink.run(p.outId, p.inId, null);

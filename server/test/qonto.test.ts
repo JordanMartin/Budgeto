@@ -57,6 +57,9 @@ describe('conversion des opérations Qonto', () => {
       ['2026-12-03', -900, 'FRAIS Qonto'],
     ]);
     expect(rows[1]).toMatchObject({ libelleSuggere: 'Carrefour Market', categorie: 'Courses', dateAchat: '2026-11-30', numero: IBAN, libelleCompte: 'Compte principal', idExterne: 'qonto:t2', isCard: false });
+    // Nature d'après le type d'opération Qonto, pas d'après le libellé.
+    expect(rows.map((r) => r.nature)).toEqual(['virement', 'carte', 'prelevement', 'frais']);
+    expect(rows.every((r) => r.carteReglee === null)).toBe(true);
     expect(rows[2].categorie).toBe('Utility');
     expect(rows[3].categorie).toBeNull();
     // Le solde n'est gardé que sur la dernière opération de la journée.
