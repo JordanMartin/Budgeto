@@ -245,6 +245,8 @@ export interface TransactionRow {
   personIndex?: number;
   /** Opération marquée « à vérifier ». */
   flagged?: boolean;
+  /** Transfert compté comme revenu ou dépense : son autre côté sort du périmètre regardé (affiché comme une opération). */
+  counted?: boolean;
 }
 const TYPE_AVATAR: Partial<Record<TxType, LucideIcon>> = { transfert_interne: ArrowLeftRight, reglement_carte: CreditCard };
 function TxAvatar({ row }: { row: TransactionRow }) {
@@ -304,7 +306,7 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
         </thead>
         <tbody>
           {rows.map((r) => {
-            const neutral = !!NEUTRAL_TYPES[r.type];
+            const neutral = !!NEUTRAL_TYPES[r.type] && !r.counted;
             const budgetDate = r.purchaseDate || r.date;
             const cell: Record<string, ReactNode> = {
               date: (
