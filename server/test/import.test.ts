@@ -4,6 +4,7 @@ import { accounts360, anomalies, listTransactions } from '../src/domain/queries.
 import { reconcile } from '../src/domain/reconcile.js';
 import { buildDiagnostic, maskLabel } from '../src/domain/diagnostic.js';
 import { pairTransfers } from '../src/domain/matching.js';
+import { natureBourso } from '../src/domain/csv.js';
 import { createAccount, createCard, csvBrut, csvLivret, memoryDb, type Line } from './helpers.js';
 
 const PERSO = '00040000001';
@@ -318,7 +319,7 @@ describe('contrôle des soldes', () => {
   });
 
   describe('appariement des virements (cas réels du 2026-12-02)', () => {
-    const t = (id: number, accountId: number, dateOp: string, montant: number, libelle: string) => ({ id, accountId, dateOp, montant, libelle });
+    const t = (id: number, accountId: number, dateOp: string, montant: number, libelle: string) => ({ id, accountId, dateOp, montant, libelle, nature: natureBourso(libelle) });
     it('ignore un prélèvement du même montant', () => {
       const r = pairTransfers([
         t(1, 1, '2026-05-15', -10000, 'VIR Regularisation du compte BoursoBank'),
