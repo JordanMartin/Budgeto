@@ -30,6 +30,8 @@ interface QontoStatus {
   source: 'env' | 'config' | null;
   login: string | null;
   derniereSynchro: string | null;
+  /** IBAN des comptes Qonto laissés de côté par la synchronisation. */
+  ignores?: string[];
 }
 const n = (x: number) => x.toLocaleString('fr-FR');
 
@@ -164,7 +166,18 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
               <Alert key={e.f + e.line} tone="danger" title={`${e.f}, ligne ${e.line} ignorée`}>{e.message}</Alert>
             ))}
             {preview.comptesInconnus.map((c) => (
-              <Alert key={c.numero} tone="info" title={`Nouveau compte détecté : ${c.libelleCompte}`}>
+              <Alert
+                key={c.numero}
+                tone="info"
+                title={`Nouveau compte détecté : ${c.libelleCompte}`}
+                action={mode === 'qonto' ? (
+                  <Button size="sm" variant="quiet" onClick={async () => {
+                    await api('/api/qonto/ignores', { body: { iban: c.numero } });
+                    qonto.reload();
+                    analyse([], 'qonto');
+                  }}>Ne pas synchroniser ce compte</Button>
+                ) : undefined}
+              >
                 N° <span className="raw">{c.numero}</span> ({c.fichier.startsWith(c.institution) ? c.fichier : `${c.institution}, ${c.fichier}`}). Configurez-le avant d’importer.
               </Alert>
             ))}
@@ -419,6 +432,19 @@ function QontoPanel({ status, reload, busy, onSync }: { status: QontoStatus | nu
           )}
           <Button variant="primary" icon="refresh" onClick={onSync} disabled={busy}>Synchroniser</Button>
         </div>
+        {status.ignores?.length ? (
+          <div className="stack" style={{ gap: 6, marginTop: 'var(--space-3)' }}>
+            <span className="bd-field-label">Comptes Qonto non synchronisés</span>
+            {status.ignores.map((iban) => (
+              <div key={iban} className="row config-line" style={{ justifyContent: 'space-between' }}>
+                <span className="raw">{iban}</span>
+                <Button size="sm" variant="quiet" onClick={async () => (await api(`/api/qonto/ignores/${encodeURIComponent(iban)}`, { method: 'DELETE' }), reload())}>
+                  Synchroniser à nouveau
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </Panel>
     );
 
