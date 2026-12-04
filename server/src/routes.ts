@@ -16,6 +16,10 @@ import {
 } from './domain/recurring.js';
 import { monthBalance } from './domain/balance.js';
 import {
+  createProjet, deleteProjet, etatProjet, financer, getProjet, listProjets, pilotageAnnee, pilotageMois, setObjectifEpargne, setSeuilAchatPonctuel,
+  updateProjet, validateProjet, type Financement, type ProjetInput,
+} from './domain/pilotage.js';
+import {
   accountPositions, createInstrument, deleteInstrument, deletePosition, listInstruments, placementsOverview, PlacementError, priceHistory, setCash, setPosition, stopTracking,
   setPrice, updateInstrument,
 } from './domain/placements.js';
@@ -653,6 +657,82 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
     return monthBalance(db, mois, undefined, moiDe(req) || undefined);
+  });
+  // ---------------------------------------------------------------- Pilotage (pots, projets, année)
+  const moisOk = (m: unknown): m is string => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m);
+  app.get<{ Querystring: { mois?: string } }>('/api/budget/pilotage', async (req, reply) => {
+    const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
+    if (!moisOk(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
+    return pilotageMois(db, mois, undefined, moiDe(req) || undefined);
+  });
+  app.get<{ Querystring: { annee?: string } }>('/api/budget/annee', async (req, reply) => {
+    const annee = Number(req.query.annee ?? new Date().getFullYear());
+    if (!Number.isInteger(annee) || annee < 2000 || annee > 2100) return reply.code(400).send({ error: 'Année invalide.' });
+    return pilotageAnnee(db, annee, undefined, moiDe(req) || undefined);
+  });
+  app.put<{ Body: { mois_debut?: string; montant?: number | string } }>('/api/budget/epargne', async (req, reply) => {
+    const montant = typeof req.body?.montant === 'number' ? req.body.montant : cents(req.body?.montant);
+    if (!moisOk(req.body?.mois_debut) || montant == null || montant < 0) return reply.code(400).send({ error: 'Mois de début et montant obligatoires.' });
+    setObjectifEpargne(db, req.body.mois_debut, montant, moiDe(req));
+    return { ok: true };
+  });
+  app.put<{ Body: { seuil?: number | string } }>('/api/budget/reglages', async (req, reply) => {
+    const seuil = typeof req.body?.seuil === 'number' ? req.body.seuil : cents(req.body?.seuil);
+    if (seuil == null || seuil < 100) return reply.code(400).send({ error: 'Seuil d’achat ponctuel : 1 € au moins.' });
+    setSeuilAchatPonctuel(db, seuil);
+    return { ok: true };
+  });
+  const projetBody = (b: Record<string, any>): ProjetInput => {
+    const v: ProjetInput = {};
+    if ('nom' in b) v.nom = String(b.nom ?? '');
+    if ('icone' in b) v.icone = b.icone ? String(b.icone) : null;
+    for (const k of ['montant', 'part'] as const) if (k in b) v[k] = typeof b[k] === 'number' ? Math.round(b[k]) : cents(b[k]);
+    if ('mois_debut' in b) v.mois_debut = b.mois_debut ? String(b.mois_debut) : undefined;
+    for (const k of ['mois_cible', 'cloture'] as const) if (k in b) v[k] = b[k] ? String(b[k]) : null;
+    return v;
+  };
+  const projetDeLaVue = (req: any, reply: any) => {
+    const p = getProjet(db, Number(req.params.id));
+    if (!p || p.personne_id !== moiDe(req)) {
+      reply.code(404).send({ error: 'Projet introuvable.' });
+      return null;
+    }
+    return p;
+  };
+  app.get<{ Querystring: { mois?: string } }>('/api/projets', async (req, reply) => {
+    const mois = req.query.mois ?? new Date().toISOString().slice(0, 7);
+    if (!moisOk(mois)) return reply.code(400).send({ error: 'Mois invalide (AAAA-MM).' });
+    return listProjets(db, moiDe(req)).map((p) => etatProjet(db, p, mois));
+  });
+  app.post<{ Body: Record<string, any> }>('/api/projets', async (req, reply) => {
+    const v = projetBody(req.body ?? {});
+    const err = validateProjet(v);
+    if (err) return reply.code(400).send({ error: err });
+    return { id: createProjet(db, v, moiDe(req)) };
+  });
+  app.patch<{ Params: { id: string }; Body: Record<string, any> }>('/api/projets/:id', async (req, reply) => {
+    const p = projetDeLaVue(req, reply);
+    if (!p) return;
+    const v = projetBody(req.body ?? {});
+    const err = validateProjet({ ...p, ...v }, true);
+    if (err) return reply.code(400).send({ error: err });
+    updateProjet(db, p.id, v);
+    return { ok: true };
+  });
+  app.delete<{ Params: { id: string } }>('/api/projets/:id', async (req, reply) => {
+    const p = projetDeLaVue(req, reply);
+    if (!p) return;
+    deleteProjet(db, p.id);
+    return { ok: true };
+  });
+  app.post<{ Params: { id: string }; Body: { choix?: Financement | null; projet_id?: number; mois?: number } }>('/api/transactions/:id/financement', async (req, reply) => {
+    const id = Number(req.params.id);
+    if (refuseOperation(reply, id)) return;
+    const choix = req.body?.choix ?? null;
+    if (choix != null && !['projet', 'etale', 'epargne', 'mois'].includes(choix)) return reply.code(400).send({ error: 'Choix inconnu.' });
+    const err = financer(db, id, choix, { projetId: req.body?.projet_id, mois: req.body?.mois, personne: moiDe(req) });
+    if (err) return reply.code(400).send({ error: err });
+    return { ok: true };
   });
   app.post<{ Body: Record<string, any> }>('/api/recurring', async (req, reply) => {
     let v: RecurringInput;
