@@ -141,6 +141,13 @@ describe('pilotage de l’année', () => {
     expect(alim.mois[10]).toMatchObject({ budget: 50000, depense: 40000, reel: true });
     expect(alim.mois[11].reel).toBe(false);
   });
+
+  it('compte un achat ponctuel encore à traiter dans les achats, pas dans le courant', () => {
+    const { db } = setup();
+    const nov = pilotageAnnee(db, 2026, REF).mois[10];
+    expect(nov).toMatchObject({ courant: 46000, achats: 44900 });
+    expect(pilotageAnnee(db, 2026, REF).total.nbAchats).toBe(1);
+  });
 });
 
 describe('API du pilotage', () => {

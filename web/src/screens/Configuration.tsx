@@ -457,7 +457,7 @@ function SeuilAchatPonctuel() {
   return (
     <Panel title="Achats ponctuels" icon="layers">
       <div className="row" style={{ alignItems: 'flex-end' }}>
-        <Field label="Seuil" amount inputMode="decimal" value={courant} onChange={(e) => (setValeur(e.target.value), setEtat(null))} hint="Par défaut 200 €" />
+        <Field label="Seuil (par défaut 200 €)" amount inputMode="decimal" value={courant} onChange={(e) => (setValeur(e.target.value), setEtat(null))} />
         <Button onClick={save} disabled={valeur == null}>
           Enregistrer
         </Button>

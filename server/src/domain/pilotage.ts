@@ -425,7 +425,7 @@ export type PilotageMois = ReturnType<typeof pilotageMois>;
  * L'année mois par mois, avec les mêmes pots : réel pour les mois passés (et le mois en cours), prévu ensuite.
  * - fixes : charges fixes payées (prévues pour les mois à venir) ;
  * - courant : les autres dépenses, hors achats ponctuels financés ;
- * - achats : achats ponctuels payés par un projet ou par l'épargne (pour les mois à venir : projets dont c'est la date visée) ;
+ * - achats : achats ponctuels payés par un projet ou par l'épargne, ou encore à traiter (pour les mois à venir : projets dont c'est la date visée) ;
  * - mis de côté : revenus − tout le reste (épargne et parts des projets).
  */
 export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number) {
@@ -434,6 +434,7 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
   const refMois = ref.slice(0, 7);
   const moisListe = monthsBetween(`${annee}-01`, `${annee}-12`);
   const projets = listProjets(db, personne);
+  let nbEnAttente = 0;
 
   const mois = moisListe.map((m) => {
     const prevu = m > refMois;
@@ -447,7 +448,10 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
     const s = stats(db, { from: m, to: m, personnes: moi != null ? [moi] : undefined }).total;
     const charges = recurringOverview(db, m, ref, 'debit');
     const fixes = charges.charges.filter((c) => c.enCours && c.echeance).reduce((t, c) => t + partDe(c.echeance!.paye ?? 0, c.repartition, nom), 0);
-    const achats = financesDuMois(db, `${m}-01`, monthEnd(m), personne).total;
+    // Achats ponctuels financés, et ceux qui attendent encore un choix (gardés dans le mois : courant).
+    const enAttente = achatsPonctuels(db, m, personne);
+    const achats = financesDuMois(db, `${m}-01`, monthEnd(m), personne).total + enAttente.reduce((t, a) => t + a.montant, 0);
+    nbEnAttente += enAttente.length;
     const courant = Math.max(0, s.depenses - fixes - achats);
     return { mois: m, prevu, revenus: s.revenus, fixes, courant, achats, net: s.revenus - s.depenses };
   });
@@ -495,7 +499,7 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
           )
           .pluck()
           .get(...[`${annee}-01-01`, `${annee}-12-31`, ...(personne ? [personne] : [])]) as number
-      ),
+      ) + nbEnAttente,
       moisReels: mois.filter((m) => !m.prevu).length,
     },
     projets: timeline,

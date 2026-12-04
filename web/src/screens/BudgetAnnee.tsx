@@ -38,7 +38,7 @@ export function BudgetAnnee({ annee }: { annee: number }) {
       <div className="stats">
         <Stat label={`Revenus ${annee}`} icon="income" value={<span className="bd-amount bd-amount-lg is-credit">{euros(t.revenus)}</span>} hint={prevus.length ? `dont ${euros(prevus.reduce((s, m) => s + m.revenus, 0))} prévus` : `sur ${t.moisReels} mois`} />
         <Stat label="Dépenses courantes" icon="spend" value={<span className="bd-amount bd-amount-lg">{euros(t.fixes + t.courant)}</span>} hint={`${euros(t.fixes)} de charges fixes`} />
-        <Stat label="Achats ponctuels" icon="layers" value={<span className="bd-amount bd-amount-lg">{euros(t.achats)}</span>} hint={t.nbAchats ? `${t.nbAchats} ${t.nbAchats > 1 ? 'achats financés' : 'achat financé'}` : 'aucun achat financé'} />
+        <Stat label="Achats ponctuels" icon="layers" value={<span className="bd-amount bd-amount-lg">{euros(t.achats)}</span>} hint={t.nbAchats ? `${t.nbAchats} ${t.nbAchats > 1 ? 'achats cette année' : 'achat cette année'}` : 'aucun achat cette année'} />
         <Stat
           label="Mis de côté"
           icon="budget"
@@ -55,7 +55,7 @@ export function BudgetAnnee({ annee }: { annee: number }) {
         <Panel title="Projets dans le temps" icon="recurring" subtitle="La barre se remplit chaque mois, le rond marque l’achat">
           {d.projets.length ? <Gantt annee={annee} projets={d.projets} /> : <p className="caption pil-empty">Aucun projet sur cette année. Créez-en depuis la vue Mois.</p>}
         </Panel>
-        <Panel title={`Où sont allés les ${euros(t.revenus)}`} icon="transfer" subtitle={prevus.length ? `${moisCourt(prevus[0].mois)} à déc. prévus` : undefined}>
+        <Panel title={`Où sont allés les ${euros(t.revenus)}`} icon="transfer" subtitle={prevus.length ? (prevus.length === 1 ? `${moisCourt(prevus[0].mois)} prévu, le reste réel` : `${moisCourt(prevus[0].mois)} à déc. prévus, le reste réel`) : undefined}>
           {t.revenus > 0 ? (
             <Flux
               label="Répartition des revenus de l'année"
@@ -109,7 +109,9 @@ function Colonnes({ mois }: { mois: PilotageAnnee['mois'] }) {
   const bw = Math.min(56, cw * 0.56);
   const ticks: number[] = [];
   for (let v = 0; v <= max; v += pas) ticks.push(v);
-  const ligne = mois.map((m, k) => `${k ? 'L' : 'M'}${L + k * cw + cw / 2} ${y(m.revenus)}`).join(' ');
+  // Le trait des revenus commence au premier mois qui a des données.
+  const debut = Math.max(0, mois.findIndex((m) => m.prevu || m.revenus || m.fixes || m.courant || m.achats));
+  const ligne = mois.slice(debut).map((m, k) => `${k ? 'L' : 'M'}${L + (k + debut) * cw + cw / 2} ${y(m.revenus)}`).join(' ');
   // Mois marquants : le plus gros achat ponctuel de l'année, s'il y en a.
   const top1 = [...mois].sort((a, b) => b.achats - a.achats)[0];
   return (
@@ -158,7 +160,7 @@ function Colonnes({ mois }: { mois: PilotageAnnee['mois'] }) {
             );
           })}
           <path d={ligne} className="cols-rev" />
-          {mois.map((m, k) => (
+          {mois.map((m, k) => k < debut ? null : (
             <circle key={m.mois} cx={L + k * cw + cw / 2} cy={y(m.revenus)} r={3.5} className={'cols-rev-pt' + (m.prevu ? ' is-prevu' : '')} />
           ))}
         </svg>
