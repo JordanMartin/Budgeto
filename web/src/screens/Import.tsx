@@ -208,11 +208,6 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
           <h1 className="page-title">Import</h1>
           <p className="page-sub">Synchronisez vos banques ou déposez un fichier. Rien n’est enregistré avant validation.</p>
         </div>
-        {gestion ? (
-          <div className="page-head-actions">
-            <Button icon="plus" onClick={() => setAdding(true)}>Ajouter une source</Button>
-          </div>
-        ) : null}
       </header>
 
       <section className="sources" aria-label="Sources d’import">
@@ -243,7 +238,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
               key={c.id}
               icon="landmark"
               title={c.banque}
-              via={`Connexion bancaire · ${c.nbComptes} compte${c.nbComptes > 1 ? 's' : ''}`}
+              via={`Enable Banking · ${c.nbComptes} compte${c.nbComptes > 1 ? 's' : ''}`}
               etat={
                 expiree
                   ? { tone: 'danger', label: 'Accès expiré' }
