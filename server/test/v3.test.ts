@@ -204,11 +204,12 @@ describe('rapprochement des charges fixes', () => {
     const o = recurringOverview(db, '2026-11', '2026-11-30');
     const p = Object.fromEntries(o.personnes.map((x) => [x.personne ?? 'non réparti', x]));
     // Novembre : EDF payé 95 €, Netflix 13,99 €, box 39,99 € ; pas d'échéance d'assurance.
-    expect(p.Alex.mois).toBe(4750 + 1399);
+    // La box, sans répartition, va au titulaire unique du compte (Alex).
+    expect(p.Alex.mois).toBe(4750 + 1399 + 3999);
     expect(p.Sam.mois).toBe(4750);
-    expect(p['non réparti'].mois).toBe(3999);
+    expect(p['non réparti']).toBeUndefined();
     // Moyenne mensuelle : EDF 80 € attendu, Netflix 13,99 €, assurance 40 €/mois, box 39,99 €.
-    expect(p.Alex.mensuel).toBe(4000 + 1399 + 2800);
+    expect(p.Alex.mensuel).toBe(4000 + 1399 + 2800 + 3999);
     expect(p.Sam.mensuel).toBe(4000 + 1200);
     expect(o.total).toMatchObject({ attendu: 9500 + 1399 + 3999, paye: 9500 + 1399 + 3999, aVenir: 0, alertes: 1 });
   });

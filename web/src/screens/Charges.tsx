@@ -43,6 +43,9 @@ interface Charge {
   mois_fin: string | null;
   actif: boolean;
   repartition: Record<string, number> | null;
+  /** Répartition retenue dans les calculs : celle choisie, sinon le titulaire unique du compte. */
+  repartitionEffective?: Record<string, number> | null;
+  repartitionParDefaut?: boolean;
   note: string | null;
   jourEffectif: number;
   moisDebutEffectif: string;
@@ -183,9 +186,11 @@ const euros = (cents: number | null) =>
   cents == null ? '' : (cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2, useGrouping: false });
 const pct = (n: number) => `${String(Math.round(n * 100) / 100).replace('.', ',')} %`;
 
-/** « Alex 70 % · Sam 30 % », ou « Non répartie ». */
-function repartitionLabel(r: Record<string, number> | null) {
+/** « Alex 70 % · Sam 30 % », « Alex (titulaire du compte) », ou « Non répartie ». */
+function repartitionLabel(c: Pick<Charge, 'repartition' | 'repartitionEffective' | 'repartitionParDefaut'>) {
+  const r = c.repartitionEffective ?? c.repartition;
   if (!r) return 'Non répartie';
+  if (c.repartitionParDefaut) return `${Object.keys(r)[0]} (titulaire du compte)`;
   const e = Object.entries(r);
   if (e.length === 1) return e[0][0];
   return e.map(([p, v]) => `${p} ${pct(v)}`).join(' · ');
@@ -458,7 +463,7 @@ export const ChargesSection = forwardRef<
                             <span className="caption"> {e.ecart > 0 ? '+' : '−'}{formatCents(Math.abs(e.ecart))}</span>
                           ) : null}
                         </td>
-                        <td className="caption">{repartitionLabel(c.repartition)}</td>
+                        <td className="caption">{repartitionLabel(c)}</td>
                         <td className="bd-num">
                           {c.account_id ? (
                             <Button size="sm" variant="quiet" onClick={() => navigate('transactions', { recurring: String(c.id), accounts: String(c.account_id) })}>
@@ -504,7 +509,7 @@ export const ChargesSection = forwardRef<
                         <td>{c.compte ?? <span className="muted">Externe (non suivi)</span>}</td>
                         <td>{c.enCours ? `${periodLabel(c.periodicite)}, vers le ${c.jourEffectif}` : c.actif ? 'Hors période' : T.arreteeSeule}</td>
                         <td className="bd-num">{formatCents(c.montant_attendu ?? c.dernierMontant ?? 0)}</td>
-                        <td className="caption">{repartitionLabel(c.repartition)}</td>
+                        <td className="caption">{repartitionLabel(c)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -538,8 +543,8 @@ export function PersonnesPanel({ mois, revenus, charges }: { mois: string; reven
   const top = Math.max(1, ...rows.flatMap((r) => [r.rev, r.chg]));
   const w = (v: number) => `${v > 0 ? Math.max(1, (v / top) * 100) : 0}%`;
   const nom = (p: string | null) => p ?? <span className="muted">Non réparti</span>;
-  const sansRev = (revenus?.charges ?? []).filter((c) => c.enCours && !c.repartition).length;
-  const sansChg = (charges?.charges ?? []).filter((c) => c.enCours && !c.repartition).length;
+  const sansRev = (revenus?.charges ?? []).filter((c) => c.enCours && !(c.repartitionEffective ?? c.repartition)).length;
+  const sansChg = (charges?.charges ?? []).filter((c) => c.enCours && !(c.repartitionEffective ?? c.repartition)).length;
   const manque = [sansRev ? TXT.credit.sansRep(sansRev) : '', sansChg ? TXT.debit.sansRep(sansChg) : ''].filter(Boolean).join(' ');
 
   return (

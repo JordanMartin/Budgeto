@@ -35,3 +35,12 @@ export function todayIso(): string {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
+
+/** Jusqu'à ce jour du mois inclus, l'Accueil et le Budget s'ouvrent sur le mois précédent (même règle que le serveur, domain/dashboard.ts). */
+export const JOUR_BASCULE = 5;
+
+/** Mois affiché par défaut (AAAA-MM) : le mois précédent jusqu'au 5 inclus, le mois en cours ensuite. */
+export function moisParDefaut(d = new Date()): string {
+  const ref = d.getDate() <= JOUR_BASCULE ? new Date(d.getFullYear(), d.getMonth() - 1, 1) : d;
+  return `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, '0')}`;
+}

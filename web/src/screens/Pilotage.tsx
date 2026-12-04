@@ -43,16 +43,22 @@ export interface AchatPonctuel {
 export interface PilotageMois {
   mois: string;
   part: boolean;
+  /** Mois terminé : épargne et versé au commun sont les montants réels. */
+  termine: boolean;
   seuil: number;
   revenus: { total: number; recu: number; sources: { nom: string; montant: number; recu: boolean; date: string | null }[] };
   pots: {
-    charges: { prevu: number; paye: number; reste: number };
+    charges: { prevu: number; paye: number; reste: number; nombre: number };
+    /** Vue Moi : versé aux comptes partagés (net), face à la part théorique des charges communes. */
+    commun: { prevu: number; verse: number; recu: number; partTheorique: number } | null;
     enveloppes: { prevu: number; depense: number; reste: number; depassement: number };
     projets: { part: number; solde: number; cible: number; achats: number };
-    epargne: { objectif: number; prise: number; fin: number };
+    /** objectif visé, realise = virements réels vers l'épargne, prevu = retenu dans le reste à vivre, prise = achats pris sur l'épargne. */
+    epargne: { objectif: number; realise: number; prevu: number; prise: number };
     libre: { prevu: number; reste: number; horsBudget: number; depassements: number };
   };
   resteAVivre: { montant: number; depense: number; enveloppes: number; libre: number; fin: number; avancement: number };
+  enveloppes: { categoryId: number; nom: string; couleur: string | null; budget: number; depense: number; reste: number }[];
   projets: EtatProjet[];
   aVenir: { date: string; nom: string; montant: number; sens: 'debit' | 'credit'; categorie: string | null }[];
   projetsPrets: { id: number; nom: string; solde: number; montant: number }[];
@@ -68,6 +74,7 @@ export interface PilotageMois {
 /** Couleurs des pots (tokens du design system, thèmes clair et sombre). */
 export const POTS = {
   charges: { label: 'Charges fixes', color: 'var(--internal)', icon: 'house' as IconKey },
+  commun: { label: 'Versé au commun', color: 'var(--chart-4)', icon: 'users' as IconKey },
   enveloppes: { label: 'Enveloppes', color: 'color-mix(in srgb, var(--brand) 55%, var(--surface))', icon: 'cart' as IconKey },
   projets: { label: 'Projets', color: 'var(--chart-3)', icon: 'gift' as IconKey },
   epargne: { label: 'Épargne', color: 'var(--brand)', icon: 'piggy' as IconKey },
@@ -212,11 +219,15 @@ function Pot({ label, icon, color, reste, sur, sub, empty, action }: { label: st
 // ---------------------------------------------------------------- Vue du mois
 
 export function PilotageMoisView({
-  data, mois, reload, onVoir,
+  data, mois, reload, onVoir, autres, onVerifier, onAnomalies,
 }: {
   data: PilotageMois;
   mois: string;
   reload: () => void;
+  /** Opérations à vérifier et anomalies, pour le « À traiter » commun avec l'Accueil. */
+  autres: ATraiterAutres;
+  onVerifier: () => void;
+  onAnomalies: () => void;
   /** Ouvre une section détaillée de l'écran (enveloppes, charges-fixes, revenus-fixes, chacun). */
   onVoir: (section: string) => void;
 }) {
@@ -242,9 +253,10 @@ export function PilotageMoisView({
               sources={data.revenus.sources.map((s) => ({ nom: s.nom, montant: s.montant, attendu: !s.recu, sub: s.recu ? undefined : s.date ? `attendu le ${formatDate(s.date, true)}` : 'attendu' }))}
               pots={[
                 { nom: POTS.charges.label, montant: pots.charges.prevu, color: POTS.charges.color },
+                ...(pots.commun ? [{ nom: POTS.commun.label, montant: pots.commun.prevu, color: POTS.commun.color }] : []),
                 { nom: POTS.enveloppes.label, montant: pots.enveloppes.prevu, color: POTS.enveloppes.color },
                 { nom: POTS.projets.label, montant: pots.projets.part, color: POTS.projets.color },
-                { nom: POTS.epargne.label, montant: pots.epargne.objectif, color: POTS.epargne.color },
+                { nom: POTS.epargne.label, montant: pots.epargne.prevu, color: POTS.epargne.color },
                 { nom: POTS.libre.label, montant: Math.max(0, pots.libre.prevu), color: POTS.libre.color },
               ]}
             />
@@ -253,23 +265,27 @@ export function PilotageMoisView({
           )}
           {pots.libre.prevu < 0 ? (
             <p className="pil-note is-warning">
-              <Icon name="alert" /> Les pots dépassent les revenus de {euros(-pots.libre.prevu)} : réduisez une enveloppe, un projet ou l’objectif d’épargne.
+              <Icon name="alert" /> Les pots dépassent les revenus de {euros(-pots.libre.prevu)} : réduisez une enveloppe, un projet ou l’objectif d’épargne{pots.commun ? ', ou ce que vous versez au commun' : ''}.
             </p>
           ) : null}
         </Panel>
       </div>
 
       <Panel title={`Niveau des pots${enCours ? ` au ${now.getDate()} ${formatMonth(mois).split(' ')[0]}` : ''}`} icon="layers" subtitle="Ce qui reste dans chaque pot">
-        <div className="pots">
+        <div className={'pots' + (pots.commun ? ' is-6' : '')}>
           <Pot label={POTS.charges.label} icon={POTS.charges.icon} color={POTS.charges.color} reste={pots.charges.reste} sur={pots.charges.prevu} empty={!pots.charges.prevu}
-            sub={pots.charges.prevu ? (pots.charges.reste ? `à payer sur ${euros(pots.charges.prevu)}` : `tout est payé · ${euros(pots.charges.prevu)}`) : 'aucune charge fixe'} />
+            sub={pots.charges.prevu ? (pots.charges.reste ? `à payer sur ${euros(pots.charges.prevu)}` : `tout est payé · ${euros(pots.charges.prevu)}`) : data.part ? 'aucune sur vos comptes' : 'aucune charge fixe'} />
+          {pots.commun ? (
+            <Pot label={POTS.commun.label} icon={POTS.commun.icon} color={POTS.commun.color} reste={Math.max(0, pots.commun.prevu - (pots.commun.verse - pots.commun.recu))} sur={pots.commun.prevu} empty={!pots.commun.prevu}
+              sub={<CommunSub c={pots.commun} />} />
+          ) : null}
           <Pot label={POTS.enveloppes.label} icon={POTS.enveloppes.icon} color={POTS.enveloppes.color} reste={pots.enveloppes.reste} sur={pots.enveloppes.prevu} empty={!pots.enveloppes.prevu}
             sub={pots.enveloppes.prevu ? `restent sur ${euros(pots.enveloppes.prevu)}${pots.enveloppes.depassement ? ` · ${euros(pots.enveloppes.depassement)} de dépassement` : ''}` : 'aucune enveloppe'} />
           <Pot label={POTS.projets.label} icon={POTS.projets.icon} color={POTS.projets.color} reste={pots.projets.solde} sur={Math.max(pots.projets.cible, pots.projets.solde)} empty={!projetsActifs.length}
             sub={projetsActifs.length ? `de côté${pots.projets.cible ? ` sur ${euros(pots.projets.cible)}` : ''} · ${euros(pots.projets.part)} ce mois` : 'aucun projet'}
             action={!projetsActifs.length ? <button type="button" className="link-btn caption" onClick={() => setProjet('new')}>Créer un projet</button> : undefined} />
-          <Pot label={POTS.epargne.label} icon={POTS.epargne.icon} color={POTS.epargne.color} reste={Math.max(0, pots.epargne.objectif - pots.epargne.prise)} sur={pots.epargne.objectif} empty={!pots.epargne.objectif}
-            sub={pots.epargne.objectif ? (pots.epargne.prise ? `${euros(pots.epargne.prise)} pris pour un achat` : enCours && rav.fin > 0 ? `visée · +${euros(rav.fin)} possibles` : 'visée ce mois') : 'pas d’objectif'}
+          <Pot label={POTS.epargne.label} icon={POTS.epargne.icon} color={POTS.epargne.color} reste={Math.max(0, pots.epargne.objectif - pots.epargne.realise)} sur={pots.epargne.objectif} empty={!pots.epargne.objectif && !pots.epargne.realise}
+            sub={<EpargneSub e={pots.epargne} />}
             action={!pots.epargne.objectif ? <button type="button" className="link-btn caption" onClick={() => setEpargne(true)}>Poser un objectif</button> : undefined} />
           <Pot label={POTS.libre.label} icon={POTS.libre.icon} color={POTS.libre.color} reste={pots.libre.reste} sur={Math.max(0, pots.libre.prevu)} empty={pots.libre.prevu <= 0}
             sub={pots.libre.prevu > 0 ? `sur ${euros(pots.libre.prevu)}${pots.libre.horsBudget ? `, ${euros(pots.libre.horsBudget)} hors budget` : ''}` : 'rien de libre ce mois'} />
@@ -280,13 +296,30 @@ export function PilotageMoisView({
         <ProjetsPanel projets={data.projets} mois={mois} onNew={() => setProjet('new')} onEdit={setProjet} reload={reload} />
         <div className="pil-col">
           <AVenir data={data} mois={mois} futur={futur} />
-          <ATraiter data={data} onAchat={setAchat} onVoir={onVoir} />
+          <ATraiter data={data} autres={autres} onAchat={setAchat} onVoir={onVoir} onVerifier={onVerifier} onAnomalies={onAnomalies} />
         </div>
       </div>
 
       {projet ? <ProjetModal projet={projet === 'new' ? null : projet} mois={mois} onClose={() => setProjet(null)} onSaved={() => (setProjet(null), reload())} /> : null}
       {achat ? <AchatModal achat={achat} data={data} onClose={() => setAchat(null)} onSaved={() => (setAchat(null), reload())} /> : null}
       {epargne ? <EpargneModal mois={mois} objectif={pots.epargne.objectif} onClose={() => setEpargne(false)} onSaved={() => (setEpargne(false), reload())} /> : null}
+    </>
+  );
+}
+
+/** Épargne du mois : virements réels vers les livrets et placements, face à l'objectif. */
+function EpargneSub({ e }: { e: PilotageMois['pots']['epargne'] }) {
+  const pris = e.prise ? ` · ${euros(e.prise)} pris pour un achat` : '';
+  if (!e.objectif) return <>{e.realise ? `${euros(e.realise)} épargnés, sans objectif` : 'pas d’objectif'}{pris}</>;
+  return <>{euros(Math.max(0, e.realise))} épargnés sur {euros(e.objectif)} visés{pris}</>;
+}
+
+/** Versé au commun : le réel, et la part théorique des charges communes comme repère. */
+function CommunSub({ c }: { c: NonNullable<PilotageMois['pots']['commun']> }) {
+  const net = c.verse - c.recu;
+  return (
+    <>
+      {euros(net)} versés{c.partTheorique ? ` · votre part des charges communes : ${euros(c.partTheorique)}` : ''}
     </>
   );
 }
@@ -309,7 +342,7 @@ function ResteAVivre({ data, mois, enCours, futur, onEpargne }: { data: Pilotage
       rav.fin >= 0 ? (
         <>
           Au rythme actuel, il resterait environ <b>{euros(rav.fin)}</b> fin {nomMois}
-          {ep.objectif ? ` : l’épargne de ${euros(ep.objectif)} tient${rav.fin < ep.objectif * 0.1 ? ', mais de justesse' : ''}.` : ', à mettre de côté.'}
+          {ep.objectif ? ` : l’épargne de ${euros(ep.objectif)} tient${rav.fin < ep.objectif * 0.1 ? ', mais de justesse' : ''}.` : '.'}
         </>
       ) : (
         <>
@@ -317,7 +350,13 @@ function ResteAVivre({ data, mois, enCours, futur, onEpargne }: { data: Pilotage
           {ep.objectif ? ` : l’épargne de ${euros(ep.objectif)} serait entamée.` : '.'}
         </>
       );
-  } else if (!futur) note = rav.montant >= 0 ? <>Il restait <b>{euros(rav.montant)}</b> fin {nomMois}, en plus de l’épargne visée.</> : <>Le mois a dépassé de <b>{euros(-rav.montant)}</b> ce qui était prévu.</>;
+  } else if (!futur)
+    note =
+      rav.montant >= 0 ? (
+        <>Il restait <b>{euros(rav.montant)}</b> fin {nomMois}{ep.realise > 0 ? `, en plus des ${euros(ep.realise)} épargnés` : ''}.</>
+      ) : (
+        <>Le mois a dépassé de <b>{euros(-rav.montant)}</b> ce qui était prévu.</>
+      );
   const tone = enCours ? (rav.fin < 0 ? 'is-danger' : rav.fin < Math.max(1, ep.objectif) * 0.1 ? 'is-warning' : 'is-ok') : neg ? 'is-danger' : 'is-ok';
   return (
     <Panel
@@ -333,7 +372,7 @@ function ResteAVivre({ data, mois, enCours, futur, onEpargne }: { data: Pilotage
       <div className="rav-body">
         <div className="caption">Jusqu’au {fin} {nomMois}</div>
         <div className={'rav-amount bd-amount' + (neg ? ' is-neg' : '')}>{euros(rav.montant)}</div>
-        <div className="rav-sub">après charges fixes, projets{ep.objectif ? ' et épargne' : ''}</div>
+        <div className="rav-sub">après charges fixes, {data.pots.commun ? 'versé au commun, ' : ''}projets{ep.prevu ? ' et épargne' : ''}</div>
         <div className="rav-bar" role="img" aria-label={parts.map((p) => `${p.label} ${formatCents(p.value)}`).join(', ')}>
           {parts.map((p) => (p.value > 0 ? <span key={p.key} className={'rav-seg ' + p.cls} style={{ flexGrow: p.value / tot }} /> : null))}
           {enCours ? <span className="rav-pace" style={{ left: `${rav.avancement * 100}%` }} title="Part du mois écoulée" /> : null}
@@ -606,76 +645,151 @@ function AVenir({ data, mois, futur }: { data: PilotageMois; mois: string; futur
   );
 }
 
-function ATraiter({ data, onAchat, onVoir }: { data: PilotageMois; onAchat: (a: AchatPonctuel) => void; onVoir: (s: string) => void }) {
+/** Ce qui attend une action en dehors du budget : opérations marquées « à vérifier », anomalies d'import. */
+export interface ATraiterAutres {
+  /** Opérations marquées « à vérifier » (nombre), et la liste détaillée quand on l'a (Accueil). */
+  aVerifier: number;
+  operations?: ReactNode;
+  anomalies: number;
+}
+
+/** Nombre d'éléments à traiter : le même compte sur l'Accueil et sur le Budget. */
+export function nbATraiter(data: PilotageMois, autres: ATraiterAutres): number {
   const { achats, depassees, detections } = data.aTraiter;
-  const n = achats.length + depassees.length + (detections.charges ? 1 : 0) + (detections.revenus ? 1 : 0);
+  return achats.length + depassees.length + (detections.charges ? 1 : 0) + (detections.revenus ? 1 : 0) + (autres.aVerifier ? 1 : 0) + (autres.anomalies ? 1 : 0);
+}
+
+/**
+ * « À traiter » : une seule liste, la même sur l'Accueil et sur le Budget. Achats ponctuels à financer, enveloppes
+ * dépassées, débits et crédits réguliers détectés, opérations à vérifier, anomalies.
+ */
+export function ATraiterListe({
+  data, autres, onAchat, onVoir, onVerifier, onAnomalies, extra,
+}: {
+  data: PilotageMois;
+  autres: ATraiterAutres;
+  onAchat: (a: AchatPonctuel) => void;
+  onVoir: (s: string) => void;
+  onVerifier: () => void;
+  onAnomalies: () => void;
+  extra?: ReactNode;
+}) {
+  const { achats, depassees, detections } = data.aTraiter;
+  const n = nbATraiter(data, autres);
   return (
-    <Panel title="À traiter" icon="inbox" subtitle={n ? undefined : 'Rien à traiter pour ce mois.'} flush>
-      <ul className="todo-list">
-        {achats.map((a) => (
-          <li key={a.id}>
-            <IconBadge icon={guessIcon(a.categorie ?? a.libelle) ?? 'bag'} color="var(--warning)" />
-            <p>
-              Achat ponctuel · {formatCents(a.montant)}
-              <span className="caption">
-                {a.libelle}, le {formatDate(a.date, true)}
-                {a.categorie ? ` · ${a.categorie}` : ''}
-              </span>
-            </p>
-            <Button size="sm" onClick={() => onAchat(a)}>
-              Choisir
-            </Button>
-          </li>
-        ))}
-        {depassees.map((d) => (
-          <li key={'d' + d.categoryId}>
-            <IconBadge icon={guessIcon(d.nom) ?? 'tag'} color="var(--warning)" />
-            <p>
-              {d.nom} dépasse de {euros(d.depassement)}
-              <span className="caption">{d.couvrirAvec ? `${d.couvrirAvec.nom} a encore ${euros(d.couvrirAvec.reste)}` : 'Pris sur le libre du mois'}</span>
-            </p>
-            <Button size="sm" onClick={() => onVoir('enveloppes')}>
-              Voir
-            </Button>
-          </li>
-        ))}
-        {detections.charges ? (
-          <li>
-            <IconBadge icon="sparkles" color="var(--brand)" />
-            <p>
-              {detections.charges > 1 ? `${detections.charges} débits réguliers détectés` : 'Un débit régulier détecté'}
-              <span className="caption">À suivre comme charge fixe ou à écarter</span>
-            </p>
-            <Button size="sm" onClick={() => onVoir('charges-detectees')}>
-              Examiner
-            </Button>
-          </li>
-        ) : null}
-        {detections.revenus ? (
-          <li>
-            <IconBadge icon="banknote" color="var(--credit)" />
-            <p>
-              {detections.revenus > 1 ? `${detections.revenus} crédits réguliers détectés` : 'Un crédit régulier détecté'}
-              <span className="caption">À suivre comme revenu fixe ou à écarter</span>
-            </p>
-            <Button size="sm" onClick={() => onVoir('revenus-detectes')}>
-              Examiner
-            </Button>
-          </li>
-        ) : null}
-        {!data.part ? (
-          <li>
-            <IconBadge icon="users" color="var(--credit)" />
-            <p>
-              Ce que chacun paie
-              <span className="caption">Charges et revenus fixes, selon la répartition</span>
-            </p>
-            <Button size="sm" onClick={() => onVoir('chacun')}>
-              Voir
-            </Button>
-          </li>
-        ) : null}
-      </ul>
+    <>
+      {n || extra ? (
+        <ul className="todo-list">
+          {achats.map((a) => (
+            <li key={a.id}>
+              <IconBadge icon={guessIcon(a.categorie ?? a.libelle) ?? 'bag'} color="var(--warning)" />
+              <p>
+                Achat ponctuel · {formatCents(a.montant)}
+                <span className="caption">
+                  {a.libelle}, le {formatDate(a.date, true)}
+                  {a.categorie ? ` · ${a.categorie}` : ''}
+                </span>
+              </p>
+              <Button size="sm" onClick={() => onAchat(a)}>
+                Choisir
+              </Button>
+            </li>
+          ))}
+          {depassees.map((d) => (
+            <li key={'d' + d.categoryId}>
+              <IconBadge icon={guessIcon(d.nom) ?? 'tag'} color="var(--warning)" />
+              <p>
+                {d.nom} dépasse de {euros(d.depassement)}
+                <span className="caption">{d.couvrirAvec ? `${d.couvrirAvec.nom} a encore ${euros(d.couvrirAvec.reste)}` : 'Pris sur le libre du mois'}</span>
+              </p>
+              <Button size="sm" onClick={() => onVoir('enveloppes')}>
+                Voir
+              </Button>
+            </li>
+          ))}
+          {detections.charges ? (
+            <li>
+              <IconBadge icon="sparkles" color="var(--brand)" />
+              <p>
+                {detections.charges > 1 ? `${detections.charges} débits réguliers détectés` : 'Un débit régulier détecté'}
+                <span className="caption">À suivre comme charge fixe ou à écarter</span>
+              </p>
+              <Button size="sm" onClick={() => onVoir('charges-detectees')}>
+                Examiner
+              </Button>
+            </li>
+          ) : null}
+          {detections.revenus ? (
+            <li>
+              <IconBadge icon="banknote" color="var(--credit)" />
+              <p>
+                {detections.revenus > 1 ? `${detections.revenus} crédits réguliers détectés` : 'Un crédit régulier détecté'}
+                <span className="caption">À suivre comme revenu fixe ou à écarter</span>
+              </p>
+              <Button size="sm" onClick={() => onVoir('revenus-detectes')}>
+                Examiner
+              </Button>
+            </li>
+          ) : null}
+          {autres.anomalies ? (
+            <li>
+              <IconBadge icon="shield" color="var(--warning)" />
+              <p>
+                {autres.anomalies > 1 ? `${autres.anomalies} anomalies` : 'Une anomalie'}
+                <span className="caption">Relevés manquants, soldes qui ne collent pas, charges absentes…</span>
+              </p>
+              <Button size="sm" onClick={onAnomalies}>
+                Voir
+              </Button>
+            </li>
+          ) : null}
+          {autres.aVerifier ? (
+            <li className={autres.operations ? 'todo-has-list' : undefined}>
+              <IconBadge icon="file" color="var(--warning)" />
+              <p>
+                {autres.aVerifier > 1 ? `${autres.aVerifier} opérations à vérifier` : 'Une opération à vérifier'}
+                <span className="caption">Marquées « à vérifier » dans les transactions</span>
+              </p>
+              <Button size="sm" onClick={onVerifier}>
+                Tout voir
+              </Button>
+            </li>
+          ) : null}
+          {autres.aVerifier && autres.operations ? <li className="todo-sub">{autres.operations}</li> : null}
+          {extra}
+        </ul>
+      ) : null}
+      {!n ? <p className="caption pil-empty">Rien à traiter pour ce mois.</p> : null}
+    </>
+  );
+}
+
+function ATraiter({ data, autres, onAchat, onVoir, onVerifier, onAnomalies }: { data: PilotageMois; autres: ATraiterAutres; onAchat: (a: AchatPonctuel) => void; onVoir: (s: string) => void; onVerifier: () => void; onAnomalies: () => void }) {
+  const n = nbATraiter(data, autres);
+  return (
+    <Panel title="À traiter" icon="inbox" subtitle={n ? `${n} élément${n > 1 ? 's' : ''}` : undefined} flush>
+      <ATraiterListe
+        data={data}
+        autres={autres}
+        onAchat={onAchat}
+        onVoir={onVoir}
+        onVerifier={onVerifier}
+        onAnomalies={onAnomalies}
+        extra={
+          !data.part ? (
+            <li>
+              <IconBadge icon="users" color="var(--credit)" />
+              <p>
+                Ce que chacun paie
+                <span className="caption">Charges et revenus fixes, selon la répartition</span>
+              </p>
+              <Button size="sm" variant="quiet" onClick={() => onVoir('chacun')}>
+                Voir
+              </Button>
+            </li>
+          ) : undefined
+        }
+      />
     </Panel>
   );
 }

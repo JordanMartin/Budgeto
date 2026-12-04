@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { monthBalance } from '../src/domain/balance.js';
 import { setBudget } from '../src/domain/budgets.js';
+import { pilotageMois } from '../src/domain/pilotage.js';
 import { dashboard } from '../src/domain/dashboard.js';
 import { commitImport } from '../src/domain/importer.js';
 import { anomalies } from '../src/domain/queries.js';
@@ -128,7 +129,8 @@ describe('revenus fixes', () => {
     expect(b.reel.autresRevenus).toBe(90000 + 15000);
 
     const d = dashboard(db, '2026-11', REF);
-    expect(d.balance.marge).toBe(b.marge);
+    // L'accueil reprend le pilotage de l'écran Budget.
+    expect(d.budget).toEqual(pilotageMois(db, '2026-11', REF));
     expect(detectRecurring(db, 'credit').length).toBeGreaterThan(0);
   });
 });
