@@ -209,7 +209,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     anomalies: anomaliesVisibles().filter((a) => a.tone !== 'success').length,
     /** Opérations marquées « à vérifier » à la main. */
     marquees: db.prepare('SELECT COUNT(*) FROM "transaction" WHERE a_verifier = 1 AND acces(account_id) = 2').pluck().get(),
-    charges: db.prepare('SELECT id, nom, actif, sens FROM recurring WHERE account_id IS NULL OR acces(account_id) >= 1 ORDER BY nom COLLATE NOCASE').all(),
+    charges: db.prepare('SELECT id, nom, actif, sens FROM recurring WHERE account_id IS NULL OR acces(account_id) = 2 ORDER BY nom COLLATE NOCASE').all(),
     /** Organisation du foyer : « commun » (tout en commun) ou « separe » (chacun ses comptes). */
     organisation: (db.prepare("SELECT value FROM setting WHERE key = 'organisation_foyer'").pluck().get() as string | undefined) ?? 'commun',
     /** Date et heure (UTC) du dernier import non annulé, pour le rappel dans la navigation. */

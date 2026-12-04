@@ -81,7 +81,7 @@ export interface Projet {
   cloture: string | null;
 }
 
-export type ProjetStatut = 'a_l_heure' | 'en_retard' | 'atteint' | 'utilise' | 'a_reconstituer' | 'reconstitue' | 'a_venir' | 'cloture';
+export type ProjetStatut = 'a_l_heure' | 'en_retard' | 'en_cours' | 'atteint' | 'utilise' | 'a_reconstituer' | 'reconstitue' | 'a_venir' | 'cloture';
 
 export interface ProjetInput {
   nom?: string;
@@ -184,7 +184,12 @@ export function etatProjet(db: DB, p: Projet, mois: string) {
   else if (mois < p.mois_debut) statut = 'a_venir';
   else if (depense > 0) statut = 'utilise';
   else if (misDeCote >= p.montant) statut = 'atteint';
+  // Sans date visée, pas de retard possible : le projet avance à son rythme (voir `pretDans`).
+  else if (!p.mois_cible) statut = 'en_cours';
   else statut = projete >= p.montant ? 'a_l_heure' : 'en_retard';
+  // Sans date visée : nombre de mois avant d'être prêt au rythme prévu (null : prêt, utilisé, ou aucune part prévue).
+  const reste = p.montant - misDeCote;
+  const pretDans = p.type === 'projet' && !p.mois_cible && depense === 0 && reste > 0 && p.part > 0 ? Math.ceil(reste / p.part) : null;
   return {
     ...p,
     partMois,
@@ -192,7 +197,8 @@ export function etatProjet(db: DB, p: Projet, mois: string) {
     depense,
     solde,
     /** Ce qui manquerait à la date visée au rythme prévu (0 si le projet sera prêt). */
-    manque: p.type === 'projet' && depense === 0 ? Math.max(0, p.montant - projete) : 0,
+    manque: p.type === 'projet' && p.mois_cible && depense === 0 ? Math.max(0, p.montant - projete) : 0,
+    pretDans,
     statut,
     achats: achats.map((a) => ({ id: a.acces >= 2 ? a.id : null, date: a.date, montant: a.montant, libelle: a.acces >= 2 ? a.libelle : null })),
   };

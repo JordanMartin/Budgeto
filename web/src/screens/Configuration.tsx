@@ -384,13 +384,13 @@ function Rattachement({ multi }: { multi: boolean }) {
     <Panel title="Rattachement des opérations" icon="handCoins" subtitle="Comment chaque opération reçoit sa personne, dans cet ordre">
       <ol className="stack" style={{ margin: 0, paddingLeft: 20 }}>
         <li><b>Paiement par carte</b> : le porteur de la carte.</li>
-        <li><b>Virement reçu d’un autre compte</b> : le titulaire du compte d’où vient l’argent, qu’il soit suivi ou non suivi (le compte d’un proche, par exemple). C’est ce qui montre qui alimente un compte partagé.</li>
+        <li><b>Virement reçu d’un autre compte</b> : le titulaire du compte d’où vient l’argent, qu’il soit importé ou non (un compte de passage, comme celui d’un proche). C’est ce qui montre qui alimente un compte partagé.</li>
         <li><b>Toute autre opération</b> : le titulaire du compte, s’il est seul.</li>
         <li>Sinon l’opération reste <b>partagée</b>.</li>
       </ol>
       <p className="caption" style={{ margin: '12px 0 0' }}>
         {multi
-          ? 'Titulaires, porteurs et comptes non suivis se règlent sur l’écran Comptes. Une opération peut aussi être rattachée à la main depuis son détail.'
+          ? 'Titulaires, porteurs et comptes de passage se règlent sur l’écran Comptes. Une opération peut aussi être rattachée à la main depuis son détail.'
           : 'Ajoutez une deuxième personne pour voir le filtre Personne dans Transactions et Analyse.'}
       </p>
     </Panel>

@@ -13,7 +13,7 @@ import { Modal } from '../Modal';
 
 // ---------------------------------------------------------------- Types (réponse de /api/budget/pilotage)
 
-export type ProjetStatut = 'a_l_heure' | 'en_retard' | 'atteint' | 'utilise' | 'a_reconstituer' | 'reconstitue' | 'a_venir' | 'cloture';
+export type ProjetStatut = 'a_l_heure' | 'en_retard' | 'en_cours' | 'atteint' | 'utilise' | 'a_reconstituer' | 'reconstitue' | 'a_venir' | 'cloture';
 export interface EtatProjet {
   id: number;
   nom: string;
@@ -29,6 +29,8 @@ export interface EtatProjet {
   depense: number;
   solde: number;
   manque: number;
+  /** Sans date visée : mois avant d'être prêt au rythme prévu. */
+  pretDans: number | null;
   statut: ProjetStatut;
   achats: { id: number | null; date: string; montant: number; libelle: string | null }[];
 }
@@ -416,6 +418,7 @@ function ResteAVivre({ data, mois, enCours, futur, onEpargne }: { data: Pilotage
 const STATUTS: Record<ProjetStatut, { label: string; tone?: 'ok' | 'warn' }> = {
   a_l_heure: { label: 'à l’heure', tone: 'ok' },
   en_retard: { label: 'en retard', tone: 'warn' },
+  en_cours: { label: 'en cours' },
   atteint: { label: 'prêt', tone: 'ok' },
   utilise: { label: 'utilisé' },
   a_reconstituer: { label: 'à reconstituer', tone: 'warn' },
@@ -492,7 +495,9 @@ function ProjetsPanel({ projets, mois, onNew, onEdit, reload }: { projets: EtatP
                           ? `${euros(p.depense)} dépensés${p.achats[0]?.libelle ? ` · ${p.achats[0].libelle}` : ''}`
                           : p.mois_cible
                             ? `pour ${formatMonth(p.mois_cible)}`
-                            : 'sans date'}
+                            : p.pretDans
+                              ? `sans date · prêt dans ${p.pretDans} mois à ce rythme`
+                              : 'sans date'}
                       {p.manque ? <span className="is-warn-text"> · il manquerait {euros(p.manque)}</span> : null}
                     </span>
                     <span className="nowrap">
