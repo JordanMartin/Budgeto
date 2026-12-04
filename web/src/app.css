@@ -1024,6 +1024,8 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
   .rav-amount { font-size: 36px; line-height: 40px; }
 }
 
+/* Action secondaire d’une fenêtre, à gauche des boutons principaux (« Supprimer ou fusionner… »). */
+.row-end > .row-start-btn { margin-right: auto; }
 /* Accueil : résumé du budget (reste à vivre) et « À traiter » commun avec le Budget. */
 .dash-rav { display: flex; flex-direction: column; gap: var(--space-2); }
 .dash-rav .rav-amount { font-size: 34px; line-height: 40px; }
