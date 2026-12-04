@@ -314,8 +314,10 @@ export function toRows(account: EbAccountRef, txs: EbTransaction[]): CsvRow[] {
       dateValeur: t.value_date || d,
       libelle,
       libelleSuggere: contrepartie && contrepartie !== libelle ? contrepartie : null,
-      categorie: null,
+      // Code commerçant des paiements carte, quand la banque le transmet.
+      categorie: /^\d{4}$/.test(t.merchant_category_code ?? '') ? t.merchant_category_code! : null,
       categorieParente: null,
+      sourceCategorie: 'mcc',
       montant: credit ? amount : -amount,
       commentaire: clean(t.note) || null,
       numero: account.numero,

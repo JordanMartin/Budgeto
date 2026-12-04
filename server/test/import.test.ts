@@ -5,6 +5,7 @@ import { reconcile } from '../src/domain/reconcile.js';
 import { buildDiagnostic, maskLabel } from '../src/domain/diagnostic.js';
 import { pairTransfers } from '../src/domain/matching.js';
 import { natureBourso } from '../src/domain/csv.js';
+import { installerCategoriesParDefaut } from '../src/domain/categories-defaut.js';
 import { createAccount, createCard, csvBrut, csvLivret, memoryDb, type Line } from './helpers.js';
 
 const PERSO = '00040000001';
@@ -64,8 +65,9 @@ describe('import', () => {
     expect(db.prepare('SELECT statut FROM import_batch').pluck().get()).toBe('cancelled');
   });
 
-  it('crée les catégories depuis celles de Bourso et rattache l’achat carte à sa date d’achat', () => {
+  it('associe la catégorie Bourso à une catégorie par défaut et rattache l’achat carte à sa date d’achat', () => {
     const db = memoryDb();
+    installerCategoriesParDefaut(db);
     const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso' });
     createCard(db, acc, '4810********9211');
     commitImport(db, [{ name: 'perso.csv', content: csvBrut(persoLines) }]);

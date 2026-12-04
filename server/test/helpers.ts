@@ -92,3 +92,22 @@ export async function connecter(db: DB, app: Awaited<ReturnType<typeof buildApp>
   return { uid, pid, cookies: { bg_sid: r.cookies.find((c) => c.name === 'bg_sid')!.value } };
 }
 
+
+/**
+ * Catégories portant les noms donnés par les lignes d'un fichier (catégorie et parente), créées avant
+ * l'import : la correspondance par le nom les retrouve. (L'import ne crée plus de catégories.)
+ */
+export function categoriesDesLignes(db: DB, lines: { cat?: string; parent?: string }[]): void {
+  const find = (p: number | null, n: string) =>
+    db.prepare('SELECT id FROM category WHERE nom = ? AND parent_id IS ?').pluck().get(n, p) as number | undefined;
+  const create = (p: number | null, n: string) => Number(db.prepare('INSERT INTO category (parent_id, nom) VALUES (?, ?)').run(p, n).lastInsertRowid);
+  for (const l of lines) {
+    if (!l.cat) continue;
+    if (!l.parent || l.parent === l.cat) {
+      find(null, l.cat) ?? create(null, l.cat);
+      continue;
+    }
+    const p = find(null, l.parent) ?? create(null, l.parent);
+    find(p, l.cat) ?? create(p, l.cat);
+  }
+}

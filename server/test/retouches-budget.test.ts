@@ -5,7 +5,7 @@ import { setBudget } from '../src/domain/budgets.js';
 import { commitImport } from '../src/domain/importer.js';
 import { createProjet, etatProjet, getProjet, pilotageAnnee } from '../src/domain/pilotage.js';
 import { createRecurring } from '../src/domain/recurring.js';
-import { connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
+import { categoriesDesLignes, connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
 
 const ALEX = '00040000051';
 const SAM = '00040000052';
@@ -25,6 +25,7 @@ async function foyer() {
   db.prepare("UPDATE account SET visibilite = 'totaux' WHERE id = ?").run(sam);
   db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(prive);
   const l = (num: string, op: string, lib: string, amount: number, cat = '', parent = '') => ({ op, lib, amount, num, compte: 'Banque', solde: 0, cat, parent });
+  categoriesDesLignes(db, [{ cat: 'Téléphone', parent: 'Abonnements' }, { cat: 'Assurance', parent: 'Transports' }, { cat: 'Courses', parent: 'Alimentation' }]);
   commitImport(db, [
     { name: 'a.csv', content: csvBrut([l(ALEX, '2026-10-01', 'VIR SALAIRE ACME', 280000), l(ALEX, '2026-11-01', 'VIR SALAIRE ACME', 280000)]) },
     {

@@ -1,7 +1,7 @@
 import type { DB } from '../db.js';
 import { fingerprints, parseBoursoCsv, type CsvRow, type ParseResult } from './csv.js';
 import { categorize } from './rules.js';
-import { ensureCategory } from './categories.js';
+import { appliquerCorrespondances, codeCategorie } from './correspondances.js';
 import { reconcile } from './reconcile.js';
 
 export interface UploadedFile {
@@ -186,19 +186,12 @@ export function commitSources(db: DB, sources: ImportSource[]): { batches: numbe
     );
     const insertTx = db.prepare(`INSERT INTO "transaction"
       (account_id, card_id, import_batch_id, date_op, date_valeur, date_achat, date_budget, montant, libelle_brut, libelle_suggere, nature_op, carte_reglee,
-       categorie_import_id, category_id, note, pointage, empreinte, solde_csv, rang_fichier)
+       categorie_source, categorie_code, category_id, note, pointage, empreinte, solde_csv, rang_fichier)
       VALUES (@account_id, @card_id, @batch, @date_op, @date_valeur, @date_achat, @date_budget, @montant, @libelle_brut, @libelle_suggere, @nature_op, @carte_reglee,
-       @categorie_import_id, @category_id, @note, @pointage, @empreinte, @solde_csv, @rang_fichier)`);
+       @categorie_source, @categorie_code, @category_id, @note, @pointage, @empreinte, @solde_csv, @rang_fichier)`);
     const upsertSnapshot = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id)
       VALUES (?, ?, ?, 'csv', ?) ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`);
 
-    const known = new Map<string, number>();
-    const importCategory = (parent: string | null, nom: string) => {
-      const key = `${parent ?? ''}\u0000${nom}`;
-      let id = known.get(key);
-      if (id === undefined) known.set(key, (id = ensureCategory(db, parent, nom)));
-      return id;
-    };
     const batches: number[] = [];
     for (const a of analysed) {
       const p = a.preview;
@@ -217,6 +210,7 @@ export function commitSources(db: DB, sources: ImportSource[]): { batches: numbe
           if (r.solde !== null) upsertSnapshot.run(accId, r.dateValeur ?? r.dateOp, r.solde, batch);
         }
         if (!a.isNew[i]) return;
+        const cat = codeCategorie(r);
         insertTx.run({
           account_id: accId,
           card_id: cardId,
@@ -230,8 +224,9 @@ export function commitSources(db: DB, sources: ImportSource[]): { batches: numbe
           libelle_suggere: r.libelleSuggere,
           nature_op: r.nature,
           carte_reglee: r.carteReglee,
-          // La catégorie du fichier devient tout de suite une catégorie de l'application : rien ne garde la trace de la banque.
-          categorie_import_id: r.categorie ? importCategory(r.categorieParente, r.categorie) : null,
+          // Catégorie de la source, gardée brute : la table de correspondances la traduit en catégorie de l'application.
+          categorie_source: cat?.source ?? null,
+          categorie_code: cat?.code ?? null,
           category_id: null,
           note: r.commentaire,
           pointage: r.pointage === null ? null : r.pointage ? 1 : 0,
@@ -243,7 +238,8 @@ export function commitSources(db: DB, sources: ImportSource[]): { batches: numbe
     }
     noterComptesImport(db, batches);
     reconcile(db);
-    // Catégories : règles, puis catégorie d'import.
+    // Catégories : correspondances des catégories de la source, puis règles et catégorie d'import.
+    appliquerCorrespondances(db);
     categorize(db);
     return { batches, preview };
   });

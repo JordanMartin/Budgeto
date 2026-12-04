@@ -35,6 +35,15 @@
   --chart-6: #5f7f1f;
   --chart-7: #a8820f;
   --chart-8: #5a6270;
+  /* Couleurs de catégories en plus de la palette des graphiques (catégories par défaut). */
+  --chart-9: #a32f93;
+  --chart-10: #1f78b8;
+  --chart-11: #4b5d73;
+  --chart-12: #8a5a2b;
+  --chart-13: #2f3f6b;
+  --chart-14: #1e8048;
+  --chart-15: #b0412a;
+  --chart-16: #6252c4;
   --focus: var(--brand);
   --shadow-control: 0 1px 2px rgba(21,24,29,0.08), inset 0 1px 0 rgba(255,255,255,0.6);
   --shadow-control-fill: 0 1px 2px rgba(40,50,168,0.25), inset 0 1px 0 rgba(255,255,255,0.18);
@@ -76,6 +85,14 @@
   --chart-6: #a8d164;
   --chart-7: #e6c459;
   --chart-8: #a3aab6;
+  --chart-9: #e58bd9;
+  --chart-10: #7cc0f2;
+  --chart-11: #9fb0c4;
+  --chart-12: #d0a37a;
+  --chart-13: #9aa8d6;
+  --chart-14: #6fd39b;
+  --chart-15: #f08b74;
+  --chart-16: #b3a8f5;
   --focus: var(--brand);
   --shadow-control: 0 1px 2px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.06);
   --shadow-control-fill: 0 1px 2px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.25);

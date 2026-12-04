@@ -11,6 +11,7 @@ import { useApi } from '../hooks';
 import { Modal, OptionalLinks } from '../Modal';
 import { FoldContext, FoldPanel, type FoldState } from './BudgetFold';
 import { SimpleTable, useSave } from './Tables';
+import { CorrespondancesSummary, CorrespondancesTable, type Correspondances } from './Correspondances';
 
 type Op = 'contient' | 'commence' | 'egal';
 interface Rule {
@@ -42,7 +43,7 @@ interface Overview {
 const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction' };
 
 interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null; icone?: string | null }
-const COLORS = Array.from({ length: 8 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
+const COLORS = Array.from({ length: 16 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
 
 /**
  * Écran Catégories : suggestions à vérifier, puis les listes longues (libellés sans catégorie,
@@ -56,9 +57,10 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
   const overview = useApi<Overview>('/api/categorisation');
   const rules = useApi<Rule[]>('/api/rules');
   const categories = useApi<Category[]>('/api/categories');
+  const correspondances = useApi<Correspondances>('/api/correspondances');
   const [editing, setEditing] = useState<Partial<Rule> | null>(null);
   const [editCategory, setEditCategory] = useState<Partial<Category> | null>(null);
-  const [opened, setOpened] = useState<Set<string>>(() => new Set(voir === 'regles' || voir === 'categories' || voir === 'sans-categorie' ? [voir] : []));
+  const [opened, setOpened] = useState<Set<string>>(() => new Set(voir === 'regles' || voir === 'categories' || voir === 'sans-categorie' || voir === 'correspondances' ? [voir] : []));
   const fold = useMemo<FoldState>(
     () => ({
       isOpen: (id) => opened.has(id),
@@ -77,6 +79,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
     overview.reload();
     rules.reload();
     categories.reload();
+    correspondances.reload();
     refreshMeta();
   };
   const cats = categories.data ?? [];
@@ -141,6 +144,18 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
             <p>Toutes les transactions ont une catégorie.</p>
           </div>
         )}
+      </FoldPanel>
+
+      <FoldPanel
+        id="correspondances"
+        icon="layers"
+        title="Correspondances d'import"
+        subtitle="La catégorie donnée par chaque banque et celle qu'elle devient ici. Une correction vaut aussi pour les opérations déjà importées."
+        detailLabel="Voir les correspondances"
+        foldable={!!correspondances.data?.sources.length}
+        summary={<CorrespondancesSummary data={correspondances.data} />}
+      >
+        <CorrespondancesTable data={correspondances.data} meta={meta} gestion={!!moi?.gestion} onChanged={refresh} />
       </FoldPanel>
 
       <FoldPanel
@@ -223,7 +238,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
         id="categories"
         title="Catégories"
         icon="tags"
-        subtitle="Deux niveaux. Celles des fichiers importés sont ajoutées au premier import, puis elles sont à vous."
+        subtitle="Deux niveaux. Une base neuve démarre avec des catégories par défaut ; elles sont à vous : renommez, fusionnez, supprimez."
         actions={<Button size="sm" icon="plus" onClick={() => setEditCategory({ parent_id: null })}>Ajouter une catégorie</Button>}
         detailLabel="Voir les catégories"
         foldable={cats.length > 0}
@@ -236,7 +251,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
       >
         <SimpleTable
           head={['Catégorie', '']}
-          empty="Aucune catégorie : elles apparaîtront au premier import."
+          empty="Aucune catégorie. Ajoutez-en, ou associez les catégories de vos banques ci-dessus."
           rows={parents
             .flatMap((p) => [p, ...cats.filter((x) => x.parent_id === p.id)])
             .map((x) => {

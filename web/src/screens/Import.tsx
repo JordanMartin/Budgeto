@@ -4,6 +4,7 @@ import type { ScreenProps } from '../App';
 import { Alert, Badge, Button, Dropzone, Field, Icon, Panel, RowMenu, Segmented, SelectField, Stat, type IconName, type RowMenuItem } from '../ds';
 import { formatDate } from '../format';
 import { useApi } from '../hooks';
+import { AAssocierBanner, type Correspondances } from './Correspondances';
 import { useUrlState } from '../history';
 import { Modal } from '../Modal';
 import { foyerOf } from '../personnes';
@@ -91,6 +92,7 @@ export function ImportScreen({ meta, refreshMeta, moi, params }: ScreenProps) {
   const history = useApi<Batch[]>('/api/imports');
   const qonto = useApi<QontoStatus>('/api/qonto');
   const eb = useApi<EbStatus>('/api/enablebanking');
+  const correspondances = useApi<Correspondances>('/api/correspondances');
   const [files, setFiles] = useState<{ name: string; content: string }[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -198,6 +200,7 @@ export function ImportScreen({ meta, refreshMeta, moi, params }: ScreenProps) {
       setPreview(null);
       setFiles([]);
       history.reload();
+      correspondances.reload();
       refreshMeta();
     } catch (e) {
       setError((e as Error).message);
@@ -327,6 +330,7 @@ export function ImportScreen({ meta, refreshMeta, moi, params }: ScreenProps) {
       </section>
 
       {done ? <Alert tone="success" title="Import terminé">{done} Les règlements carte et transferts ont été rapprochés.</Alert> : null}
+      <AAssocierBanner data={correspondances.data} meta={meta} gestion={!!moi?.gestion} onChanged={() => (correspondances.reload(), refreshMeta())} />
       {error ? <Alert tone="danger" title="Import impossible">{error}</Alert> : null}
       {busy && !preview ? <p className="muted">{synchro ? `Lecture des opérations ${sourceLabel ? `de ${sourceLabel}` : ''}…` : 'Analyse…'}</p> : null}
 

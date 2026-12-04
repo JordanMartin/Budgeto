@@ -60,7 +60,7 @@ describe('conversion des opérations Qonto', () => {
     // Nature d'après le type d'opération Qonto, pas d'après le libellé.
     expect(rows.map((r) => r.nature)).toEqual(['virement', 'carte', 'prelevement', 'frais']);
     expect(rows.every((r) => r.carteReglee === null)).toBe(true);
-    expect(rows[2].categorie).toBe('Utility');
+    expect(rows[2]).toMatchObject({ categorie: 'utility', sourceCategorie: 'qonto' });
     expect(rows[3].categorie).toBeNull();
     // Le solde n'est gardé que sur la dernière opération de la journée.
     expect(rows.map((r) => r.solde)).toEqual([520000, null, 509590, 508690]);

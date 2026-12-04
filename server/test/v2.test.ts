@@ -5,7 +5,7 @@ import { categorize, createRule, ruleMatches, suggestPattern } from '../src/doma
 import { setSplits, SplitError } from '../src/domain/splits.js';
 import { stats } from '../src/domain/stats.js';
 import { budgetsForMonth, setBudget } from '../src/domain/budgets.js';
-import { createAccount, createCard, csvBrut, memoryDb, type Line } from './helpers.js';
+import { categoriesDesLignes, createAccount, createCard, csvBrut, memoryDb, type Line } from './helpers.js';
 
 const PERSO = '00040000001';
 const LIVRET = '00040000003';
@@ -24,6 +24,7 @@ function setup(lines: Line[]) {
   const db = memoryDb();
   const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
   createCard(db, acc, '4810********9211', 'immediate');
+  categoriesDesLignes(db, lines);
   commitImport(db, [{ name: 'perso.csv', content: csvBrut(lines) }]);
   const cat = (parent: string | null, nom: string) => {
     const p = parent ? (db.prepare('SELECT id FROM category WHERE parent_id IS NULL AND nom = ?').pluck().get(parent) as number | undefined) ?? Number(db.prepare('INSERT INTO category (nom) VALUES (?)').run(parent).lastInsertRowid) : null;
@@ -127,6 +128,7 @@ describe('statistiques et budgets', () => {
     const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso' });
     createAccount(db, { numero: LIVRET, nom: 'Livret A', groupe: 'epargne', type: 'livret' });
     createCard(db, acc, '4810********9211', 'immediate');
+    categoriesDesLignes(db, lines);
     commitImport(db, [{ name: 'p.csv', content: csvBrut(lines) }]);
     return db;
   }

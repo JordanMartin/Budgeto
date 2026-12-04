@@ -28,6 +28,7 @@ import { dashboard } from './domain/dashboard.js';
 import { acces, VISIBILITES, voitOperation, type Visibilite } from './acces.js';
 import { categorisationOverview } from './domain/categorisation.js';
 import { CategoryError, categoryUsage, deleteCategory, mergeCategory } from './domain/categories.js';
+import { CorrespondanceError, definirCorrespondance, listerCorrespondances, retablirCorrespondance, type Choix } from './domain/correspondances.js';
 import {
   createPersonne, deletePersonne, findPersonne, listPersonnes, personneExists, personneRefs, renamePersonne, setTitulaires, titulairesByAccount,
 } from './domain/personnes.js';
@@ -722,6 +723,30 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
 
   // ---------------------------------------------------------------- Catégorisation : libellés sans catégorie
   app.get('/api/categorisation', async () => categorisationOverview(db));
+
+  // ---------------------------------------------------------------- Correspondances des catégories d'import
+  // Elles touchent les opérations de tout le foyer : réservées aux membres qui le gèrent pour les modifications.
+  const REFUS_CORRESPONDANCE = { error: 'Seuls les membres qui gèrent le foyer peuvent modifier les correspondances d’import.' };
+  app.get('/api/correspondances', async () => listerCorrespondances(db));
+  app.put<{ Body: { source?: string; code?: string; category_id?: number | null; ignoree?: boolean; creer?: boolean } }>('/api/correspondances', async (req, reply) => {
+    if (!estGestion(req)) return reply.code(403).send(REFUS_CORRESPONDANCE);
+    const b = req.body ?? {};
+    const choix: Choix | null = b.ignoree ? { ignoree: true } : b.creer ? { creer: true } : b.category_id ? { categoryId: Number(b.category_id) } : null;
+    if (!choix) return reply.code(400).send({ error: 'Choisissez une catégorie, ou ignorez ce code.' });
+    try {
+      const r = definirCorrespondance(db, String(b.source ?? ''), String(b.code ?? ''), choix);
+      return { ...r, ...categorize(db) };
+    } catch (e) {
+      if (e instanceof CorrespondanceError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+  });
+  app.delete<{ Querystring: { source?: string; code?: string } }>('/api/correspondances', async (req, reply) => {
+    if (!estGestion(req)) return reply.code(403).send(REFUS_CORRESPONDANCE);
+    if (!req.query.source) return reply.code(400).send({ error: 'Source obligatoire.' });
+    retablirCorrespondance(db, req.query.source, req.query.code || undefined);
+    return categorize(db);
+  });
 
   // ---------------------------------------------------------------- Statistiques
   app.get<{ Querystring: Record<string, string> }>('/api/stats', async (req, reply) => {

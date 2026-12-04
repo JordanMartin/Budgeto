@@ -17,8 +17,11 @@ export interface CsvRow {
   dateValeur: string | null;
   libelle: string;
   libelleSuggere: string | null;
+  /** Catégorie donnée par la source (texte ou code brut), traduite à l'import par les correspondances. */
   categorie: string | null;
   categorieParente: string | null;
+  /** Source de la catégorie (bourso, qonto, mcc…) : la table de correspondances est rangée par source. */
+  sourceCategorie?: string | null;
   /** Colonne 7 « Solde » (sic) : montant de l'opération, en centimes. */
   montant: number;
   commentaire: string | null;
@@ -250,6 +253,7 @@ export function parseBoursoCsv(content: string): ParseResult {
         libelle,
         libelleSuggere: nullIfEmpty(c[3]),
         ...bankCategory(c[4], c[5]),
+        sourceCategorie: 'bourso',
         montant: parseAmountFr(c[6]),
         commentaire: nullIfEmpty(c[7]),
         numero,
