@@ -222,7 +222,7 @@ describe('Enable Banking : connexion et synchronisation', () => {
     const AUTRE = { uid: 'uid-carte2', account_id: { other: { identification: '5132XXXXXXXX7777', scheme_name: 'CPAN' } }, cash_account_type: 'CARD', name: 'Mastercard Sam', currency: 'EUR', identification_hash: 'hc2' };
     const achats: EbTransaction[] = [
       tx('c1', { transaction_amount: { amount: '19.99', currency: 'EUR' }, transaction_date: '2026-11-28', booking_date: '2026-11-29', remittance_information: ['FNAC'] }),
-      tx('c2', { transaction_amount: { amount: '42.50', currency: 'EUR' }, transaction_date: '2026-12-01', booking_date: '2026-12-02', remittance_information: ['SNCF CONNECT'] }),
+      tx('c2', { transaction_amount: { amount: '42.50', currency: 'XXX' }, transaction_date: '2026-12-01', booking_date: '2026-12-02', remittance_information: ['SNCF CONNECT'] }),
       tx('c3', { transaction_amount: { amount: '5.00', currency: 'EUR' }, credit_debit_indicator: 'CRDT', transaction_date: '2026-12-01', booking_date: '2026-12-02', remittance_information: ['AVOIR DECATHLON'] }),
       // Remboursement mensuel au crédit de la carte : déjà sur le compte courant.
       tx('c4', { transaction_amount: { amount: '320.15', currency: 'EUR' }, credit_debit_indicator: 'CRDT', booking_date: '2026-11-30', remittance_information: ['PRELEVEMENT DEBIT DIFFERE'] }),

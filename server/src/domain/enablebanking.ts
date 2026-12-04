@@ -330,7 +330,8 @@ export function toRows(account: EbAccountRef, txs: EbTransaction[], { carte = fa
     // Ordre stable : par date, puis dans l'ordre rendu par la banque.
     .sort((a, b) => a.d.localeCompare(b.d) || a.i - b.i);
   const rows = booked.map(({ t, d }, i): CsvRow => {
-    if (t.transaction_amount.currency && t.transaction_amount.currency !== 'EUR')
+    // « XXX » : pas de devise (certaines banques la donnent ainsi pour une carte) ; les montants sont alors en euros.
+    if (t.transaction_amount.currency && !['EUR', 'XXX'].includes(t.transaction_amount.currency))
       throw new EnableBankingError(`Devise non prise en charge : ${t.transaction_amount.currency} (compte ${account.nom})`);
     const credit = t.credit_debit_indicator === 'CRDT';
     const contrepartie = clean(credit ? t.debtor?.name : t.creditor?.name);
