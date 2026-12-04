@@ -249,6 +249,8 @@ const EMPTY: Form = {
 export interface ChargesHandle {
   /** Ouvre le formulaire d'une nouvelle charge. */
   add: () => void;
+  /** Ouvre la fenêtre des éléments détectés. */
+  detect: () => void;
 }
 
 /**
@@ -282,9 +284,9 @@ export const ChargesSection = forwardRef<
     const first = meta?.accounts.find((a) => a.nature === 'imported' && a.actif);
     setForm({ ...EMPTY, account_id: first ? String(first.id) : '', parts: [] });
   };
-  useImperativeHandle(ref, () => ({ add }));
   // Fenêtre des éléments détectés ; un lien `voir=charges-detectees` l'ouvre à l'arrivée.
   const [detOpen, setDetOpen] = useState(false);
+  useImperativeHandle(ref, () => ({ add, detect: () => setDetOpen(true) }));
   const { isOpen, toggle } = useFold();
   useEffect(() => {
     if (!detected.data?.length || !isOpen(T.idDetectes)) return;

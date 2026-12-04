@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUrlState } from '../history';
 import { vueMoi, type ScreenProps } from '../App';
-import { Alert, Button, Icon, Panel, Stat } from '../ds';
-import { formatCents, formatMonth } from '../format';
+import { Alert, Button, Icon, Segmented } from '../ds';
+import { formatMonth } from '../format';
 import { useApi } from '../hooks';
 import { ym } from './Analyse';
-import { BalanceView, type MonthBalance } from './Balance';
+import { BudgetAnnee } from './BudgetAnnee';
 import { FoldContext, type FoldState } from './BudgetFold';
+import { PilotageMoisView, ProjetModal, type PilotageMois } from './Pilotage';
 import { ChargesSection, PersonnesPanel, type ChargesHandle, type Overview } from './Charges';
 import { EnveloppesSection, type Budgets, type EnveloppesHandle } from './Enveloppes';
 
@@ -16,12 +17,16 @@ const shift = (m: string, n: number) => {
 };
 
 /**
- * Écran Budget : les revenus fixes (ce qui rentre), les charges fixes (ce qui tombe tout seul) et les
+ * Écran Budget, vue Mois : le pilotage du mois (reste à vivre, flux des revenus vers cinq pots, niveau des pots,
+ * projets, à venir, à traiter), puis le détail des revenus fixes, charges fixes et enveloppes. Vue Année : les mêmes
+ * pots sur douze mois (BudgetAnnee).
+ *
+ * Détail : les revenus fixes (ce qui rentre), les charges fixes (ce qui tombe tout seul) et les
  * enveloppes par catégorie (ce qu'on s'autorise) d'un même mois, avec un total prévu commun et la balance
  * entre revenus fixes et dépenses prévues. Les opérations rattachées à une charge fixe ne comptent pas
  * dans les enveloppes, pour ne rien compter deux fois.
  *
- * Paramètres : `mois` (AAAA-MM) et `voir` (identifiant d'une section à afficher : revenus-fixes,
+ * Paramètres : `periode` (annee), `annee`, `mois` (AAAA-MM) et `voir` (identifiant d'une section à afficher : revenus-fixes,
  * charges-fixes, enveloppes, chacun ; charges-detectees et revenus-detectes ouvrent la fenêtre des
  * éléments détectés de leur section).
  *
@@ -32,17 +37,26 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
   const prenom = vueMoi(moi) != null ? moi?.personne : null;
   const current = ym(new Date());
   const [mois, setMois] = useState(params.get('mois') || current);
-  useUrlState('budget', { mois: mois === current ? undefined : mois });
-  const charges = useApi<Overview>(`/api/recurring?mois=${mois}`);
-  const revenus = useApi<Overview>(`/api/recurring?mois=${mois}&sens=credit`);
-  const budgets = useApi<Budgets>(`/api/budgets?mois=${mois}`);
-  const balance = useApi<MonthBalance>(`/api/budget/balance?mois=${mois}`);
+  const [periode, setPeriode] = useState<'mois' | 'annee'>(params.get('periode') === 'annee' ? 'annee' : 'mois');
+  const [annee, setAnnee] = useState(Number(params.get('annee')) || new Date().getFullYear());
+  useUrlState('budget', {
+    periode: periode === 'annee' ? 'annee' : undefined,
+    annee: periode === 'annee' && annee !== new Date().getFullYear() ? String(annee) : undefined,
+    mois: periode === 'mois' && mois !== current ? mois : undefined,
+  });
+  const vueMois = periode === 'mois';
+  const charges = useApi<Overview>(vueMois ? `/api/recurring?mois=${mois}` : null);
+  const revenus = useApi<Overview>(vueMois ? `/api/recurring?mois=${mois}&sens=credit` : null);
+  const budgets = useApi<Budgets>(vueMois ? `/api/budgets?mois=${mois}` : null);
+  const pilotage = useApi<PilotageMois>(vueMois ? `/api/budget/pilotage?mois=${mois}` : null);
   const chargesRef = useRef<ChargesHandle>(null);
   const revenusRef = useRef<ChargesHandle>(null);
-  // Toute modification d'une section change aussi la balance.
-  const reloadCharges = () => (charges.reload(), balance.reload());
-  const reloadRevenus = () => (revenus.reload(), balance.reload());
-  const reloadBudgets = () => (budgets.reload(), balance.reload());
+  const [nouveauProjet, setNouveauProjet] = useState(false);
+  // Toute modification d'une section change aussi le pilotage.
+  const reloadCharges = () => (charges.reload(), pilotage.reload());
+  const reloadRevenus = () => (revenus.reload(), pilotage.reload());
+  const reloadBudgets = () => (budgets.reload(), pilotage.reload());
+  const reloadPilotage = () => (pilotage.reload(), budgets.reload());
   const enveloppesRef = useRef<EnveloppesHandle>(null);
   const [menu, setMenu] = useState(false);
   const voir = params.get('voir');
@@ -78,12 +92,13 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
     return () => document.removeEventListener('keydown', onKey);
   }, [menu]);
 
-  const c = charges.data?.total;
-  const b = budgets.data?.total;
-  const prevu = (c?.attendu ?? 0) + (b?.budget ?? 0);
-  const depense = (c?.paye ?? 0) + (b?.depense ?? 0);
-  const chargesRestantes = Math.max(0, (c?.attendu ?? 0) - (c?.paye ?? 0));
-  const horsBudget = budgets.data?.horsBudget.reduce((s, h) => s + h.depense, 0) ?? 0;
+  /** Ouvre une section du détail (ou la fenêtre des éléments détectés) et y descend. */
+  const voirSection = (section: string) => {
+    if (section === 'charges-detectees') return chargesRef.current?.detect();
+    if (section === 'revenus-detectes') return revenusRef.current?.detect();
+    fold.toggle(section, true);
+    requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
 
   return (
     <main className="main">
@@ -92,19 +107,43 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
           <h1 className="page-title">{prenom ? `Budget · ${prenom}` : 'Budget'}</h1>
           <p className="page-sub">
             {prenom
-              ? `Vos enveloppes, comptées sur vos seules dépenses. Dans la balance, revenus et charges fixes sont votre part, selon leur répartition.`
-              : 'Revenus fixes, charges fixes et enveloppes du mois. Un nouveau montant d’enveloppe vaut à partir du mois affiché.'}
+              ? `Vos enveloppes, projets et épargne, comptés sur vos seules dépenses. Revenus et charges fixes sont votre part, selon leur répartition.`
+              : 'Où vous en êtes ce mois-ci : ce qui est entré, ce qui est réservé, ce qui reste à vivre.'}
           </p>
         </div>
         <div className="page-actions">
-          <Button size="sm" variant="quiet" icon="prev" aria-label="Mois précédent" onClick={() => setMois(shift(mois, -1))} />
-          <span className="month-label">{formatMonth(mois)}</span>
-          <Button size="sm" variant="quiet" icon="next" aria-label="Mois suivant" onClick={() => setMois(shift(mois, 1))} />
-          {mois !== current ? (
-            <Button size="sm" onClick={() => setMois(current)}>
-              Ce mois-ci
-            </Button>
-          ) : null}
+          <Segmented
+            label="Période"
+            value={periode}
+            onChange={setPeriode}
+            options={[
+              { value: 'mois', label: 'Mois' },
+              { value: 'annee', label: 'Année' },
+            ]}
+          />
+          {vueMois ? (
+            <>
+              <Button size="sm" variant="quiet" icon="prev" aria-label="Mois précédent" onClick={() => setMois(shift(mois, -1))} />
+              <span className="month-label">{formatMonth(mois)}</span>
+              <Button size="sm" variant="quiet" icon="next" aria-label="Mois suivant" onClick={() => setMois(shift(mois, 1))} />
+              {mois !== current ? (
+                <Button size="sm" onClick={() => setMois(current)}>
+                  Ce mois-ci
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Button size="sm" variant="quiet" icon="prev" aria-label="Année précédente" onClick={() => setAnnee(annee - 1)} />
+              <span className="month-label">{annee}</span>
+              <Button size="sm" variant="quiet" icon="next" aria-label="Année suivante" onClick={() => setAnnee(annee + 1)} />
+              {annee !== new Date().getFullYear() ? (
+                <Button size="sm" onClick={() => setAnnee(new Date().getFullYear())}>
+                  Cette année
+                </Button>
+              ) : null}
+            </>
+          )}
           <div className="add-menu">
             <Button variant="primary" icon="plus" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
               Ajouter
@@ -118,7 +157,8 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
                     role="menuitem"
                     onClick={() => {
                       setMenu(false);
-                      revenusRef.current?.add();
+                      if (!vueMois) setPeriode('mois');
+                      requestAnimationFrame(() => revenusRef.current?.add());
                     }}
                   >
                     <Icon name="income" />
@@ -132,7 +172,8 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
                     role="menuitem"
                     onClick={() => {
                       setMenu(false);
-                      chargesRef.current?.add();
+                      if (!vueMois) setPeriode('mois');
+                      requestAnimationFrame(() => chargesRef.current?.add());
                     }}
                   >
                     <Icon name="recurring" />
@@ -146,13 +187,28 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
                     role="menuitem"
                     onClick={() => {
                       setMenu(false);
-                      enveloppesRef.current?.add();
+                      if (!vueMois) setPeriode('mois');
+                      requestAnimationFrame(() => enveloppesRef.current?.add());
                     }}
                   >
-                    <Icon name="budget" />
+                    <Icon name="inbox" />
                     <span>
                       <b>Une enveloppe</b>
                       <span className="caption">Montant à ne pas dépasser pour une catégorie</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenu(false);
+                      setNouveauProjet(true);
+                    }}
+                  >
+                    <Icon name="layers" />
+                    <span>
+                      <b>Un projet</b>
+                      <span className="caption">Mettre de côté pour un achat ponctuel</span>
                     </span>
                   </button>
                 </div>
@@ -162,46 +218,28 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
         </div>
       </header>
 
-      {charges.error ? <Alert tone="danger" title="Charges fixes indisponibles">{charges.error}</Alert> : null}
-      {budgets.error ? <Alert tone="danger" title="Enveloppes indisponibles">{budgets.error}</Alert> : null}
-      {revenus.error ? <Alert tone="danger" title="Revenus fixes indisponibles">{revenus.error}</Alert> : null}
+      {nouveauProjet ? <ProjetModal projet={null} mois={vueMois ? mois : current} onClose={() => setNouveauProjet(false)} onSaved={() => (setNouveauProjet(false), pilotage.reload())} /> : null}
 
-      <div className="stats">
-        <Stat
-          label="Prévu"
-          icon="recurring"
-          value={<span className="bd-amount bd-amount-lg">{formatCents(prevu)}</span>}
-          hint={`${formatCents(c?.attendu ?? 0)} de charges fixes + ${formatCents(b?.budget ?? 0)} d’enveloppes`}
-        />
-        <Stat
-          label="Dépensé"
-          icon="spend"
-          value={<span className="bd-amount bd-amount-lg">{formatCents(depense)}</span>}
-          hint={prevu ? `${Math.round((depense / prevu) * 100)} % du prévu, dont ${formatCents(c?.paye ?? 0)} de charges` : undefined}
-        />
-        <Stat
-          label="Reste"
-          icon="wallet"
-          cents={prevu - depense}
-          hint={chargesRestantes ? `dont ${formatCents(chargesRestantes)} de charges pas encore passées` : prevu - depense < 0 ? 'Prévu dépassé' : undefined}
-        />
-        <Stat icon="dashed" label="Hors budget" value={<span className="bd-amount bd-amount-lg">{formatCents(horsBudget)}</span>} hint="Dépenses sans enveloppe ni charge fixe" />
-      </div>
+      {!vueMois ? (
+        <BudgetAnnee annee={annee} />
+      ) : (
+        <>
+          {pilotage.error ? <Alert tone="danger" title="Pilotage indisponible">{pilotage.error}</Alert> : null}
+          {charges.error ? <Alert tone="danger" title="Charges fixes indisponibles">{charges.error}</Alert> : null}
+          {budgets.error ? <Alert tone="danger" title="Enveloppes indisponibles">{budgets.error}</Alert> : null}
+          {revenus.error ? <Alert tone="danger" title="Revenus fixes indisponibles">{revenus.error}</Alert> : null}
 
-      {balance.data ? (
-        <section id="balance" className="budget-section">
-          <Panel icon="scale" title="Balance du mois" subtitle="Revenus fixes face aux dépenses prévues : charges fixes et enveloppes." flush>
-            <BalanceView data={balance.data} onAddRevenu={() => revenusRef.current?.add()} />
-          </Panel>
-        </section>
-      ) : null}
+          <FoldContext.Provider value={fold}>
+            {pilotage.data ? <PilotageMoisView data={pilotage.data} mois={mois} reload={reloadPilotage} onVoir={voirSection} /> : null}
 
-      <FoldContext.Provider value={fold}>
-        <ChargesSection ref={revenusRef} sens="credit" mois={mois} data={revenus.data} reload={reloadRevenus} meta={meta} refreshMeta={refreshMeta} />
-        <ChargesSection ref={chargesRef} mois={mois} data={charges.data} reload={reloadCharges} meta={meta} refreshMeta={refreshMeta} />
-        <EnveloppesSection ref={enveloppesRef} mois={mois} data={budgets.data} reload={reloadBudgets} meta={meta} />
-        <PersonnesPanel mois={mois} revenus={revenus.data} charges={charges.data} />
-      </FoldContext.Provider>
+            <h2 className="pil-section-title">Détail du mois</h2>
+            <ChargesSection ref={revenusRef} sens="credit" mois={mois} data={revenus.data} reload={reloadRevenus} meta={meta} refreshMeta={refreshMeta} />
+            <ChargesSection ref={chargesRef} mois={mois} data={charges.data} reload={reloadCharges} meta={meta} refreshMeta={refreshMeta} />
+            <EnveloppesSection ref={enveloppesRef} mois={mois} data={budgets.data} reload={reloadBudgets} meta={meta} />
+            <PersonnesPanel mois={mois} revenus={revenus.data} charges={charges.data} />
+          </FoldContext.Provider>
+        </>
+      )}
     </main>
   );
 }

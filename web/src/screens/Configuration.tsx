@@ -4,7 +4,7 @@ import { api, type Moi } from '../api';
 import type { ScreenProps } from '../App';
 import { Alert, Badge, Button, Field, Icon, Panel, PersonTag, Segmented, SelectField } from '../ds';
 import { ChevronRight } from 'lucide-react';
-import { formatDate, todayIso } from '../format';
+import { formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { Modal } from '../Modal';
 import { RecoveryCodes } from './RecoveryCodes';
@@ -61,6 +61,16 @@ export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: Sc
           </div>
         </header>
         <Membres moi={moi} personnes={personnes.data ?? []} organisation={meta?.organisation ?? 'commun'} onChange={() => (refresh(), refreshMoi())} />
+      </section>
+
+      <section id="budget" className="stack-lg" aria-labelledby="titre-budget">
+        <header className="config-section-head">
+          <div>
+            <h2 id="titre-budget" className="section-title">Budget</h2>
+            <p className="muted" style={{ margin: 0 }}>Une dépense hors enveloppe et hors charge fixe au-delà de ce seuil est un achat ponctuel : l’écran Budget propose de la financer par un projet, de l’étaler, de la prendre sur l’épargne ou de la garder dans le mois.</p>
+          </div>
+        </header>
+        <SeuilAchatPonctuel />
       </section>
 
       <section id="categories" className="stack-lg" aria-labelledby="titre-categories">
@@ -421,6 +431,37 @@ function Security() {
           </Alert>
         ) : null}
         {error ? <Alert tone="danger" title="Passkey non ajoutée">{error}</Alert> : null}
+      </div>
+    </Panel>
+  );
+}
+
+/** Seuil d'un achat ponctuel (écran Budget, « À traiter »). */
+function SeuilAchatPonctuel() {
+  const r = useApi<{ seuil: number }>('/api/budget/reglages');
+  const [valeur, setValeur] = useState<string | null>(null);
+  const [etat, setEtat] = useState<string | null>(null);
+  const courant = valeur ?? (r.data ? String(r.data.seuil / 100) : '');
+  const save = async () => {
+    const c = parseCents(courant);
+    if (c == null || c < 100) return setEtat('Montant illisible (1 € au moins).');
+    try {
+      await api('/api/budget/reglages', { method: 'PUT', body: { seuil: c } });
+      setValeur(null);
+      setEtat('Enregistré.');
+      r.reload();
+    } catch (e) {
+      setEtat((e as Error).message);
+    }
+  };
+  return (
+    <Panel title="Achats ponctuels" icon="layers">
+      <div className="row" style={{ alignItems: 'flex-end' }}>
+        <Field label="Seuil (par défaut 200 €)" amount inputMode="decimal" value={courant} onChange={(e) => (setValeur(e.target.value), setEtat(null))} />
+        <Button onClick={save} disabled={valeur == null}>
+          Enregistrer
+        </Button>
+        {etat ? <span className="caption">{etat}</span> : null}
       </div>
     </Panel>
   );
