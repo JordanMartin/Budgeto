@@ -153,7 +153,7 @@ export function Flux({ sources, pots, total, height = 300, label }: { sources: F
   const labelR = Math.min(150, Math.max(108, W * 0.3));
   const lx = labelL;
   const rx = W - labelR - nw;
-  const mx = lx + (rx - lx) * (etroit ? 0.5 : 0.45);
+  const mx = lx + (rx - lx) * (etroit ? 0.62 : 0.45);
   const rib = (x0: number, y0: number, x1: number, y1: number, h: number) => {
     const m = (x0 + x1) / 2;
     return `M${x0} ${y0} C${m} ${y0} ${m} ${y1} ${x1} ${y1} L${x1} ${y1 + h} C${m} ${y1 + h} ${m} ${y0 + h} ${x0} ${y0 + h} Z`;
@@ -182,6 +182,12 @@ export function Flux({ sources, pots, total, height = 300, label }: { sources: F
   let mo2 = (H - out * sc) / 2;
   const xs = etroit ? lx + nw + 6 : lx - 8;
   const anchorS = etroit ? 'start' : 'end';
+  // Nom de source raccourci à la place disponible (environ 7 px par caractère), le nom entier en info-bulle.
+  const placeS = etroit ? mx - xs - 6 : lx - 12;
+  const court = (nom: string) => {
+    const max = Math.max(6, Math.floor(placeS / 6.6));
+    return nom.length > max ? nom.slice(0, max - 1).trimEnd() + '…' : nom;
+  };
   return (
     <div ref={ref} className="flux" style={{ height: H }} role="img" aria-label={label}>
       {W > 0 ? (
@@ -211,7 +217,10 @@ export function Flux({ sources, pots, total, height = 300, label }: { sources: F
           {S.map((o, i) => (
             <g key={'n' + o.nom}>
               <rect x={lx} y={o.y} width={nw} height={o.h} rx={2} className={'flux-node' + (o.attendu ? ' is-attendu' : '')} />
-              <text x={xs} y={centresS[i] - 2} textAnchor={anchorS} className="flux-name is-src">{o.nom}</text>
+              <text x={xs} y={centresS[i] - 2} textAnchor={anchorS} className="flux-name is-src">
+                <title>{o.nom}</title>
+                {court(o.nom)}
+              </text>
               <text x={xs} y={centresS[i] + 13} textAnchor={anchorS} className={'flux-sub' + (o.attendu ? ' is-attendu' : '')}>{o.sub ?? euros(o.montant)}</text>
             </g>
           ))}

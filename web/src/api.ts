@@ -40,6 +40,8 @@ export interface Moi {
   vue: 'moi' | 'foyer';
   /** Personnes sans connexion, quand l'utilisateur n'a pas encore choisi la sienne. */
   libres: { id: number; nom: string }[];
+  /** Comptes dont la personne est seule titulaire : le périmètre de la vue Moi (vide : foyer « tout en commun »). */
+  comptes?: number[];
 }
 
 export interface Meta {

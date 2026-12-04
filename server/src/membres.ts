@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DB } from './db.js';
 import type { Config } from './config.js';
 import { createInvitation } from './auth.js';
+import { comptesDe } from './domain/stats.js';
 
 /**
  * Membres du foyer : qui a une connexion, invitations, rôle « gestion » (inviter, retirer, donner ce rôle),
@@ -63,7 +64,9 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
     const libres = u.personne_id == null
       ? db.prepare('SELECT id, nom FROM personne WHERE id NOT IN (SELECT personne_id FROM utilisateur WHERE personne_id IS NOT NULL) ORDER BY ordre, id').all()
       : [];
-    return { id: u.id, personne_id: u.personne_id, personne: nom, gestion: u.gestion, vue: u.personne_id == null ? 'foyer' : u.vue, libres };
+    // Comptes dont la personne est seule titulaire : le périmètre de la vue Moi (voir domain/perimetre.ts).
+    const comptes = u.personne_id == null ? [] : comptesDe(db, u.personne_id).siens;
+    return { id: u.id, personne_id: u.personne_id, personne: nom, gestion: u.gestion, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes };
   });
 
   app.patch<{ Body: { vue?: string; personne_id?: number } }>('/api/moi', async (req, reply) => {

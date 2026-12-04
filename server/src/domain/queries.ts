@@ -270,7 +270,7 @@ export function exportTransactionsCsv(db: DB, f: TxFilters): string {
 }
 
 // ---------------------------------------------------------------------------
-// Vue 360
+// Patrimoine (ex-« vue 360 ») : soldes des comptes rangés par groupe
 // ---------------------------------------------------------------------------
 
 const STALE_DAYS = 92;

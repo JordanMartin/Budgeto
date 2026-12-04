@@ -7,7 +7,7 @@ import { CategoryIcon } from '../icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, ZoomIn } from 'lucide-react';
 import { qs, type Tx } from '../api';
-import { vueMoi, type ScreenProps } from '../App';
+import { filtreMoi, vueMoi, type ScreenProps } from '../App';
 import { navigate } from '../App';
 import { Alert, PersonTag, Segmented } from '../ds';
 import { useApi } from '../hooks';
@@ -56,11 +56,13 @@ export function Analyse({ meta, params, moi }: ScreenProps) {
   const [periode, setPeriode] = useState<Periode>(() => readPeriode(params));
   const [reference, setReference] = useState<Reference>(() => (params.get('ref') === 'n1' ? 'n1' : 'moy'));
   const [sens, setSens] = useState<Sens>(() => (params.get('sens') === 'revenus' ? 'revenus' : 'depenses'));
-  const [account, setAccount] = useState(() => params.get('comptes') ?? '');
-  // Vue Moi : ses opérations par défaut.
+  // Vue Moi : ses comptes par défaut (ou ses opérations, sans compte à elle), comme le Budget. Un lien qui impose un filtre l'emporte.
+  const defaut = params.get('comptes') || params.get('personnes') ? null : filtreMoi(moi);
+  const [account, setAccount] = useState(() => params.get('comptes') ?? (defaut && 'accounts' in defaut ? defaut.accounts.join(',') : ''));
   const [personnes, setPersonnes] = useState<string[]>(() =>
-    params.get('personnes') ? params.get('personnes')!.split(',').filter(Boolean) : vueMoi(moi) != null ? [String(vueMoi(moi))] : [],
+    params.get('personnes') ? params.get('personnes')!.split(',').filter(Boolean) : defaut && 'personnes' in defaut ? defaut.personnes.map(String) : [],
   );
+  const mesComptes = vueMoi(moi) != null && !!moi?.comptes?.length && account === [...moi.comptes].join(',');
   const [categories, setCategories] = useState<number[]>(() => (params.get('categories') ?? '').split(',').filter(Boolean).map(Number));
   const [q, setQ] = useState(() => params.get('q') ?? '');
   const [tri, setTri] = useState<Tri>(() => (['ecart', 'nom'].includes(params.get('tri') ?? '') ? (params.get('tri') as Tri) : 'montant'));
@@ -169,7 +171,12 @@ export function Analyse({ meta, params, moi }: ScreenProps) {
       />
 
       {error ? <Alert tone="danger" title="Statistiques indisponibles">{error}</Alert> : null}
-      {account ? (
+      {mesComptes ? (
+        <p className="caption an-perimetre">
+          Vos comptes, comme dans le Budget : ce que vous versez aux comptes partagés compte comme une dépense (versé au commun), et ce que vous payez depuis un
+          compte partagé (avec la carte du compte joint, par exemple) n’est pas compté une seconde fois. Les mouvements d’épargne restent neutres.
+        </p>
+      ) : account ? (
         <p className="caption an-perimetre">
           Périmètre limité à {account.split(',').length > 1 ? 'ces comptes' : 'ce compte'} : les virements avec les autres comptes courants comptent comme revenus et
           dépenses (les virements des comptes perso deviennent les revenus d’un compte joint). Les mouvements d’épargne restent neutres.

@@ -592,7 +592,7 @@ function regrouperMasquees(charges: ChargeDuMois[], sens: Sens, comptes: Map<num
     const premiere = cs[0];
     return {
       id: -accountId,
-      nom: `${sens === 'credit' ? 'Revenus fixes' : 'Charges fixes'} · ${compte ?? 'compte'}`,
+      nom: `${sens === 'credit' ? 'Revenus' : 'Charges fixes'} · ${compte ?? 'compte'}`,
       libelle_op: 'contient',
       libelle_valeur: null,
       account_id: accountId,

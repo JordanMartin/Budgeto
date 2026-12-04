@@ -528,7 +528,8 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
     budget: l.budget,
     mois: moisListe.map((m, i) => {
       const x = parMois[i]?.lignes.find((y) => y.categoryId === l.categoryId);
-      return { mois: m, budget: x?.budget ?? 0, depense: x?.depense ?? 0, reel: !!parMois[i] };
+      // Mois réel : écoulé et après les premières données (avant, l'enveloppe n'a rien à montrer).
+      return { mois: m, budget: x?.budget ?? 0, depense: x?.depense ?? 0, reel: !!parMois[i] && m >= premier };
     }),
   }));
 
