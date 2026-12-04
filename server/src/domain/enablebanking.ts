@@ -18,7 +18,7 @@ import { createPrivateKey, createSign, randomBytes, type KeyObject } from 'node:
 import { readFileSync } from 'node:fs';
 import type { DB } from '../db.js';
 import type { CsvRow, NatureOperation } from './csv.js';
-import { commitSources, previewSources, type ImportPreview, type ImportSource } from './importer.js';
+import { cancelImport, commitSources, previewSources, type ImportPreview, type ImportSource } from './importer.js';
 import { localDate } from './qonto.js';
 
 export const ENABLE_BANKING_API = process.env.ENABLE_BANKING_API_URL || 'https://api.enablebanking.com';
@@ -451,12 +451,38 @@ export async function completeAuthorization(db: DB, client: EbClient, { code, st
   return getConnexion(db, r.id)!;
 }
 
-/** Retire une connexion : la session est close chez Enable Banking (et le consentement à la banque avec). Les opérations importées restent. */
-export async function removeConnexion(db: DB, client: EbClient | null, id: number): Promise<void> {
+/** Imports Enable Banking (non annulés) des comptes d'une connexion. */
+function importsDe(db: DB, c: Connexion): number[] {
+  const numeros = c.comptes.map((a) => a.numero);
+  if (!numeros.length) return [];
+  const marks = numeros.map(() => '?').join(',');
+  return db.prepare(
+    `SELECT DISTINCT b.id FROM import_batch b JOIN import_batch_compte bc ON bc.batch_id = b.id JOIN account a ON a.id = bc.account_id
+     WHERE b.format = ? AND b.statut = 'imported' AND (a.numero IN (${marks}) OR UPPER(REPLACE(a.iban, ' ', '')) IN (${marks}))`,
+  ).pluck().all(FORMAT_EB, ...numeros, ...numeros) as number[];
+}
+
+/**
+ * Retire une connexion : la session est close chez Enable Banking (et le consentement à la banque avec).
+ * Les opérations importées restent, sauf `supprimerOperations` : ses imports sont alors annulés.
+ */
+export async function removeConnexion(db: DB, client: EbClient | null, id: number, { supprimerOperations = false } = {}): Promise<{ importsAnnules: number }> {
   const c = getConnexion(db, id);
-  if (!c) return;
+  if (!c) return { importsAnnules: 0 };
   if (client && c.session_id) await client.call('DELETE', `/sessions/${encodeURIComponent(c.session_id)}`).catch(() => undefined);
+  const batches = supprimerOperations ? importsDe(db, c) : [];
+  for (const b of batches) cancelImport(db, b);
   db.prepare('DELETE FROM connexion_bancaire WHERE id = ?').run(id);
+  cache.delete(id);
+  return { importsAnnules: batches.length };
+}
+
+/** Retire toutes les connexions (changement ou suppression de l'application : leurs sessions lui appartiennent). */
+export async function removeAllConnexions(db: DB, client: EbClient | null, opts: { supprimerOperations?: boolean } = {}): Promise<{ connexions: number; importsAnnules: number }> {
+  const ids = db.prepare('SELECT id FROM connexion_bancaire').pluck().all() as number[];
+  let importsAnnules = 0;
+  for (const id of ids) importsAnnules += (await removeConnexion(db, client, id, opts)).importsAnnules;
+  return { connexions: ids.length, importsAnnules };
 }
 
 export function setCompteIgnore(db: DB, id: number, numero: string, ignore: boolean): void {

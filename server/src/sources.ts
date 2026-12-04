@@ -4,7 +4,7 @@ import type { Config } from './config.js';
 import { ImportError } from './domain/importer.js';
 import {
   CHEMIN_RETOUR, checkPrivateKey, completeAuthorization, ebApplication, EbClient, EnableBankingError, getApplication, getConnexion, listAspsps,
-  listConnexions, previewConnexion, removeConnexion, saveEbApplication, setCompteIgnore, startAuthorization, syncConnexion, type Connexion, type Fetcher,
+  listConnexions, previewConnexion, removeAllConnexions, removeConnexion, saveEbApplication, setCompteIgnore, startAuthorization, syncConnexion, type Connexion, type Fetcher,
 } from './domain/enablebanking.js';
 
 /**
@@ -56,6 +56,8 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
 
   app.put<{ Body: { appId?: string; privateKey?: string } }>('/api/enablebanking/application', async (req, reply) => {
     if (refuseHorsGestion(req, reply)) return;
+    const actuelle = ebApplication(db);
+    if (actuelle?.source === 'env') return reply.code(409).send({ error: 'L’application est fournie par la configuration du serveur (variables d’environnement).' });
     const appId = String(req.body?.appId ?? '').trim();
     const privateKey = String(req.body?.privateKey ?? '').trim();
     if (!appId || !privateKey) return reply.code(400).send({ error: 'Identifiant de l’application et clé privée obligatoires.' });
@@ -63,16 +65,22 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
       checkPrivateKey(privateKey);
       // On vérifie la clé auprès d'Enable Banking avant de l'enregistrer.
       const info = await getApplication(new EbClient({ appId, privateKey }, fetcher));
+      // Les sessions appartiennent à l'ancienne application : elles sont closes avec elle (les opérations restent).
+      const retirees = actuelle && actuelle.appId !== appId ? (await removeAllConnexions(db, new EbClient(actuelle, fetcher, psu(req)))).connexions : 0;
       saveEbApplication(db, { appId, privateKey });
-      return { ok: true, nom: info.name, environnement: info.environment, retourDeclare: info.redirect_urls.includes(redirectUrl), redirectUrl };
+      return { ok: true, nom: info.name, environnement: info.environment, retourDeclare: info.redirect_urls.includes(redirectUrl), redirectUrl, connexionsRetirees: retirees };
     } catch (e) {
       return fail(reply, e);
     }
   });
-  app.delete('/api/enablebanking/application', async (req, reply) => {
+  /** Déconnecte Enable Banking : toutes les banques sont retirées, puis l'application oubliée. */
+  app.delete<{ Querystring: { supprimer_operations?: string } }>('/api/enablebanking/application', async (req, reply) => {
     if (refuseHorsGestion(req, reply)) return;
+    const a = ebApplication(db);
+    if (a?.source === 'env') return reply.code(409).send({ error: 'L’application est fournie par la configuration du serveur (variables d’environnement).' });
+    const r = await removeAllConnexions(db, a ? new EbClient(a, fetcher, psu(req)) : null, { supprimerOperations: ['1', 'true'].includes(String(req.query.supprimer_operations)) });
     saveEbApplication(db, null);
-    return { ok: true };
+    return { ok: true, ...r };
   });
 
   app.get<{ Querystring: { pays?: string } }>('/api/enablebanking/banques', async (req, reply) => {
@@ -121,11 +129,13 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
       return fail(reply, e);
     }
   });
-  app.delete<{ Params: { id: string } }>('/api/enablebanking/connexions/:id', async (req, reply) => {
+  app.delete<{ Params: { id: string }; Querystring: { supprimer_operations?: string } }>('/api/enablebanking/connexions/:id', async (req, reply) => {
     if (refuseHorsGestion(req, reply)) return;
     const a = ebApplication(db);
-    await removeConnexion(db, a ? new EbClient(a, fetcher, psu(req)) : null, Number(req.params.id));
-    return { ok: true };
+    const r = await removeConnexion(db, a ? new EbClient(a, fetcher, psu(req)) : null, Number(req.params.id), {
+      supprimerOperations: ['1', 'true'].includes(String(req.query.supprimer_operations)),
+    });
+    return { ok: true, ...r };
   });
   app.post<{ Params: { id: string }; Body: { numero?: string } }>('/api/enablebanking/connexions/:id/ignores', async (req, reply) => {
     if (refuseHorsGestion(req, reply)) return;
