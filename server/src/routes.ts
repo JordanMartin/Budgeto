@@ -5,7 +5,7 @@ import { reconcile } from './domain/reconcile.js';
 import { impactSuppression, qontoIgnores, setQontoIgnore, supprimerCompte } from './domain/suppression.js';
 import { fetchBankAccounts, previewQonto, QontoError, qontoCredentials, saveQontoCredentials, syncQonto, type Fetcher } from './domain/qonto.js';
 import { buildDiagnostic } from './domain/diagnostic.js';
-import { accounts360, anomalies, exportTransactionsCsv, groupTransactions, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
+import { accounts360, anomalies, CONTREPARTIE_COLONNES, exportTransactionsCsv, groupTransactions, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
 import { categorize, createRule, getRule, listRules, previewRule, ruleMatches, suggestPattern, updateRule, validateRule, type RuleInput } from './domain/rules.js';
 import { getSplits, setSplits, SplitError, type SplitPart } from './domain/splits.js';
@@ -92,6 +92,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     types: list(q.types),
     personnes: personnesParam(q.personnes),
     recurring: nums(q.recurring),
+    contreparties: q.contreparties == null || q.contreparties === '' ? undefined : String(q.contreparties).split(',').map((x) => (x === 'aucun' ? null : Number(x))).filter((x) => x === null || Number.isInteger(x)),
     sources: list(q.sources),
     sansCategorie: q.sansCategorie === '1',
     q: (q.q as string) || undefined,
@@ -641,11 +642,39 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
         v.recurring_manuel = 1;
       }
     }
+    // Autre compte (contrepartie) : un compte visible, « aucun » (null : opération avec l'extérieur) ou « auto ».
+    // Le choix remplace la paire confirmée à la main où figurait l'opération. Vers un compte externe, `motif` le
+    // fait reconnaître aussi dans les autres libellés (motif du compte) : c'est alors lui qui porte l'opération.
+    if ('contrepartie_id' in b) {
+      const t = db.prepare('SELECT account_id, card_id, libelle_brut FROM "transaction" WHERE id = ?').get(id) as { account_id: number; card_id: number | null; libelle_brut: string };
+      if (b.contrepartie_id === 'auto') v.contrepartie_manuelle = null;
+      else if (b.contrepartie_id == null || b.contrepartie_id === 0) v.contrepartie_manuelle = 0;
+      else {
+        const autre = Number(b.contrepartie_id);
+        const a = db.prepare('SELECT id, nature FROM account WHERE id = ?').get(autre) as { id: number; nature: string } | undefined;
+        if (!a || acces(a.id) < 1) return reply.code(400).send({ error: 'Compte inconnu.' });
+        if (a.id === t.account_id) return reply.code(400).send({ error: 'L’autre compte doit être différent du compte de l’opération.' });
+        if (t.card_id) return reply.code(400).send({ error: 'Une opération carte n’a pas d’autre compte.' });
+        v.contrepartie_manuelle = a.id;
+        const motif = typeof b.motif === 'string' ? b.motif.trim() : '';
+        if (motif && a.nature === 'external') {
+          if (refuseCompte(reply, a.id, 2)) return;
+          db.prepare('UPDATE account SET motif_libelle = ? WHERE id = ?').run(motif, a.id);
+          const norm = (x: string) => x.toUpperCase().replace(/\s/g, '');
+          if (norm(t.libelle_brut).includes(norm(motif))) v.contrepartie_manuelle = null;
+        }
+      }
+      db.prepare('DELETE FROM transfer_link WHERE confirme = 1 AND (tx_out_id = ? OR tx_in_id = ?)').run(id, id);
+      needsReconcile = true;
+      needsCategorize = true;
+    }
     update(db, 'transaction', id, v);
     if (needsReconcile) reconcile(db);
     else if (needsMatch) matchRecurring(db);
     if (needsCategorize) categorize(db);
-    return db.prepare('SELECT * FROM "transaction" WHERE id = ?').get(id);
+    return db
+      .prepare(`SELECT t.*, ${CONTREPARTIE_COLONNES} FROM "transaction" t LEFT JOIN account ca ON ca.id = t.contrepartie_id WHERE t.id = ?`)
+      .get(id);
   });
 
   // ---------------------------------------------------------------- Découpage d'une transaction

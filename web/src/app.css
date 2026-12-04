@@ -1074,3 +1074,6 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .bank-logo { width: 28px; height: 28px; object-fit: contain; border-radius: 6px; background: #fff; }
 .bank-name { flex: 1; font-weight: 500; }
 @media (max-width: 640px) { .bank-filters { grid-template-columns: 1fr; } }
+/* Colonne « Autre compte » : l'autre côté d'un virement, un compte externe. */
+.tx-other-name { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.tx-other-dir { color: var(--ink-faint); font-weight: 600; }

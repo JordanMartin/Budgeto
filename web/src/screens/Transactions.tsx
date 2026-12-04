@@ -45,6 +45,8 @@ interface Filters {
   sansCategorie: boolean;
   /** Charges fixes (V3) : transactions rattachées. */
   charges: number[];
+  /** Autre compte : identifiants, « aucun » = opérations avec l'extérieur (achats, salaires…). */
+  autres: string[];
   /** Seulement les opérations marquées « à vérifier ». */
   verifier: boolean;
 }
@@ -75,14 +77,22 @@ const save = (key: string, value: unknown) => {
   }
 };
 const savedAccounts = (): number[] => load<number[]>(ACCOUNTS_KEY, []);
-/** Colonnes mémorisées ; la colonne Personne, arrivée après coup, est ajoutée une fois aux choix existants. */
+/** Colonnes mémorisées ; les colonnes Personne et Autre compte, arrivées après coup, sont ajoutées une fois aux choix existants. */
 const PERSON_COLUMN_KEY = 'budgeto.transactions.colonne-personne';
+const OTHER_COLUMN_KEY = 'budgeto.transactions.colonne-autre';
 function savedColumns(): TxColumn[] {
-  const cols = load<TxColumn[]>(COLUMNS_KEY, DEFAULT_TX_COLUMNS);
-  if (load(PERSON_COLUMN_KEY, false) || cols.includes('personne')) return cols;
-  save(PERSON_COLUMN_KEY, true);
-  const i = cols.indexOf('compte');
-  return i < 0 ? [...cols, 'personne'] : [...cols.slice(0, i), 'personne', ...cols.slice(i)];
+  let cols = load<TxColumn[]>(COLUMNS_KEY, DEFAULT_TX_COLUMNS);
+  if (!load(PERSON_COLUMN_KEY, false) && !cols.includes('personne')) {
+    save(PERSON_COLUMN_KEY, true);
+    const i = cols.indexOf('compte');
+    cols = i < 0 ? [...cols, 'personne'] : [...cols.slice(0, i), 'personne', ...cols.slice(i)];
+  }
+  if (!load(OTHER_COLUMN_KEY, false) && !cols.includes('autre')) {
+    save(OTHER_COLUMN_KEY, true);
+    const i = cols.indexOf('compte');
+    cols = i < 0 ? [...cols.filter((c) => c !== 'montant'), 'autre', 'montant'] : [...cols.slice(0, i + 1), 'autre', ...cols.slice(i + 1)];
+  }
+  return cols;
 }
 // Sens de tri par défaut quand on clique une nouvelle colonne.
 const FIRST_DIR: Record<TxSortKey, 'asc' | 'desc'> = { date: 'desc', montant: 'asc', libelle: 'asc', categorie: 'asc', compte: 'asc' };
@@ -111,6 +121,7 @@ function initialFilters(p: URLSearchParams, keepAccounts = true, moi: ReturnType
     sources: p.get('sources') ? p.get('sources')!.split(',').filter((x) => x !== 'aucune') : [],
     sansCategorie: p.get('sansCategorie') === '1' || !!p.get('sources')?.split(',').includes('aucune'),
     charges: ids('recurring'),
+    autres: p.get('contreparties') ? p.get('contreparties')!.split(',') : [],
     verifier: p.get('verifier') === '1',
   };
 }
@@ -149,6 +160,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
       sources: f.sources.join(','),
       sansCategorie: f.sansCategorie ? '1' : '',
       recurring: f.charges.join(','),
+      contreparties: f.autres.join(','),
       verifier: f.verifier ? '1' : '',
     },
     ['q'],
@@ -180,12 +192,14 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     categories: f.categories,
     exact: f.exact && f.categories.length ? '1' : '',
     // Types par défaut : rien d'envoyé, le serveur garde les opérations comptées (dont un transfert qui sort du périmètre).
-    types: f.types.join() !== DEFAULT_TYPES.join() ? f.types : f.verifier ? Object.keys(TYPE_LABELS) : [],
+    // « À vérifier » et « Autre compte » montrent aussi les mouvements neutres (un virement vers le joint, par exemple).
+    types: f.types.join() !== DEFAULT_TYPES.join() ? f.types : f.verifier || f.autres.length ? Object.keys(TYPE_LABELS) : [],
     personnes: f.personnes,
     verifier: f.verifier ? '1' : '',
     sources: f.sources,
     sansCategorie: f.sansCategorie ? '1' : '',
     recurring: f.charges,
+    contreparties: f.autres,
     sort,
     dir,
     page,
@@ -199,6 +213,8 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setF((x) => ({ ...x, [k]: v }));
   // Comptes d'un autre membre qui ne partagent que leurs totaux : pas d'opérations à lister.
   const accounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif && a.acces !== 1) ?? [];
+  // Comptes proposés dans le filtre « Autre compte » : tous les comptes visibles, importés puis externes.
+  const autresComptes = (meta?.accounts ?? []).filter((a) => a.actif).sort((a, b) => (a.nature === b.nature ? 0 : a.nature === 'imported' ? -1 : 1));
   const balances = new Map((overview.data?.groupes.flatMap((g) => g.comptes) ?? []).map((c) => [c.id, c]));
   // Sélection : un clic ajoute ou retire le compte ; « Tous les comptes » vide la sélection.
   const toggleAccount = (id: number) => set('accounts', f.accounts.includes(id) ? f.accounts.filter((x) => x !== id) : [...f.accounts, id]);
@@ -224,6 +240,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     personIndex: foyer.findIndex((p) => p.id === t.personne_id),
     flagged: !!t.a_verifier,
     counted: !!t.comptee,
+    other: t.contrepartie_nom ? { name: t.contrepartie_nom } : t.contrepartie_masquee ? { name: null, hidden: true } : null,
   }));
 
   const enCours = useMemo(() => {
@@ -231,7 +248,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     return all.filter((a) => f.accounts.length === 0 || f.accounts.includes(a.id)).reduce((s, a) => s + a.enCours, 0);
   }, [overview.data, f.accounts]);
 
-  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.sansCategorie || f.personnes.length || f.sources.length || f.charges.length || f.verifier || f.types.join() !== DEFAULT_TYPES.join();
+  const hasFilters = f.q || f.cards.length || f.from || f.to || f.min || f.max || f.sens || f.categories.length || f.sansCategorie || f.personnes.length || f.sources.length || f.charges.length || f.autres.length || f.verifier || f.types.join() !== DEFAULT_TYPES.join();
   const clear = () => {
     setQ('');
     setF((x) => ({ ...initialFilters(new URLSearchParams(), false, filtreMoi(moi)), accounts: x.accounts }));
@@ -346,6 +363,25 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
         </ChipPopover>
         <ChipPopover label="Carte" value={nameOf(meta?.cards ?? [], f.cards, (c) => c.nom)} onRemove={f.cards.length ? () => set('cards', []) : undefined}>
           <CheckList items={(meta?.cards ?? []).map((c) => ({ id: c.id, label: `${c.nom} · … ${c.last4}${c.date_fin ? ' (expirée)' : ''}` }))} value={f.cards} onChange={(v) => set('cards', v)} />
+        </ChipPopover>
+        <ChipPopover
+          label="Autre compte"
+          value={f.autres.length ? f.autres.map((x) => (x === 'aucun' ? 'Aucun' : (meta?.accounts.find((a) => String(a.id) === x)?.nom ?? '?'))).join(', ') : undefined}
+          onRemove={f.autres.length ? () => set('autres', []) : undefined}
+        >
+          <div className="check-list">
+            {[...autresComptes.map((a) => ({ id: String(a.id), label: a.nature === 'external' ? `${a.nom} (${a.passage ? 'compte de passage' : 'placement'})` : a.nom })), { id: 'aucun', label: 'Aucun (achats, salaires…)' }].map((it) => (
+              <label key={it.id}>
+                <input
+                  type="checkbox"
+                  checked={f.autres.includes(it.id)}
+                  onChange={() => set('autres', f.autres.includes(it.id) ? f.autres.filter((x) => x !== it.id) : [...f.autres, it.id])}
+                />
+                {it.label}
+              </label>
+            ))}
+          </div>
+          <p className="caption">L’autre côté d’un virement, ou le compte externe reconnu dans le libellé. Les virements internes sont alors aussi listés.</p>
         </ChipPopover>
         <ChipPopover label="Montant" value={f.min || f.max ? amountLabel(f.min, f.max) : undefined} onRemove={f.min || f.max ? () => setF((x) => ({ ...x, min: '', max: '' })) : undefined}>
           <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>

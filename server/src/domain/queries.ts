@@ -36,6 +36,8 @@ export interface TxFilters {
   personnes?: (number | null)[];
   /** Charges fixes : transactions rattachées à l'une d'elles. */
   recurring?: number[];
+  /** Autre compte de l'opération (identifiants) ; null = aucun (achat, salaire… : opération avec l'extérieur). */
+  contreparties?: (number | null)[];
   /** Origine de la catégorie : manual, rule, import, ou aucune (sans catégorie). */
   sources?: string[];
   /** Ajoute les opérations sans catégorie à celles des catégories choisies (ou les retient seules). */
@@ -117,6 +119,14 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
     where.push(`(${parts.join(' OR ')})`);
   }
   if (f.recurring?.length) inList('t.recurring_id', f.recurring);
+  if (f.contreparties?.length) {
+    const ids = f.contreparties.filter((p): p is number => p != null);
+    const parts: string[] = [];
+    // Un compte invisible ne se filtre pas : on ne révèle pas quelles opérations vont vers lui.
+    if (ids.length) (parts.push(`(t.contrepartie_id IN (${ids.map(() => '?').join(',')}) AND acces(t.contrepartie_id) >= 1)`), params.push(...ids));
+    if (f.contreparties.includes(null)) parts.push('t.contrepartie_id IS NULL');
+    where.push(`(${parts.join(' OR ')})`);
+  }
   if (f.q?.trim()) {
     where.push('t.id IN (SELECT rowid FROM transaction_fts WHERE transaction_fts MATCH ?)');
     params.push(ftsQuery(f.q));
@@ -136,6 +146,19 @@ const FROM = `FROM "transaction" t
   LEFT JOIN category cp ON cp.id = c.parent_id
   LEFT JOIN personne pe ON pe.id = t.personne_id
   LEFT JOIN account ca ON ca.id = t.contrepartie_id`;
+
+/**
+ * Autre compte de l'opération (contrepartie), sans rien dire d'un compte que l'utilisateur ne voit pas : son nom et
+ * son identifiant sont masqués (`contrepartie_masquee` = 1, choix à la main = -1). Remplace les colonnes de `t.*`.
+ */
+export const CONTREPARTIE_COLONNES = `CASE WHEN acces(t.contrepartie_id) >= 1 THEN t.contrepartie_id END AS contrepartie_id,
+        CASE WHEN acces(t.contrepartie_id) >= 1 THEN ca.nom END AS contrepartie_nom,
+        CASE WHEN acces(t.contrepartie_id) >= 1 THEN ca.nature END AS contrepartie_nature,
+        CASE WHEN acces(t.contrepartie_id) >= 1 THEN ca.passage END AS contrepartie_passage,
+        CASE WHEN acces(t.contrepartie_id) >= 1 THEN ca.groupe_360 END AS contrepartie_groupe,
+        CASE WHEN t.contrepartie_id IS NOT NULL AND acces(t.contrepartie_id) = 0 THEN 1 ELSE 0 END AS contrepartie_masquee,
+        CASE WHEN t.contrepartie_manuelle IS NULL OR t.contrepartie_manuelle = 0 OR acces(t.contrepartie_manuelle) >= 1
+          THEN t.contrepartie_manuelle ELSE -1 END AS contrepartie_manuelle`;
 
 export const TX_SORTS = ['date', 'libelle', 'categorie', 'compte', 'montant'] as const;
 export type TxSort = (typeof TX_SORTS)[number];
@@ -216,7 +239,8 @@ export function listTransactions(db: DB, f: TxFilters) {
         c.nom AS categorie_nom, c.couleur AS categorie_couleur, cp.nom AS categorie_parent_nom, cp.couleur AS categorie_parent_couleur,
         (SELECT COUNT(*) FROM transaction_split s WHERE s.transaction_id = t.id) AS nb_parts,
         (SELECT r.nom FROM recurring r WHERE r.id = t.recurring_id) AS charge_nom,
-        CASE WHEN ${DEPENSE} OR ${REVENU} THEN 1 ELSE 0 END AS comptee
+        CASE WHEN ${DEPENSE} OR ${REVENU} THEN 1 ELSE 0 END AS comptee,
+        ${CONTREPARTIE_COLONNES}
        ${FROM} ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
     )
     .all(...params, pageSize, (page - 1) * pageSize);
@@ -251,7 +275,7 @@ export function exportTransactionsCsv(db: DB, f: TxFilters): string {
     page++;
     batch = listTransactions(db, { ...f, page, pageSize: 500 }).rows as Record<string, unknown>[];
   }
-  const head = ['Date budget', 'Date opération', 'Date valeur', 'Libellé', 'Libellé brut', 'Catégorie', 'Compte', 'Carte', 'Type', 'Personne', 'Montant', 'Note'];
+  const head = ['Date budget', 'Date opération', 'Date valeur', 'Libellé', 'Libellé brut', 'Catégorie', 'Compte', 'Carte', 'Type', 'Personne', 'Autre compte', 'Montant', 'Note'];
   const esc = (v: unknown) => {
     const s = v == null ? '' : String(v);
     return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -263,6 +287,7 @@ export function exportTransactionsCsv(db: DB, f: TxFilters): string {
       r.libelle_perso ?? r.libelle_suggere ?? r.libelle_brut, r.libelle_brut,
       r.categorie_parent_nom ? `${r.categorie_parent_nom} › ${r.categorie_nom}` : r.categorie_nom,
       r.compte_nom, r.carte_nom ?? (r.carte_last4 ? `… ${r.carte_last4}` : ''), r.type, r.personne_nom,
+      r.contrepartie_masquee ? 'Compte non partagé' : r.contrepartie_nom,
       fr(r.montant as number), r.note,
     ].map(esc).join(';'),
   );
@@ -394,7 +419,7 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
   // Paires de transferts ambiguës.
   const remaining = db
     .prepare(`SELECT t.id, t.account_id AS accountId, t.date_op AS dateOp, t.montant, t.libelle_brut, t.nature_op AS nature, a.nom AS compte
-      FROM "transaction" t JOIN account a ON a.id = t.account_id WHERE t.card_id IS NULL AND t.type = 'normal' AND t.type_manuel = 0`)
+      FROM "transaction" t JOIN account a ON a.id = t.account_id WHERE t.card_id IS NULL AND t.type = 'normal' AND t.type_manuel = 0 AND t.contrepartie_manuelle IS NULL`)
     .all() as { id: number; accountId: number; dateOp: string; montant: number; libelle_brut: string; nature: string | null; compte: string }[];
   const byId = new Map(remaining.map((r) => [r.id, r]));
   for (const amb of pairTransfers(remaining.map((r) => ({ ...r, libelle: r.libelle_brut }))).ambiguous) {

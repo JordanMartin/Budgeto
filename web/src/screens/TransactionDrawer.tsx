@@ -65,6 +65,11 @@ export function TransactionDrawer({
   // Charge fixe : « auto » suit le motif de la charge ; sinon rattachement à la main (ou « none »).
   const initialCharge = tx.recurring_manuel ? (tx.recurring_id ? String(tx.recurring_id) : 'none') : 'auto';
   const [charge, setCharge] = useState(initialCharge);
+  // Autre compte : « auto » suit le rapprochement ; sinon un compte choisi à la main, ou « aucun » (opération avec l'extérieur).
+  const initialAutre = tx.contrepartie_manuelle == null ? 'auto' : tx.contrepartie_manuelle === 0 ? 'aucun' : String(tx.contrepartie_manuelle);
+  const [autre, setAutre] = useState(initialAutre);
+  const [autreMotif, setAutreMotif] = useState(true);
+  const [motifValue, setMotifValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Correction = nouvelle règle : proposée dès que la catégorie change.
@@ -76,7 +81,7 @@ export function TransactionDrawer({
   const [partsLoaded, setPartsLoaded] = useState<Part[] | null>(null);
 
   useEffect(() => {
-    api<{ valeur: string }>(`/api/rules/pattern?libelle=${encodeURIComponent(tx.libelle_brut)}`).then((r) => setRuleValue(r.valeur), () => undefined);
+    api<{ valeur: string }>(`/api/rules/pattern?libelle=${encodeURIComponent(tx.libelle_brut)}`).then((r) => (setRuleValue(r.valeur), setMotifValue(r.valeur)), () => undefined);
     if (tx.nb_parts)
       api<{ montant: number; category_id: number | null; note: string | null }[]>(`/api/transactions/${tx.id}/splits`).then((rows) => {
         const p = rows.map((r) => ({ montant: euros(r.montant), category: r.category_id ? String(r.category_id) : '', note: r.note ?? '' }));
@@ -114,6 +119,12 @@ export function TransactionDrawer({
       { montant: '', category: '', note: '' },
     ]);
 
+  // Comptes proposés comme autre compte : tous les comptes visibles sauf celui de l'opération.
+  const autresComptes = (meta?.accounts ?? []).filter((a) => a.actif && a.id !== tx.account_id);
+  const compteChoisi = autresComptes.find((a) => String(a.id) === autre);
+  const autreExterne = !!compteChoisi && compteChoisi.nature === 'external' && autre !== initialAutre;
+  const nomAutre = tx.contrepartie_nom ?? (tx.contrepartie_masquee ? 'compte non partagé' : 'aucun');
+
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -134,6 +145,10 @@ export function TransactionDrawer({
       const typeChanged = type !== (tx.type_manuel ? tx.type : 'auto');
       if (typeChanged) body.type = type;
       if (personne !== initialPersonne) body.personne_id = personne === 'auto' ? 'auto' : personne === 'aucune' ? null : Number(personne);
+      if (autre !== initialAutre) {
+        body.contrepartie_id = autre === 'auto' ? 'auto' : autre === 'aucun' ? null : Number(autre);
+        if (autreExterne && autreMotif && motifValue.trim()) body.motif = motifValue.trim();
+      }
       if (charge !== initialCharge) body.recurring_id = charge === 'auto' ? 'auto' : charge === 'none' ? null : Number(charge);
       await api(`/api/transactions/${tx.id}`, { method: 'PATCH', body });
       if (partsChanged)
@@ -277,6 +292,49 @@ export function TransactionDrawer({
             </fieldset>
           ) : null}
           <SelectField label="Type" options={TYPE_OPTIONS} value={type} onChange={(e) => setType(e.target.value as Tx['type'] | 'auto')} hint="« Automatique » laisse les rapprochements décider." />
+          {!tx.card_id && tx.type !== 'reglement_carte' ? (
+            <>
+              <SelectField
+                label="Autre compte"
+                value={autre}
+                onChange={(e) => setAutre(e.target.value)}
+                options={[
+                  { value: 'auto', label: `Automatique${tx.contrepartie_manuelle == null ? ` (${nomAutre})` : ''}` },
+                  ...autresComptes.map((a) => ({
+                    value: String(a.id),
+                    label: a.nature === 'external' ? `${a.nom} (${a.passage ? 'compte de passage' : 'placement'})` : a.nom,
+                  })),
+                  ...(tx.contrepartie_manuelle === -1 ? [{ value: '-1', label: 'Compte non partagé' }] : []),
+                  { value: 'aucun', label: 'Aucun : opération avec l’extérieur' },
+                ]}
+                hint={
+                  autre === 'aucun'
+                    ? 'Jamais un virement interne : compté comme dépense ou revenu partout.'
+                    : compteChoisi?.nature === 'imported'
+                      ? 'Virement interne : apparié à l’opération inverse de ce compte, à 10 jours près.'
+                      : compteChoisi?.passage
+                        ? 'Compte de passage : compté comme dépense (ou revenu), avec la catégorie du compte.'
+                        : compteChoisi
+                          ? 'Placement : compté comme de l’épargne.'
+                          : '« Automatique » : l’autre côté du virement, ou le compte externe reconnu dans le libellé.'
+                }
+              />
+              {autreExterne ? (
+                <div className="rule-box">
+                  <label className="row">
+                    <input type="checkbox" checked={autreMotif} onChange={(e) => setAutreMotif(e.target.checked)} />
+                    Reconnaître aussi les libellés qui contiennent
+                  </label>
+                  {autreMotif ? (
+                    <>
+                      <input className="bd-input raw-input" aria-label="Motif du compte" value={motifValue} onChange={(e) => setMotifValue(e.target.value)} />
+                      <p className="caption">Devient le motif de libellé du compte {compteChoisi?.nom} (il remplace le motif actuel s’il y en a un).</p>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : null}
           {foyer.length > 1 || tx.personne_manuelle ? (
             <SelectField
               label="Personne"
