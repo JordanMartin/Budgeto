@@ -73,12 +73,12 @@ const GROUPS: { group: StatusSegment['group']; label: (n: number) => string }[] 
   { group: 'paid', label: (n) => (n > 1 ? 'payées' : 'payée') },
   { group: 'check', label: () => 'à vérifier' },
   { group: 'todo', label: () => 'à venir' },
-  { group: 'off', label: (n) => (n > 1 ? 'non suivies' : 'non suivie') },
+  { group: 'off', label: () => 'sans relevé' },
 ];
 
 /**
  * Barre unique découpée par échéance, largeur proportionnelle au montant, rangée par statut :
- * payées (vert), à vérifier (orange hachuré), à venir (vide), non suivies (gris). La légende donne
+ * payées (vert), à vérifier (orange hachuré), à venir (vide), sans relevé (gris). La légende donne
  * nombre et montant de chaque statut : la couleur n'est jamais la seule information.
  */
 export function StatusBar({
@@ -86,7 +86,7 @@ export function StatusBar({
 }: {
   segments: StatusSegment[];
   ariaLabel: string;
-  /** Libellés de légende propres à un usage (revenus : « reçus », « non suivis »). */
+  /** Libellés de légende propres à un usage (revenus : « reçus »). */
   labels?: Partial<Record<StatusSegment['group'], (n: number) => string>>;
 }) {
   const total = segments.reduce((s, x) => s + Math.max(0, x.value), 0) || 1;

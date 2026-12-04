@@ -8,7 +8,7 @@ import { addMonths, comptesDe, frontiereMoi, monthEnd, stats } from './stats.js'
 /**
  * Tableau de bord d'accueil : une seule réponse qui rassemble, pour un mois, les totaux,
  * le budget du mois, ce qui est à traiter, le patrimoine et les dernières opérations.
- * Tout est lu depuis les modules existants (statistiques, pilotage du budget, vue 360) :
+ * Tout est lu depuis les modules existants (statistiques, pilotage du budget, patrimoine) :
  * l'accueil n'a pas de règle de calcul propre, il garde ainsi les mêmes chiffres que les autres écrans.
  */
 
@@ -78,7 +78,7 @@ export function dashboard(db: DB, moisDemande?: string, ref = today(), moi?: num
   // Budget : le pilotage du mois de l'écran Budget.
   const budget = pilotageMois(db, mois, ref, moi);
 
-  // Patrimoine : lecture de la vue 360, et variation depuis la fin du mois précédant le mois affiché.
+  // Patrimoine : lecture des soldes par groupe, et variation depuis la fin du mois précédant le mois affiché.
   const v = accounts360(db, ref);
   const mesComptes = moi != null ? comptesDe(db, moi) : null;
   const retenu = (id: number) => !mesComptes || mesComptes.siens.includes(id);

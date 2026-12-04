@@ -14,7 +14,7 @@ import { stats } from './stats.js';
  *
  * Réel : revenus et dépenses du mois selon les conventions des statistiques (mêmes chiffres que
  * l'accueil et l'analyse). Un virement entre comptes suivis (ex. perso → joint) est neutre ;
- * un virement venant d'un compte non suivi est un revenu.
+ * un virement venant d'un compte de passage est un revenu.
  *
  * Vue Moi (`moi`) : le périmètre de la personne (ses comptes, voir perimetre.ts) : revenus et charges fixes de
  * ses comptes, ses enveloppes et les opérations de ses comptes.

@@ -163,7 +163,7 @@ export function setTitulaires(db: DB, accountId: number, ids: unknown): { ok: tr
 /**
  * Personne d'une opération dont elle n'a pas été choisie à la main, dans cet ordre :
  *  1. opération carte : le porteur de la carte ;
- *  2. virement reçu d'un autre compte (suivi ou non suivi) : le titulaire du compte d'origine, s'il est seul ;
+ *  2. virement reçu d'un autre compte (importé ou de passage) : le titulaire du compte d'origine, s'il est seul ;
  *  3. sinon : le titulaire du compte, s'il est seul. Sans réponse, l'opération reste partagée (null).
  */
 export function personneOf(

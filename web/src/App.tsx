@@ -181,6 +181,9 @@ export function App() {
     { id: 'transactions', label: 'Transactions', icon: 'list', section: 'Suivre' },
     { id: 'analyse', label: 'Analyse', icon: 'chart' },
     { id: 'budget', label: 'Budget', icon: 'budget', section: 'Prévoir', subs: [
+      { label: 'Mois', href: '#/budget' },
+      { label: 'Année', href: '#/budget?periode=annee' },
+      { label: 'Projets', href: '#/budget?voir=projets' },
       { label: 'Revenus fixes', href: '#/budget?voir=revenus-fixes' },
       { label: 'Charges fixes', href: '#/budget?voir=charges-fixes' },
       { label: 'Enveloppes', href: '#/budget?voir=enveloppes' },
@@ -284,3 +287,13 @@ export interface ScreenProps {
 
 /** Vue Moi active : identifiant de la personne de l'utilisateur, sinon null (vue Foyer). */
 export const vueMoi = (moi: Moi | null): number | null => (moi?.vue === 'moi' && moi.personne_id != null ? moi.personne_id : null);
+/**
+ * Filtre par défaut de la vue Moi (Transactions, Analyse) : ses comptes, comme le Budget et l'Accueil. Ce qu'elle verse
+ * aux comptes partagés sort de son périmètre (dépense), et ce qu'elle paie avec la carte du compte joint n'est pas
+ * compté une seconde fois. Sans compte à elle : ses opérations (filtre par personne). null : vue Foyer.
+ */
+export const filtreMoi = (moi: Moi | null): { accounts: number[] } | { personnes: number[] } | null => {
+  const p = vueMoi(moi);
+  if (p == null) return null;
+  return moi?.comptes?.length ? { accounts: moi.comptes } : { personnes: [p] };
+};
