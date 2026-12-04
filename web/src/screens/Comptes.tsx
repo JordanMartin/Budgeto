@@ -30,7 +30,7 @@ interface Overview {
   }[];
 }
 
-const TITLES = { courant: 'Disponible', epargne: 'Épargne réglementée', placement: 'Placements' };
+const TITLES = { courant: 'Disponible', epargne: 'Épargne', placement: 'Placements' };
 
 export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
   const { data, reload } = useApi<Overview>('/api/overview');

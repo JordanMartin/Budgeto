@@ -64,7 +64,7 @@ const STATUTS: Record<string, { label: string; tone: Tone }> = {
   non_importee: { label: 'Pas encore importée', tone: 'neutral' },
   externe: { label: 'Non suivie', tone: 'neutral' },
 };
-const GROUPES = { courant: 'Disponible', epargne: 'Épargne réglementée', placement: 'Placements' } as const;
+const GROUPES = { courant: 'Disponible', epargne: 'Épargne', placement: 'Placements' } as const;
 
 function PanelLink({ label, onClick }: { label: string; onClick: () => void }) {
   return (
