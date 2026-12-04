@@ -8,9 +8,11 @@ import {
   Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, Send, Copy, Trash2, Merge, Plug, KeyRound, ExternalLink, FileSpreadsheet, Clock, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
+import { Floating } from './Floating';
 import { AccountIcon, CategoryIcon, IconBadge, groupIconKey } from '../icons';
 
 export { formatCents, formatDate };
+export { Floating, type FloatingProps } from './Floating';
 
 export type TxType = 'normal' | 'transfert_interne' | 'reglement_carte';
 
@@ -446,33 +448,50 @@ export interface RowMenuItem {
 /** Petit menu d'actions d'une ligne : un bouton « … » qui ouvre la liste. */
 export function RowMenu({ items, label }: { items: RowMenuItem[]; label: string }) {
   const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
   return (
     <div className="bd-rowmenu">
-      <button type="button" className="bd-rowmenu-btn" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={btn} type="button" className="bd-rowmenu-btn" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon name="more" />
       </button>
-      {open ? (
-        <>
-          <div className="bd-rowmenu-backdrop" onClick={() => setOpen(false)} />
-          <div className="bd-rowmenu-list" role="menu" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
-            {items.map((it) => (
-              <button
-                key={it.label}
-                type="button"
-                role="menuitem"
-                title={it.hint}
-                onClick={() => {
-                  setOpen(false);
-                  it.onClick();
-                }}
-              >
-                <Icon name={it.icon} />
-                {it.label}
-              </button>
-            ))}
-          </div>
-        </>
-      ) : null}
+      <Floating anchor={btn} open={open} onClose={() => setOpen(false)} align="end" className="bd-rowmenu-list" role="menu" aria-label={label} focusFirst>
+        <MenuKeys>
+          {items.map((it) => (
+            <button
+              key={it.label}
+              type="button"
+              role="menuitem"
+              title={it.hint}
+              onClick={() => {
+                setOpen(false);
+                it.onClick();
+              }}
+            >
+              <Icon name={it.icon} />
+              {it.label}
+            </button>
+          ))}
+        </MenuKeys>
+      </Floating>
+    </div>
+  );
+}
+/** Flèches haut/bas entre les entrées d'un menu. */
+export function MenuKeys({ children }: { children: ReactNode }) {
+  return (
+    <div
+      className="bd-menu-items"
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+        const list = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')];
+        if (!list.length) return;
+        e.preventDefault();
+        const i = list.indexOf(document.activeElement as HTMLElement);
+        const n = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+        list[n].focus();
+      }}
+    >
+      {children}
     </div>
   );
 }

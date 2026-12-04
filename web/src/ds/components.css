@@ -104,12 +104,14 @@ select.bd-input { appearance: none; padding-right: 32px; background-image: linea
 .bd-acc-row.is-passage .bd-acc-icon, .bd-acc-row.is-passage .tx-lead > :first-child { opacity: .75; }
 .bd-acc-nosolde { color: var(--ink-muted); font-weight: 600; }
 .bd-rowmenu { position: relative; }
+/* Calques flottants (Floating) : posés dans <body>, jamais rognés par une carte ou un panneau. */
+.bd-floating { z-index: 60; overflow: auto; overscroll-behavior: contain; outline: none; }
+.bd-menu-items { display: flex; flex-direction: column; }
 .bd-acc-head-right { display: flex; align-items: center; gap: var(--space-2); }
 .bd-rowmenu-btn { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-muted); cursor: pointer; }
 .bd-rowmenu-btn:hover, .bd-rowmenu-btn[aria-expanded='true'] { background: var(--surface-sunken); color: var(--ink); }
 .bd-rowmenu-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.bd-rowmenu-backdrop { position: fixed; inset: 0; z-index: 40; }
-.bd-rowmenu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 41; display: flex; flex-direction: column; min-width: 200px; padding: var(--space-1); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); }
+.bd-rowmenu-list { display: flex; flex-direction: column; min-width: 200px; padding: var(--space-1); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); }
 .bd-rowmenu-list button { display: flex; align-items: center; gap: var(--space-2); padding: 7px 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; white-space: nowrap; cursor: pointer; }
 .bd-rowmenu-list button:hover, .bd-rowmenu-list button:focus-visible { background: var(--surface-sunken); }
 .bd-rowmenu-list svg { width: 16px; height: 16px; color: var(--ink-muted); }
