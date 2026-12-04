@@ -288,6 +288,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
           account={editAccount}
           meta={meta}
           moiPersonne={moi?.personne_id}
+          gestion={!!moi?.gestion}
           onClose={() => setEditAccount(null)}
           onSaved={() => {
             setEditAccount(null);

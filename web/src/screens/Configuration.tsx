@@ -4,7 +4,7 @@ import { api, type Moi } from '../api';
 import type { ScreenProps } from '../App';
 import { Alert, Badge, Button, Field, Icon, Panel, PersonTag, Segmented, SelectField } from '../ds';
 import { ChevronRight } from 'lucide-react';
-import { formatDate, parseCents, todayIso } from '../format';
+import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { Modal } from '../Modal';
 import { RecoveryCodes } from './RecoveryCodes';
@@ -49,7 +49,7 @@ export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: Sc
             <p className="muted" style={{ margin: 0 }}>Les personnes du foyer sont titulaires des comptes, porteuses des cartes et ont leur part des charges fixes. Chaque opération est rattachée à une personne, ce qui permet de filtrer ses dépenses et ses revenus.</p>
           </div>
         </header>
-        <Personnes personnes={personnes.data ?? []} onChange={refresh} />
+        <Personnes personnes={personnes.data ?? []} onChange={refresh} gestion={!!moi?.gestion} />
         <Rattachement multi={(personnes.data?.length ?? 0) > 1} />
       </section>
 
@@ -70,7 +70,7 @@ export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: Sc
             <p className="muted" style={{ margin: 0 }}>Une dépense hors enveloppe et hors charge fixe au-delà de ce seuil est un achat ponctuel : l’écran Budget propose de la financer par un projet, de l’étaler, de la prendre sur l’épargne ou de la garder dans le mois.</p>
           </div>
         </header>
-        <SeuilAchatPonctuel />
+        <SeuilAchatPonctuel gestion={!!moi?.gestion} />
       </section>
 
       <section id="categories" className="stack-lg" aria-labelledby="titre-categories">
@@ -300,7 +300,8 @@ function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbP
   );
 }
 
-function Personnes({ personnes, onChange }: { personnes: Personne[]; onChange: () => void }) {
+/** Personnes du foyer : ajoutées, renommées et supprimées par les membres qui gèrent le foyer. */
+function Personnes({ personnes, onChange, gestion }: { personnes: Personne[]; onChange: () => void; gestion: boolean }) {
   const [editing, setEditing] = useState<Partial<Personne> | null>(null);
   const usage = (u: Personne['usage']) =>
     [
@@ -313,8 +314,12 @@ function Personnes({ personnes, onChange }: { personnes: Personne[]; onChange: (
     <Panel
       title="Personnes du foyer"
       icon="users"
-      subtitle="Prénoms ou libellés libres. Un compte avec plusieurs titulaires est un compte partagé."
-      actions={<Button size="sm" icon="plus" onClick={() => setEditing({})}>Ajouter une personne</Button>}
+      subtitle={
+        gestion
+          ? 'Prénoms ou libellés libres. Un compte avec plusieurs titulaires est un compte partagé.'
+          : 'Un compte avec plusieurs titulaires est un compte partagé. Seuls les membres qui gèrent le foyer ajoutent ou modifient les personnes.'
+      }
+      actions={gestion ? <Button size="sm" icon="plus" onClick={() => setEditing({})}>Ajouter une personne</Button> : undefined}
     >
       {personnes.length ? (
         <div className="stack">
@@ -324,7 +329,7 @@ function Personnes({ personnes, onChange }: { personnes: Personne[]; onChange: (
                 <b>{p.nom}</b>
                 <span className="caption">{usage(p.usage)}</span>
               </div>
-              <Button size="sm" variant="quiet" onClick={() => setEditing(p)}>Modifier</Button>
+              {gestion ? <Button size="sm" variant="quiet" onClick={() => setEditing(p)}>Modifier</Button> : null}
             </div>
           ))}
         </div>
@@ -438,7 +443,7 @@ function Security() {
 }
 
 /** Seuil d'un achat ponctuel (écran Budget, « À traiter »). */
-function SeuilAchatPonctuel() {
+function SeuilAchatPonctuel({ gestion }: { gestion: boolean }) {
   const r = useApi<{ seuil: number }>('/api/budget/reglages');
   const [valeur, setValeur] = useState<string | null>(null);
   const [etat, setEtat] = useState<string | null>(null);
@@ -457,6 +462,11 @@ function SeuilAchatPonctuel() {
   };
   return (
     <Panel title="Achats ponctuels" icon="layers">
+      {!gestion ? (
+        <p className="muted" style={{ margin: 0 }}>
+          Une dépense de {r.data ? formatCents(r.data.seuil) : '…'} ou plus est proposée comme achat ponctuel. Seuls les membres qui gèrent le foyer changent ce seuil.
+        </p>
+      ) : (
       <div className="row" style={{ alignItems: 'flex-end' }}>
         <Field label="Seuil (par défaut 200 €)" amount inputMode="decimal" value={courant} onChange={(e) => (setValeur(e.target.value), setEtat(null))} />
         <Button onClick={save} disabled={valeur == null}>
@@ -464,6 +474,7 @@ function SeuilAchatPonctuel() {
         </Button>
         {etat ? <span className="caption">{etat}</span> : null}
       </div>
+      )}
     </Panel>
   );
 }
