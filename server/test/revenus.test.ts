@@ -16,7 +16,7 @@ const j = (op: string, lib: string, amount: number): Line => ({ op, lib, amount,
 /**
  * Mai à novembre 2026.
  * Compte perso (Alex) : salaire vers le 28 (montant variable), remboursement carte, virement vers le joint.
- * Compte joint : arrivée du virement d'Alex (transfert interne, neutre), virement de Sam depuis un compte non suivi
+ * Compte joint : arrivée du virement d'Alex (transfert interne, neutre), virement de Sam depuis un compte de passage
  * (revenu), allocation CAF le 5 (absente en octobre), loyer le 3.
  */
 function lignes(): { perso: Line[]; joint: Line[] } {
@@ -59,7 +59,7 @@ describe('revenus fixes', () => {
     const noms = d.map((x) => x.motif);
     expect(noms.some((m) => m.includes('ACME'))).toBe(true);
     expect(noms.some((m) => m.includes('CAF'))).toBe(true);
-    // Virement de Sam depuis un compte non suivi : revenu du foyer suivi.
+    // Virement de Sam depuis un compte de passage : revenu du foyer suivi.
     expect(d.some((x) => x.accountId === joint && x.motif.includes('CCP'))).toBe(true);
     // Arrivée du virement d'Alex (compte suivi) : neutre. Avoir carte : jamais un revenu.
     expect(noms.some((m) => m.includes('REGULARISATION'))).toBe(false);
@@ -124,7 +124,7 @@ describe('revenus fixes', () => {
     expect(b.revenus).toMatchObject({ attendu: 261000 + 40000, recu: 261000, nombre: 2 });
     expect(b.depenses).toEqual({ charges: 120000, enveloppes: 50000, total: 170000 });
     expect(b.marge).toBe(301000 - 170000);
-    // Réel : salaire + virement de Sam (compte non suivi) + CAF + avoir non compté.
+    // Réel : salaire + virement de Sam (compte de passage) + CAF + avoir non compté.
     expect(b.reel.revenus).toBe(261000 + 90000 + 15000);
     expect(b.reel.autresRevenus).toBe(90000 + 15000);
 

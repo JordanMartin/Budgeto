@@ -58,6 +58,8 @@ interface Charge {
   enCours: boolean;
   echeance: Echeance | null;
   historique: Echeance[];
+  /** Ligne anonyme : les charges d'un compte que l'on voit en totaux seulement, regroupées (leur nombre). */
+  regroupees?: number;
 }
 export interface Overview {
   mois: string;
@@ -110,14 +112,14 @@ const STATUTS_DEBIT: Record<Statut, { label: string; tone: 'credit' | 'warning' 
   absente: { label: 'Absente', tone: 'warning' },
   a_venir: { label: 'À venir', tone: 'neutral' },
   non_importee: { label: 'Pas encore importée', tone: 'neutral' },
-  externe: { label: 'Non suivie', tone: 'neutral' },
+  externe: { label: 'Sans relevé', tone: 'neutral' },
 };
 const STATUTS_CREDIT: typeof STATUTS_DEBIT = {
   ...STATUTS_DEBIT,
   payee: { label: 'Reçu', tone: 'credit' },
   absente: { label: 'Absent', tone: 'warning' },
   non_importee: { label: 'Pas encore importé', tone: 'neutral' },
-  externe: { label: 'Non suivi', tone: 'neutral' },
+  externe: { label: 'Sans relevé', tone: 'neutral' },
 };
 export const statutsOf = (sens: Sens) => (sens === 'credit' ? STATUTS_CREDIT : STATUTS_DEBIT);
 
@@ -139,9 +141,10 @@ const TXT = {
     videAide: 'Suivez une charge détectée, ou déclarez-la avec son motif de libellé.',
     sansRep: (n: number) => `${n} charge${n > 1 ? 's' : ''} sans répartition.`,
     detectes: 'Charges détectées',
-    detectesSous: 'Débits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant.',
+    detectesSous: 'Débits réguliers qui ne sont pas encore des charges fixes : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant.',
     suivre: 'Suivre cette charge',
     autres: 'Autres charges fixes',
+    periodiques: 'trimestrielles, annuelles…',
     arretee: (n: number) => `arrêtée${n > 1 ? 's' : ''}`,
     arreteeSeule: 'Arrêtée',
     groupes: undefined as GroupLabels | undefined,
@@ -161,12 +164,13 @@ const TXT = {
     sansRep: (n: number) => `${n} revenu${n > 1 ? 's' : ''} sans attribution.`,
     detectes: 'Revenus détectés',
     detectesSous:
-      'Crédits réguliers non suivis : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant. Les virements venant de vos comptes suivis n’en font pas partie.',
+      'Crédits réguliers qui ne sont pas encore des revenus fixes : même libellé, au plus une fois par période, à jour presque fixe ou à montant constant. Les virements venant de vos autres comptes importés n’en font pas partie.',
     suivre: 'Suivre ce revenu',
     autres: 'Autres revenus fixes',
+    periodiques: 'trimestriels, annuels…',
     arretee: () => 'arrêtés',
     arreteeSeule: 'Arrêté',
-    groupes: { paid: (n: number) => (n > 1 ? 'reçus' : 'reçu'), off: (n: number) => (n > 1 ? 'non suivis' : 'non suivi') } as GroupLabels | undefined,
+    groupes: { paid: (n: number) => (n > 1 ? 'reçus' : 'reçu')} as GroupLabels | undefined,
   },
 };
 
@@ -285,7 +289,7 @@ export const ChargesSection = forwardRef<
   };
 
   const add = () => {
-    // Par défaut, le premier compte suivi ; « Externe (non suivi) » reste au choix.
+    // Par défaut, le premier compte suivi ; « Hors comptes importés » reste au choix.
     const first = meta?.accounts.find((a) => a.nature === 'imported' && a.actif);
     setForm({ ...EMPTY, account_id: first ? String(first.id) : '', parts: [] });
   };
@@ -371,7 +375,7 @@ export const ChargesSection = forwardRef<
               </Button>
             ) : null
           }
-          detailLabel={`Voir les ${dues.length} échéance${dues.length > 1 ? 's' : ''}`}
+          detailLabel={dues.length > 1 ? `Voir les ${dues.length} échéances` : 'Voir l’échéance'}
           summary={
             <div className="fold-body">
               <StatusBar
@@ -405,8 +409,10 @@ export const ChargesSection = forwardRef<
               ) : null}
               {autres.length ? (
                 <p className="caption fold-next">
-                  {T.autres} : {autresEnCours} en cours hors échéance
-                  {autres.length - autresEnCours ? ` · ${autres.length - autresEnCours} ${T.arretee(autres.length - autresEnCours)} ou hors période` : ''}
+                  {T.autres} :{' '}
+                  {autresEnCours ? `${autresEnCours} sans échéance en ${formatMonth(mois).split(' ')[0]} (${T.periodiques})` : ''}
+                  {autresEnCours && autres.length - autresEnCours ? ' · ' : ''}
+                  {autres.length - autresEnCours ? `${autres.length - autresEnCours} ${T.arretee(autres.length - autresEnCours)} ou hors période` : ''}
                 </p>
               ) : null}
             </div>
@@ -442,11 +448,17 @@ export const ChargesSection = forwardRef<
                       <tr key={c.id}>
                         <td>
                           <div className="charge-name">
-                            <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
-                              {c.nom}
-                            </button>
+                            {c.regroupees ? (
+                              <span title="Compte visible en totaux seulement : le détail n’est pas partagé.">{c.nom}</span>
+                            ) : (
+                              <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
+                                {c.nom}
+                              </button>
+                            )}
                             <span className="caption">
-                              {[c.compte ?? 'Externe (non suivi)', c.periodicite !== 'mensuel' ? periodLabel(c.periodicite) : null].filter(Boolean).join(' · ')}
+                              {c.regroupees
+                                ? `${c.regroupees} ${sens === 'credit' ? (c.regroupees > 1 ? 'revenus regroupés' : 'revenu') : c.regroupees > 1 ? 'charges regroupées' : 'charge'} · détail non partagé`
+                                : [c.compte ?? 'Hors comptes importés', c.periodicite !== 'mensuel' ? periodLabel(c.periodicite) : null].filter(Boolean).join(' · ')}
                             </span>
                           </div>
                         </td>
@@ -465,7 +477,7 @@ export const ChargesSection = forwardRef<
                         </td>
                         <td className="caption">{repartitionLabel(c)}</td>
                         <td className="bd-num">
-                          {c.account_id ? (
+                          {c.account_id && !c.regroupees ? (
                             <Button size="sm" variant="quiet" onClick={() => navigate('transactions', { recurring: String(c.id), accounts: String(c.account_id) })}>
                               Opérations
                             </Button>
@@ -502,12 +514,16 @@ export const ChargesSection = forwardRef<
                     {autres.map((c) => (
                       <tr key={c.id} className={c.enCours ? undefined : 'row-off'}>
                         <td>
-                          <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
-                            {c.nom}
-                          </button>
+                          {c.regroupees ? (
+                            <span>{c.nom}</span>
+                          ) : (
+                            <button type="button" className="link-btn" onClick={() => setForm(fromCharge(c))}>
+                              {c.nom}
+                            </button>
+                          )}
                         </td>
-                        <td>{c.compte ?? <span className="muted">Externe (non suivi)</span>}</td>
-                        <td>{c.enCours ? `${periodLabel(c.periodicite)}, vers le ${c.jourEffectif}` : c.actif ? 'Hors période' : T.arreteeSeule}</td>
+                        <td>{c.regroupees ? <span className="caption">détail non partagé</span> : c.compte ?? <span className="muted">Hors comptes importés</span>}</td>
+                        <td>{c.enCours ? (c.regroupees ? 'En cours' : `${periodLabel(c.periodicite)}, vers le ${c.jourEffectif}`) : c.actif ? 'Hors période' : T.arreteeSeule}</td>
                         <td className="bd-num">{formatCents(c.montant_attendu ?? c.dernierMontant ?? 0)}</td>
                         <td className="caption">{repartitionLabel(c)}</td>
                       </tr>
@@ -615,7 +631,7 @@ export function PersonnesPanel({ mois, revenus, charges }: { mois: string; reven
   );
 }
 
-/** Fenêtre des débits (ou crédits) réguliers non suivis : les suivre ou les écarter. */
+/** Fenêtre des débits (ou crédits) réguliers pas encore suivis : les suivre ou les écarter. */
 function DetectesModal({ sens, items, onFollow, onIgnore, onClose }: { sens: Sens; items: Detected[]; onFollow: (d: Detected) => void; onIgnore: (d: Detected) => void; onClose: () => void }) {
   const T = TXT[sens];
   return (
@@ -811,12 +827,12 @@ function ChargeForm({
               const v = e.target.value;
               setF((x) => ({ ...x, account_id: v, parts: x.parts.length || !shown('repartition') ? x.parts : defaultParts(v ? Number(v) : null) }));
             }}
-            options={[...accounts.map((a) => ({ value: String(a.id), label: a.nom })), { value: '', label: 'Externe (non suivi)' }]}
+            options={[...accounts.map((a) => ({ value: String(a.id), label: a.nom })), { value: '', label: 'Hors comptes importés' }]}
             hint={
               externe
                 ? revenu
-                  ? 'Reçu sur un compte non suivi : compté pour son montant attendu, sans rapprochement.'
-                  : 'Payée depuis un compte non suivi : comptée pour son montant attendu, sans rapprochement.'
+                  ? 'Reçu sur un compte qui n’est pas importé (un compte de passage, par exemple) : compté pour son montant attendu, sans rapprochement.'
+                  : 'Payée depuis un compte qui n’est pas importé (un compte de passage, par exemple) : comptée pour son montant attendu, sans rapprochement.'
                 : undefined
             }
           />

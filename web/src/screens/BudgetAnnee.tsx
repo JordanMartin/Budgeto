@@ -15,12 +15,13 @@ export interface PilotageAnnee {
   annee: number;
   part: boolean;
   /** epargne : virements réels vers l'épargne (objectif pour les mois prévus) ; commun : versé au commun (vue Moi) ; solde : revenus − dépenses − commun. */
-  mois: { mois: string; prevu: boolean; revenus: number; fixes: number; courant: number; achats: number; commun: number; epargne: number; solde: number }[];
+  /** etat : vide (avant les premières données), reel, en_cours (mois en cours, partiel), prevu. */
+  mois: { mois: string; prevu: boolean; etat: 'vide' | 'reel' | 'en_cours' | 'prevu'; revenus: number; fixes: number; courant: number; achats: number; commun: number; epargne: number; solde: number }[];
   total: {
     revenus: number; fixes: number; courant: number; achats: number; commun: number; solde: number;
     /** Épargne réelle des mois écoulés, face à l'objectif de ces mois. */
     epargne: number; objectifEpargne: number; objectifEpargneAnnee: number;
-    nbAchats: number; moisReels: number;
+    nbAchats: number; moisReels: number; moisTermines: number; premierMois: string;
   };
   projets: {
     id: number; nom: string; icone: string | null; type: 'projet' | 'etalement'; montant: number; mois_debut: string; mois_cible: string | null;
@@ -38,20 +39,28 @@ export function BudgetAnnee({ annee }: { annee: number }) {
   if (!d) return <p className="caption">Chargement…</p>;
   const t = d.total;
   const prevus = d.mois.filter((m) => m.prevu);
-  const pctObjectif = t.objectifEpargne ? Math.round((t.epargne / t.objectifEpargne) * 100) : null;
+  const enCours = d.mois.find((m) => m.etat === 'en_cours');
+  const vides = d.mois.filter((m) => m.etat === 'vide');
+  // Période couverte par les données : « sur 7 mois (depuis juin, décembre en cours) ».
+  const couverture =
+    `sur ${t.moisReels} mois` +
+    (vides.length || enCours ? ` (${[vides.length ? `depuis ${nomMois(d.mois[vides.length].mois)}` : null, enCours ? `${nomMois(enCours.mois)} en cours` : null].filter(Boolean).join(', ')})` : '');
   // Épargne de l'année : réelle pour les mois écoulés, l'objectif pour les mois à venir.
   const epargneAnnee = Math.max(0, d.mois.reduce((s, m) => s + m.epargne, 0));
+  // Flux de l'année : ce qui sort (épargne comprise) peut dépasser les revenus ; l'écart vient alors des réserves.
+  const sorties = t.fixes + (d.part ? t.commun : 0) + t.courant + t.achats + epargneAnnee;
+  const reserves = Math.max(0, sorties - t.revenus);
   return (
     <>
       <div className="stats stats-5">
-        <Stat label={`Revenus ${annee}`} icon="income" value={<span className="bd-amount bd-amount-lg is-credit">{euros(t.revenus)}</span>} hint={prevus.length ? `dont ${euros(prevus.reduce((s, m) => s + m.revenus, 0))} prévus` : `sur ${t.moisReels} mois`} />
+        <Stat label={`Revenus ${annee}`} icon="income" value={<span className="bd-amount bd-amount-lg is-credit">{euros(t.revenus)}</span>} hint={prevus.length ? `dont ${euros(prevus.reduce((s, m) => s + m.revenus, 0))} prévus · réel ${couverture}` : couverture} />
         <Stat label="Dépenses courantes" icon="spend" value={<span className="bd-amount bd-amount-lg">{euros(t.fixes + t.courant)}</span>} hint={`${euros(t.fixes)} de charges fixes`} />
         <Stat label="Achats ponctuels" icon="layers" value={<span className="bd-amount bd-amount-lg">{euros(t.achats)}</span>} hint={t.nbAchats ? `${t.nbAchats} ${t.nbAchats > 1 ? 'achats cette année' : 'achat cette année'}` : 'aucun achat cette année'} />
         <Stat
           label="Épargne"
           icon="budget"
           value={<span className="bd-amount bd-amount-lg is-brand">{euros(t.epargne)}</span>}
-          hint={t.objectifEpargne ? `sur ${euros(t.objectifEpargne)} visés · ${pctObjectif} %` : 'virements vers livrets et placements'}
+          hint={t.objectifEpargne ? (t.epargne > 0 ? `sur ${euros(t.objectifEpargne)} visés · ${Math.round((t.epargne / t.objectifEpargne) * 100)} % de l’objectif` : `rien d’épargné sur ${euros(t.objectifEpargne)} visés`) : 'virements vers livrets et placements'}
         />
         <Stat
           label="Solde de l’année"
@@ -61,7 +70,16 @@ export function BudgetAnnee({ annee }: { annee: number }) {
         />
       </div>
 
-      <Panel title="Mois par mois" icon="chart" subtitle={`Barres : ce qui sort · trait vert : revenus · pastille : solde du mois (revenus − dépenses${d.part ? ' − versé au commun' : ''})`} actions={<Legende commun={d.part} />}>
+      <Panel
+        title="Mois par mois"
+        icon="chart"
+        subtitle={
+          `Barres : ce qui sort · trait vert : revenus · pastille : solde du mois (revenus − dépenses${d.part ? ' − versé au commun' : ''})` +
+          (vides.length ? ` · pas de données avant ${nomMois(d.mois[vides.length].mois)}` : '') +
+          (enCours ? ` · ${nomMois(enCours.mois)} en cours` : '')
+        }
+        actions={<Legende commun={d.part} />}
+      >
         <Colonnes mois={d.mois} />
       </Panel>
 
@@ -69,13 +87,20 @@ export function BudgetAnnee({ annee }: { annee: number }) {
         <Panel title="Projets dans le temps" icon="recurring" subtitle="La barre se remplit chaque mois, le rond marque l’achat">
           {d.projets.length ? <Gantt annee={annee} projets={d.projets} /> : <p className="caption pil-empty">Aucun projet sur cette année. Créez-en depuis la vue Mois.</p>}
         </Panel>
-        <Panel title={`Où sont allés les ${euros(t.revenus)}`} icon="transfer" subtitle={prevus.length ? (prevus.length === 1 ? `${moisCourt(prevus[0].mois)} prévu, le reste réel` : `${moisCourt(prevus[0].mois)} à déc. prévus, le reste réel`) : undefined}>
+        <Panel
+          title={`Où sont allés les ${euros(t.revenus)}`}
+          icon="transfer"
+          subtitle={[
+            prevus.length ? (prevus.length === 1 ? `${moisCourt(prevus[0].mois)} prévu, le reste réel` : `${moisCourt(prevus[0].mois)} à déc. prévus, le reste réel`) : null,
+            reserves ? `${euros(reserves)} de plus que les revenus, pris sur les soldes et l’épargne` : null,
+          ].filter(Boolean).join(' · ') || undefined}
+        >
           {t.revenus > 0 ? (
             <Flux
               label="Répartition des revenus de l'année"
               height={260}
-              total={t.revenus}
-              sources={[{ nom: 'Revenus', montant: t.revenus }]}
+              total={t.revenus + reserves}
+              sources={[{ nom: 'Revenus', montant: t.revenus }, { nom: 'Réserves', montant: reserves, attendu: true }]}
               pots={[
                 { nom: POTS.charges.label, montant: t.fixes, color: POTS.charges.color },
                 ...(d.part ? [{ nom: 'Au commun', montant: t.commun, color: POTS.commun.color }] : []),
@@ -95,6 +120,9 @@ export function BudgetAnnee({ annee }: { annee: number }) {
     </>
   );
 }
+
+/** Nom du mois seul, en minuscules : « juin ». */
+const nomMois = (m: string) => formatMonth(m).split(' ')[0].toLowerCase();
 
 function Legende({ commun }: { commun: boolean }) {
   return (
@@ -131,7 +159,7 @@ function Colonnes({ mois }: { mois: PilotageAnnee['mois'] }) {
   const ticks: number[] = [];
   for (let v = 0; v <= max; v += pas) ticks.push(v);
   // Le trait des revenus commence au premier mois qui a des données.
-  const debut = Math.max(0, mois.findIndex((m) => m.prevu || m.revenus || m.fixes || m.courant || m.achats));
+  const debut = Math.max(0, mois.findIndex((m) => m.etat !== 'vide' && (m.prevu || m.revenus || m.fixes || m.courant || m.achats)));
   const ligne = mois.slice(debut).map((m, k) => `${k ? 'L' : 'M'}${L + (k + debut) * cw + cw / 2} ${y(m.revenus)}`).join(' ');
   // Mois marquants : le plus gros achat ponctuel de l'année, s'il y en a.
   const top1 = [...mois].sort((a, b) => b.achats - a.achats)[0];
@@ -155,17 +183,19 @@ function Colonnes({ mois }: { mois: PilotageAnnee['mois'] }) {
               [m.achats, POTS.projets.color],
             ] as const;
             return (
-              <g key={m.mois} className={m.prevu ? 'cols-prevu' : undefined}>
+              <g key={m.mois} className={m.prevu ? 'cols-prevu' : m.etat === 'vide' ? 'cols-vide' : undefined}>
                 {segs.map(([v, c], i) => {
                   if (v <= 0) return null;
                   const r = <rect key={i} x={x} y={y(b + v)} width={bw} height={Math.max(1, y(b) - y(b + v) - 1)} fill={c} />;
                   b += v;
                   return r;
                 })}
-                <text x={x + bw / 2} y={H - bot + 16} textAnchor="middle" className="cols-tick">
+                {m.etat === 'vide' ? <rect x={x} y={top} width={bw} height={H - top - bot - 1} rx={4} className="cols-vide-zone" /> : null}
+                <text x={x + bw / 2} y={H - bot + 16} textAnchor="middle" className={'cols-tick' + (m.etat === 'en_cours' ? ' is-en-cours' : '')}>
                   {moisCourt(m.mois)}
+                  {m.etat === 'en_cours' ? '*' : ''}
                 </text>
-                {m.revenus || m.fixes || m.courant ? (
+                {m.etat !== 'vide' && (m.revenus || m.fixes || m.courant) ? (
                   <g>
                     <rect x={x + bw / 2 - 27} y={H - bot + 24} width={54} height={18} rx={9} className={m.solde >= 0 ? 'cols-chip is-pos' : 'cols-chip is-neg'} />
                     <text x={x + bw / 2} y={H - bot + 37} textAnchor="middle" className={m.solde >= 0 ? 'cols-chip-t is-pos' : 'cols-chip-t is-neg'}>

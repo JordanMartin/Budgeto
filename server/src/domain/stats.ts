@@ -327,7 +327,7 @@ export interface Alimentation {
 /**
  * Qui alimente les comptes partagés (plusieurs titulaires) : leurs entrées d'argent hors opérations carte,
  * par personne. Les virements depuis un compte suivi (transferts internes) comptent comme les virements
- * reçus d'un compte non suivi.
+ * reçus d'un compte de passage.
  */
 export function alimentation(db: DB, from: string, to: string, accounts?: number[]): Alimentation[] {
   const du = from.length === 7 ? `${from}-01` : from;

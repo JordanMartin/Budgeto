@@ -544,10 +544,12 @@ export interface PanelProps {
   children?: ReactNode;
   /** Icône de section, dans une pastille avant le titre. */
   icon?: IconName;
+  /** Ancre de la section (lien `#/…?voir=…`). */
+  id?: string;
 }
-export function Panel({ title, subtitle, actions, flush, className, children, icon }: PanelProps) {
+export function Panel({ title, subtitle, actions, flush, className, children, icon, id }: PanelProps) {
   return (
-    <section className={cx('bd-panel', className)}>
+    <section id={id} className={cx('bd-panel', className)}>
       {title || actions ? (
         <header className="bd-panel-head">
           <div>

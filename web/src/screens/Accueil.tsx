@@ -125,9 +125,6 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
               Mois par défaut
             </Button>
           ) : null}
-          <Button variant="primary" icon="upload" onClick={() => navigate('import')}>
-            Importer des relevés
-          </Button>
         </div>
       </header>
 
@@ -257,7 +254,7 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
                 />
               </Panel>
 
-              <Panel className="dash-o5" icon="landmark" title={c ? 'Mon patrimoine' : 'Patrimoine'} subtitle={c ? `Vos comptes au ${formatDate(data.patrimoine.date)}` : `Vue 360 au ${formatDate(data.patrimoine.date)}`} actions={<PanelLink label="Comptes" onClick={() => navigate('comptes')} />}>
+              <Panel className="dash-o5" icon="landmark" title={c ? 'Mon patrimoine' : 'Patrimoine'} subtitle={c ? `Vos comptes au ${formatDate(data.patrimoine.date)}` : `Tous les comptes au ${formatDate(data.patrimoine.date)}`} actions={<PanelLink label="Comptes" onClick={() => navigate('comptes')} />}>
                 <div className="dash-wealth">
                   <div className="dash-wealth-total">
                     <span className="bd-amount bd-amount-xl">{formatCents(data.patrimoine.total)}</span>

@@ -16,13 +16,13 @@ import { titulaireNames } from './personnes.js';
  *     de sa date prévue, dans une fenêtre d'une demi-période ;
  *   - une échéance passée sans transaction est « absente » (alerte) si les données du compte couvrent
  *     cette date, « non importée » sinon ; un montant hors tolérance est signalé.
- * Une charge sans compte est « externe » : payée depuis un compte non suivi, elle n'a pas de transactions
+ * Une charge sans compte est « externe » : payée depuis un compte qui n'est pas importé (compte de passage), elle n'a pas de transactions
  * à rapprocher et compte pour son montant attendu.
  * La répartition indique la part (en %) de chaque personne, pour voir ce que chacun paie.
  *
  * Revenus fixes : le même modèle au crédit (`sens = 'credit'`). Un revenu fixe reconnaît les crédits
  * qui comptent comme revenus dans les statistiques (REVENU_SQL) : ni transfert interne, ni règlement ou
- * avoir carte. Un virement venant d'un compte non suivi (celui d'un proche, par exemple) est en revanche
+ * avoir carte. Un virement venant d'un compte de passage (celui d'un proche, par exemple) est en revanche
  * un revenu du foyer suivi, et peut donc être un revenu fixe.
  */
 
@@ -125,7 +125,7 @@ export function validateRecurring(v: RecurringInput): string | null {
   if (v.sens != null && !SENS.includes(v.sens)) return 'Sens inconnu (debit ou credit).';
   const quoi = v.sens === 'credit' ? 'un revenu externe' : 'une charge externe';
   if (v.account_id == null) {
-    if (v.montant_attendu == null) return `Montant attendu obligatoire pour ${quoi} (compte non suivi).`;
+    if (v.montant_attendu == null) return `Montant attendu obligatoire pour ${quoi} (hors comptes importés).`;
   } else if (!v.libelle_valeur?.trim()) return `Motif de libellé obligatoire : il reconnaît les transactions ${v.sens === 'credit' ? 'du revenu' : 'de la charge'}.`;
   if (v.libelle_op && !['contient', 'commence', 'egal'].includes(v.libelle_op)) return 'Opérateur de libellé inconnu.';
   if (v.periodicite && !(v.periodicite in PERIODICITES)) return 'Périodicité inconnue.';
@@ -209,7 +209,7 @@ const TARGET_SQL = `t.libelle_brut, t.montant, t.account_id, t.type, t.card_id`;
  * Un revenu fixe est un crédit qui compte comme revenu : ni neutre, ni opération carte.
  */
 export function recurringMatches(r: Pick<Recurring, 'libelle_op' | 'libelle_valeur' | 'account_id'> & { sens?: Sens }, t: RecurringTarget): boolean {
-  // Élément externe (compte non suivi) : aucune transaction à rattacher.
+  // Élément externe (hors comptes importés) : aucune transaction à rattacher.
   if (r.account_id == null || !r.libelle_valeur?.trim()) return false;
   if (t.type === 'transfert_interne' || t.type === 'reglement_carte') return false;
   if (r.sens === 'credit') {
@@ -471,8 +471,9 @@ export function recurringOverview(db: DB, mois: string, ref = today(), sens: Sen
   );
   const comptes = new Map((db.prepare('SELECT id, nom FROM account').all() as { id: number; nom: string }[]).map((a) => [a.id, a.nom]));
   const titulaires = titulaireNames(db);
-  // Une charge rattachée à un compte privé d'un autre membre n'apparaît pas.
-  const charges = listRecurring(db).filter((r) => r.sens === sens && acces(r.account_id) >= 1).map((r) => {
+  // Une charge rattachée à un compte privé d'un autre membre n'apparaît pas ; celles d'un compte vu en totaux
+  // seulement sont regroupées plus bas en une ligne anonyme par compte.
+  const detaillees = listRecurring(db).filter((r) => r.sens === sens && acces(r.account_id) >= 1).map((r) => {
     const txs = linked.get(r.id) ?? [];
     const jourDefaut = medianDay(txs.slice(-12).map((t) => Number(t.date_budget.slice(8, 10))));
     const historique = schedule(r, txs, addMonths(mois, -11), mois, ctx, jourDefaut).reverse();
@@ -504,6 +505,7 @@ export function recurringOverview(db: DB, mois: string, ref = today(), sens: Sen
   });
 
   // Totaux du mois et répartition par personne, sur les charges actives.
+  const charges = [...detaillees.filter((c) => c.account_id == null || acces(c.account_id) === 2), ...regrouperMasquees(detaillees, sens, comptes)];
   const actives = charges.filter((c) => c.enCours);
   const dues = actives.filter((c) => c.echeance);
   const montantMois = (c: (typeof charges)[number]) => c.echeance?.paye ?? c.montant_attendu ?? c.dernierMontant ?? 0;
@@ -535,6 +537,92 @@ export function recurringOverview(db: DB, mois: string, ref = today(), sens: Sen
     total,
     personnes: [...personnes.values()].sort((a, b) => (a.personne == null ? 1 : b.personne == null ? -1 : a.personne.localeCompare(b.personne, 'fr'))),
   };
+}
+
+type ChargeDuMois = Recurring & {
+  repartitionEffective: Repartition | null;
+  repartitionParDefaut: boolean;
+  jourEffectif: number;
+  moisDebutEffectif: string;
+  toleranceEffective: number;
+  compte: string | null;
+  categorie: { nom: string; parent: string | null; couleur: string | null } | null;
+  nbTransactions: number;
+  dernierMontant: number | null;
+  mensuel: number;
+  enCours: boolean;
+  echeance: Echeance | null;
+  historique: Echeance[];
+  /** Ligne anonyme : charges d'un compte vu en totaux seulement, regroupées (nombre de charges regroupées). */
+  regroupees?: number;
+};
+
+/** Échéances de plusieurs charges d'un même mois, fusionnées sans rien en montrer (ni libellé ni opération). */
+function fusionnerEcheances(es: Echeance[]): Echeance {
+  const payees = es.every((e) => e.paye != null);
+  return {
+    mois: es[0].mois,
+    prevue: es.reduce((m, e) => (e.prevue < m ? e.prevue : m), es[0].prevue),
+    // Pas d'alerte sur une ligne que le membre ne peut pas traiter : payée, à venir, ou pas encore vue.
+    statut: payees ? 'payee' : es.some((e) => e.statut === 'a_venir') ? 'a_venir' : 'non_importee',
+    transaction: null,
+    transactions: [],
+    paye: payees ? es.reduce((s, e) => s + (e.paye ?? 0), 0) : null,
+    ecart: null,
+  };
+}
+
+/**
+ * Charges (ou revenus) fixes des comptes vus en totaux seulement : une ligne anonyme par compte, « Charges fixes du
+ * compte », avec leur montant total et l'état global de l'échéance. Ni libellé, ni catégorie, ni opération.
+ */
+function regrouperMasquees(charges: ChargeDuMois[], sens: Sens, comptes: Map<number, string>): ChargeDuMois[] {
+  const parCompte = new Map<number, ChargeDuMois[]>();
+  for (const c of charges) if (c.account_id != null && acces(c.account_id) === 1) parCompte.set(c.account_id, [...(parCompte.get(c.account_id) ?? []), c]);
+  return [...parCompte].map(([accountId, cs]) => {
+    const enCours = cs.filter((c) => c.enCours);
+    // Ce que pèse une charge sur un mois : le payé, sinon l'attendu, sinon le dernier montant.
+    const poids = (c: ChargeDuMois, e: Echeance | null) => e?.paye ?? c.montant_attendu ?? c.dernierMontant ?? 0;
+    const dues = enCours.filter((c) => c.echeance);
+    const echeance = dues.length ? fusionnerEcheances(dues.map((c) => c.echeance!)) : null;
+    const montant = (dues.length ? dues : enCours).reduce((s, c) => s + poids(c, c.echeance), 0);
+    const moisHisto = [...new Set(cs.flatMap((c) => c.historique.map((e) => e.mois)))].sort().reverse();
+    const historique = moisHisto.map((m) => fusionnerEcheances(cs.flatMap((c) => c.historique.filter((e) => e.mois === m))));
+    const compte = comptes.get(accountId) ?? null;
+    const premiere = cs[0];
+    return {
+      id: -accountId,
+      nom: `${sens === 'credit' ? 'Revenus' : 'Charges fixes'} · ${compte ?? 'compte'}`,
+      libelle_op: 'contient',
+      libelle_valeur: null,
+      account_id: accountId,
+      category_id: null,
+      montant_attendu: montant || null,
+      tolerance: null,
+      jour: null,
+      periodicite: 'mensuel',
+      mois_debut: null,
+      mois_fin: null,
+      actif: enCours.length > 0,
+      repartition: null,
+      note: null,
+      sens,
+      repartitionEffective: premiere.repartitionEffective,
+      repartitionParDefaut: premiere.repartitionParDefaut,
+      jourEffectif: Math.min(...(enCours.length ? enCours : cs).map((c) => c.jourEffectif)),
+      moisDebutEffectif: cs.reduce((m, c) => (c.moisDebutEffectif < m ? c.moisDebutEffectif : m), premiere.moisDebutEffectif),
+      toleranceEffective: 0,
+      compte,
+      categorie: null,
+      nbTransactions: 0,
+      dernierMontant: montant || null,
+      mensuel: enCours.reduce((s, c) => s + c.mensuel, 0),
+      enCours: enCours.length > 0,
+      echeance,
+      historique: historique.slice(0, 12),
+      regroupees: cs.length,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
