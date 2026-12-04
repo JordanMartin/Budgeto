@@ -5,7 +5,7 @@ import { dashboard, defaultMonth, monthProgress } from '../src/domain/dashboard.
 import { accounts360 } from '../src/domain/queries.js';
 import { stats } from '../src/domain/stats.js';
 import { createInstrument, setCash, setPosition, setPrice } from '../src/domain/placements.js';
-import { createAccount, createCard, csvBrut, memoryDb, type Line } from './helpers.js';
+import { categoriesDesLignes, createAccount, createCard, csvBrut, memoryDb, type Line } from './helpers.js';
 
 const PERSO = '00040000001';
 const tx = (op: string, lib: string, amount: number, cat?: string, parent?: string, solde?: number): Line => ({
@@ -34,6 +34,7 @@ function setup() {
   const db = memoryDb();
   const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
   createCard(db, acc, '4810********9211', 'immediate');
+  categoriesDesLignes(db, lignes());
   commitImport(db, [{ name: 'perso.csv', content: csvBrut(lignes()) }]);
   const cat = (nom: string) => db.prepare('SELECT id FROM category WHERE nom = ?').pluck().get(nom) as number;
   return { db, acc, cat };

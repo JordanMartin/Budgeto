@@ -191,14 +191,51 @@ const PREFIXES: Record<string, string> = {
   qonto_fee: 'FRAIS',
 };
 
+/** Catégorie brute : celle de trésorerie choisie dans Qonto (son nom), sinon le code de la catégorie Qonto. */
 function categoryOf(t: QontoTransaction): string | null {
   const named = t.cashflow_category?.name?.trim();
   if (named) return named;
   // « transfer », « treasury_and_interco » : le mode de paiement ou un mouvement interne, pas une catégorie.
-  const slug = t.category?.trim();
-  if (!slug || /^(other|other_expense|other_income|uncategorized|transfer|treasury_and_interco)$/i.test(slug)) return null;
-  const words = slug.replace(/_/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  const slug = t.category?.trim().toLowerCase();
+  if (!slug || /^(other|other_expense|other_income|uncategorized|transfer|treasury_and_interco|fallback|pending)$/.test(slug)) return null;
+  return slug;
+}
+
+/** Catégories Qonto (codes de l'API) → catégories par défaut (clés). « ignorer » : pas une dépense ni un revenu. */
+export const QONTO_CATEGORIES: Record<string, string> = {
+  restaurant_and_bar: 'loisirs.restaurants',
+  food_and_grocery: 'alimentation.courses',
+  transport: 'transports',
+  gas_station: 'transports.carburant',
+  hotel_and_lodging: 'voyages.hebergement',
+  it_and_electronics: 'shopping.high-tech',
+  hardware_and_equipment: 'pro.fournitures',
+  office_supply: 'pro.fournitures',
+  office_rental: 'pro.bureaux',
+  utility: 'logement.energie',
+  insurance: 'banque.assurances',
+  logistics: 'pro.logistique',
+  online_service: 'abonnements.logiciels',
+  subscription: 'abonnements.logiciels',
+  legal_and_accounting: 'pro.comptabilite',
+  marketing: 'pro.marketing',
+  manufacturing: 'pro.fournitures',
+  other_service: 'pro',
+  finance: 'banque.frais',
+  fees: 'banque.frais',
+  tax: 'impots',
+  salary: 'revenus.salaire',
+  sales: 'revenus.chiffre-affaires',
+  refund: 'remboursements.avoirs',
+  atm: 'banque.especes',
+  voucher: 'pro',
+};
+
+/** Libellé lisible d'un code Qonto (restaurant_and_bar → Restaurant and bar). */
+export function libelleQonto(code: string): string {
+  if (!/^[a-z_]+$/.test(code)) return code;
+  const w = code.replace(/_/g, ' ');
+  return w.charAt(0).toUpperCase() + w.slice(1);
 }
 
 /** Opérations d'un compte Qonto → lignes d'import. Le solde n'est gardé que sur la dernière opération de chaque jour. */
@@ -220,6 +257,7 @@ export function toRows(account: QontoBankAccount, txs: QontoTransaction[], timeZ
       libelleSuggere: contrepartie || null,
       categorie: categoryOf(t),
       categorieParente: null,
+      sourceCategorie: 'qonto',
       montant: t.side === 'debit' ? -Math.abs(t.amount_cents) : Math.abs(t.amount_cents),
       commentaire: t.note?.trim() || null,
       numero: account.iban.replace(/\s/g, '').toUpperCase(),

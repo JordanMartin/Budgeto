@@ -4,7 +4,7 @@ import { loadConfig } from '../src/config.js';
 import { bankCategory } from '../src/domain/csv.js';
 import { commitImport } from '../src/domain/importer.js';
 import { categorize, createRule } from '../src/domain/rules.js';
-import { connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
+import { categoriesDesLignes, connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
 
 const NUM = '00040000001';
 const noms = (db: ReturnType<typeof memoryDb>) => (db.prepare('SELECT nom FROM category ORDER BY nom').pluck().all() as string[]);
@@ -22,7 +22,7 @@ describe('catégories techniques de la banque', () => {
     expect(bankCategory('Remboursements', 'Virements')).toEqual({ categorie: 'Remboursements', categorieParente: null });
   });
 
-  it('ne crée pas ces catégories à l’import', () => {
+  it('ne garde pas ces catégories à l’import (et l’import ne crée plus de catégorie)', () => {
     const db = memoryDb();
     createAccount(db, { numero: NUM, nom: 'Courant' });
     commitImport(db, [{
@@ -33,7 +33,8 @@ describe('catégories techniques de la banque', () => {
         { op: '2026-11-05', lib: 'PRLV FONCIA', cat: 'Loyer', parent: 'Logement', amount: -96000, num: NUM, compte: 'Banque', solde: 0 },
       ]),
     }]);
-    expect(noms(db)).toEqual(['Logement', 'Loyer']);
+    expect(noms(db)).toEqual([]);
+    expect(db.prepare('SELECT categorie_code FROM "transaction" ORDER BY date_op').pluck().all()).toEqual([null, null, 'Logement › Loyer']);
   });
 });
 
@@ -41,6 +42,7 @@ describe('supprimer et fusionner une catégorie', () => {
   function base() {
     const db = memoryDb();
     createAccount(db, { numero: NUM, nom: 'Courant' });
+    categoriesDesLignes(db, [{ cat: 'Supermarché', parent: 'Courses' }]);
     commitImport(db, [{
       name: 'courant.csv',
       content: csvBrut([
