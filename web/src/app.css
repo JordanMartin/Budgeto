@@ -1132,3 +1132,10 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .tri-aide { margin: 0; }
 .tri-ignores-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .tri-ignores-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* Catégorie en masse dans Transactions */
+.bd-tx-check { width: 32px; padding-right: 0 !important; }
+.bd-tx-checked td { background: color-mix(in srgb, var(--brand) 7%, transparent); }
+.tx-masse { position: sticky; top: 44px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; background: var(--brand-soft); border-bottom: 1px solid var(--line); }
+.tx-masse-pick .catpick-trigger { min-width: 220px; }
+.tx-masse-info { margin: 0; padding: 8px 16px; color: var(--credit, var(--brand)); }

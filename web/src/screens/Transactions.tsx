@@ -6,7 +6,7 @@ import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Floating, Icon, Panel, 
 import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { TransactionDrawer } from './TransactionDrawer';
-import { CategoryChecklist } from '../CategoryPicker';
+import { CategoryChecklist, CategoryPicker } from '../CategoryPicker';
 import { foyerOf } from '../personnes';
 import { useUrlState } from '../history';
 
@@ -134,6 +134,9 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
   const [dir, setDir] = useState<'desc' | 'asc'>('desc');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Tx | null>(null);
+  // Opérations cochées pour une catégorie en masse (gardées d'une page à l'autre, vidées quand les filtres changent).
+  const [coches, setCoches] = useState<Set<number>>(new Set());
+  const [masse, setMasse] = useState<{ busy: boolean; error: string | null; info: string | null }>({ busy: false, error: null, info: null });
 
   // Recherche : on attend la fin de la frappe.
   useEffect(() => {
@@ -141,6 +144,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     return () => clearTimeout(t);
   }, [q]);
   useEffect(() => setPage(1), [f, sort, dir]);
+  useEffect(() => setCoches(new Set()), [f]);
   // Les filtres vont dans l'URL, une étape d'historique par changement : « Retour » annule le dernier.
   useUrlState(
     'transactions',
@@ -208,6 +212,37 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
   const { data, reload } = useApi<{ rows: Tx[]; total: number; page: number; pageSize: number; totaux: { nombre: number; somme: number; moyenne: number; depenses: number; revenus: number } }>(
     `/api/transactions?${query}`,
   );
+  // Catégorie en masse : la catégorie choisie (à la main), ou « auto » pour revenir au calcul (règles, import).
+  const categoriser = async (category_id: string) => {
+    if (!coches.size || !category_id) return;
+    setMasse({ busy: true, error: null, info: null });
+    try {
+      await api('/api/transactions/categorie', { body: { ids: [...coches], category_id: category_id === 'auto' ? 'auto' : Number(category_id) } });
+      setMasse({ busy: false, error: null, info: `${coches.size} opération${coches.size > 1 ? 's' : ''} ${category_id === 'auto' ? 'rendue' + (coches.size > 1 ? 's' : '') + ' à la catégorie automatique' : 'catégorisée' + (coches.size > 1 ? 's' : '')}.` });
+      setCoches(new Set());
+      reload();
+      refreshMeta();
+    } catch (e) {
+      setMasse({ busy: false, error: (e as Error).message, info: null });
+    }
+  };
+  // Toutes les opérations du filtre, au-delà de la page affichée.
+  const cocherTout = async () => {
+    setMasse({ busy: true, error: null, info: null });
+    try {
+      const ids: number[] = [];
+      const base = query.replace(/(^|&)(page|pageSize)=[^&]*/g, '');
+      for (let p = 1; p <= 40; p++) {
+        const r = await api<{ rows: { id: number }[]; total: number }>(`/api/transactions?${base}&page=${p}&pageSize=500`);
+        ids.push(...r.rows.map((x) => x.id));
+        if (ids.length >= r.total || !r.rows.length) break;
+      }
+      setCoches(new Set(ids));
+      setMasse({ busy: false, error: null, info: null });
+    } catch (e) {
+      setMasse({ busy: false, error: (e as Error).message, info: null });
+    }
+  };
   const overview = useApi<{ groupes: { comptes: { id: number; nom: string; nature: string; solde: number; date: string | null; enCours: number }[] }[] }>('/api/overview');
 
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -485,8 +520,48 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
                 <Button size="sm" icon="next" aria-label="Page suivante" title="Page suivante (→)" disabled={page >= pages} onClick={() => setPage(page + 1)} />
               </div>
             </div>
+            {coches.size ? (
+              <div className="tx-masse" role="toolbar" aria-label="Opérations cochées">
+                <span>
+                  <strong>{coches.size}</strong> opération{coches.size > 1 ? 's' : ''} cochée{coches.size > 1 ? 's' : ''}
+                </span>
+                {data && coches.size < data.total ? (
+                  <Button size="sm" variant="quiet" disabled={masse.busy} onClick={cocherTout}>
+                    Cocher les {data.total.toLocaleString('fr-FR')} du filtre
+                  </Button>
+                ) : null}
+                <span className="tx-masse-pick">
+                  <CategoryPicker meta={meta} aria-label="Catégoriser les opérations cochées" emptyLabel={null} placeholder="Catégoriser…" value="" onChange={categoriser} />
+                </span>
+                <Button size="sm" variant="quiet" disabled={masse.busy} onClick={() => categoriser('auto')} title="Retirer le choix fait à la main : règles et catégorie d'import reprennent la main">
+                  Catégorie automatique
+                </Button>
+                <Button size="sm" variant="quiet" icon="x" onClick={() => setCoches(new Set())}>
+                  Décocher
+                </Button>
+                {masse.error ? <span className="error-text caption">{masse.error}</span> : null}
+              </div>
+            ) : masse.info ? (
+              <p className="tx-masse-info caption" role="status">{masse.info}</p>
+            ) : null}
             <TransactionTable
               rows={rows}
+              checked={coches}
+              onCheck={(id) =>
+                setCoches((c) => {
+                  const n = new Set(c);
+                  if (n.has(id)) n.delete(id);
+                  else n.add(id);
+                  return n;
+                })
+              }
+              onCheckAll={(ids, on) =>
+                setCoches((c) => {
+                  const n = new Set(c);
+                  for (const id of ids) on ? n.add(id) : n.delete(id);
+                  return n;
+                })
+              }
               selectedId={selected?.id}
               onRowClick={(r) => setSelected(data?.rows.find((x) => x.id === r.id) ?? null)}
               columns={shownColumns}
