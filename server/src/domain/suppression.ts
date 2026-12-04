@@ -5,7 +5,7 @@ import { reconcile } from './reconcile.js';
  * Suppression d'un compte et de tout ce qui n'a de sens que pour lui.
  *
  * Supprimé : ses opérations (avec leurs découpages et liens de virement), ses relevés de solde, ses positions,
- * ses cartes, les règles de contribution et de catégorisation qui ne visent que lui, les charges détectées écartées
+ * ses cartes, les règles de catégorisation qui ne visent que lui, les charges détectées écartées
  * sur ce compte, et les imports devenus vides.
  * Conservé : les charges fixes rattachées au compte (elles perdent leur compte), les règles de catégorisation qui
  * portent aussi sur un libellé (elles s'appliquent alors à tous les comptes), les titres et leurs cours.
@@ -18,7 +18,6 @@ export interface ImpactSuppression {
   releves: number;
   positions: number;
   cartes: number;
-  reglesContribution: number;
   /** Règles de catégorisation supprimées : elles ne portaient que sur ce compte. */
   reglesSupprimees: number;
   /** Règles de catégorisation élargies : elles portaient sur ce compte et un libellé, elles valent désormais pour tous. */
@@ -71,7 +70,6 @@ export function impactSuppression(db: DB, accountId: number): ImpactSuppression 
     releves: count('SELECT COUNT(*) FROM balance_snapshot WHERE account_id = ?', accountId),
     positions: count('SELECT COUNT(*) FROM position WHERE account_id = ?', accountId),
     cartes: count('SELECT COUNT(*) FROM card WHERE account_id = ?', accountId),
-    reglesContribution: count('SELECT COUNT(*) FROM contribution_rule WHERE account_id = ?', accountId),
     reglesSupprimees: regles.filter((r) => !r.libelle).length,
     reglesElargies: regles.filter((r) => r.libelle).length,
     chargesFixes: count('SELECT COUNT(*) FROM recurring WHERE account_id = ?', accountId),
@@ -146,7 +144,6 @@ export function supprimerCompte(db: DB, accountId: number, { ignorerQonto = fals
 
     db.prepare('DELETE FROM "transaction" WHERE account_id = ?').run(accountId);
     db.exec(`DELETE FROM card WHERE id IN ${inCards}`);
-    db.prepare('DELETE FROM contribution_rule WHERE account_id = ?').run(accountId);
     db.prepare('UPDATE recurring SET account_id = NULL WHERE account_id = ?').run(accountId);
     // Charges détectées écartées sur ce compte : clé « [+]compte|motif ».
     db.prepare("DELETE FROM recurring_ignore WHERE cle LIKE ? OR cle LIKE ?").run(`${accountId}|%`, `+${accountId}|%`);

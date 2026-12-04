@@ -53,7 +53,7 @@ describe('visibilité des comptes', () => {
       `/api/transactions/groupes?${MOIS}`, `/api/transactions/export?${MOIS}&types=normal,transfert_interne,reglement_carte`,
       '/api/stats?from=2026-11&to=2026-11', '/api/alimentation?from=2026-11&to=2026-11',
       `/api/accounts/${f.secret}/balances`, `/api/placements/${f.secret}`, `/api/transactions/${f.txSecret}/splits`, `/api/transactions/${f.txTotaux}/splits`,
-      '/api/anomalies/diagnostic',
+      '/api/anomalies/diagnostic', `/api/accounts/${f.secret}/suppression`, `/api/accounts/${f.courant}/suppression`,
     ];
     for (const vue of ['foyer', 'moi']) {
       await f.app.inject({ method: 'PATCH', url: '/api/moi', cookies: f.sam.cookies, payload: { vue } });
