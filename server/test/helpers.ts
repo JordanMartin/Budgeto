@@ -59,12 +59,12 @@ export function personneId(db: DB, nom: string): number {
 
 export function createAccount(
   db: DB,
-  a: { numero?: string; nom: string; nature?: 'imported' | 'external'; groupe?: string; titulaires?: string[]; iban?: string; motif?: string; type?: string; nonSuivi?: boolean },
+  a: { numero?: string; nom: string; nature?: 'imported' | 'external'; groupe?: string; titulaires?: string[]; iban?: string; motif?: string; type?: string; passage?: boolean },
 ): number {
   const id = Number(
     db
-      .prepare('INSERT INTO account (nature, type, nom, numero, groupe_360, iban, motif_libelle, institution, non_suivi, actif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(a.nature ?? 'imported', a.type ?? 'courant', a.nom, a.numero ?? null, a.groupe ?? 'courant', a.iban ?? null, a.motif ?? null, 'BoursoBank', a.nonSuivi ? 1 : 0, a.nonSuivi ? 0 : 1)
+      .prepare('INSERT INTO account (nature, type, nom, numero, groupe_360, iban, motif_libelle, institution, passage, actif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(a.nature ?? 'imported', a.type ?? 'courant', a.nom, a.numero ?? null, a.groupe ?? 'courant', a.iban ?? null, a.motif ?? null, 'BoursoBank', a.passage ? 1 : 0, 1)
       .lastInsertRowid,
   );
   for (const t of a.titulaires ?? []) db.prepare('INSERT INTO account_titulaire (account_id, personne_id) VALUES (?, ?)').run(id, personneId(db, t));

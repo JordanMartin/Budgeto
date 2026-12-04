@@ -278,7 +278,12 @@ export function cardPending(db: DB, cardId: number): number {
 }
 
 export function accounts360(db: DB, ref = today()) {
-  const accounts = db.prepare('SELECT * FROM account WHERE actif = 1 AND non_suivi = 0 AND acces(id) >= 1 ORDER BY groupe_360, nature, nom').all() as Record<string, any>[];
+  const accounts = db.prepare('SELECT * FROM account WHERE actif = 1 AND acces(id) >= 1 ORDER BY groupe_360, passage, nature, nom').all() as Record<string, any>[];
+  // Compte de passage : pas de solde, seulement ce que les comptes visibles lui ont versé (ou en ont reçu) ce mois-ci.
+  const flux = db.prepare(
+    `SELECT COALESCE(-SUM(t.montant), 0) FROM "transaction" t
+     WHERE t.contrepartie_id = ? AND t.card_id IS NULL AND acces(t.account_id) >= 1 AND substr(t.date_budget, 1, 7) = ?`,
+  ).pluck();
   const titulaires = titulaireNames(db);
   const lastSnap = db.prepare('SELECT date, montant, source FROM balance_snapshot WHERE account_id = ? ORDER BY date DESC, source = \'manual\' DESC LIMIT 1');
   const cards = db.prepare('SELECT id, nom, last4, date_fin FROM card WHERE account_id = ?');
@@ -301,10 +306,14 @@ export function accounts360(db: DB, ref = today()) {
       institution: a.institution,
       groupe: a.groupe_360,
       titulaires: titulaires.get(a.id) ?? [],
-      solde: pos ? pos.total : snap?.montant ?? 0,
-      date: pos ? pos.coursAu : snap?.date ?? null,
+      solde: a.passage ? 0 : pos ? pos.total : snap?.montant ?? 0,
+      passage: !!a.passage,
+      /** Compte de passage : montant reçu ce mois-ci des comptes visibles (négatif : il en a versé). */
+      fluxMois: a.passage ? (flux.get(a.id, ref.slice(0, 7)) as number) : null,
+      motif: a.passage ? ([a.motif_libelle, a.iban].filter(Boolean).join(' · ') || null) : null,
+      date: a.passage ? null : pos ? pos.coursAu : snap?.date ?? null,
       manuel: !pos && snap?.source === 'manual',
-      ancien: pos ? pos.ancien : a.nature === 'external' && (!snap || snap.date < staleLimit),
+      ancien: pos ? pos.ancien : a.nature === 'external' && !a.passage && (!snap || snap.date < staleLimit),
       positions: pos ? pos.lignes.filter((l) => l.quantite > 0).length : null,
       cartes: cs,
       enCours: cs.reduce((s, c) => s + c.enCours, 0),
@@ -391,7 +400,7 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
   const externals = db
     .prepare(`SELECT a.id, a.nom, (SELECT date FROM balance_snapshot WHERE account_id = a.id ORDER BY date DESC LIMIT 1) AS date,
       (SELECT montant FROM balance_snapshot WHERE account_id = a.id ORDER BY date DESC LIMIT 1) AS montant
-      FROM account a WHERE a.nature = 'external' AND a.actif = 1 AND a.non_suivi = 0`)
+      FROM account a WHERE a.nature = 'external' AND a.actif = 1 AND a.passage = 0`)
     .all() as { id: number; nom: string; date: string | null; montant: number | null }[];
   const tracked = trackedAccountIds(db);
   for (const e of externals)

@@ -48,7 +48,7 @@ export interface Meta {
     /** Titulaires (identifiants de personnes) : plusieurs = compte joint. */
     titulaires: number[];
     /** Compte non suivi : compte d'un proche, reconnu seulement dans les libellés de virement. */
-    non_suivi: number;
+    passage: number;
     /** Ce que voient les membres non titulaires : tout, totaux ou prive. */
     visibilite: 'tout' | 'totaux' | 'prive';
     /** Accès de l'utilisateur connecté : 2 = tout, 1 = totaux seulement. */
@@ -96,7 +96,7 @@ export interface Tx {
   /** 1 si la personne a été choisie à la main. */
   personne_manuelle: number;
   type_manuel: number;
-  category_source: 'manual' | 'rule' | 'import' | null;
+  category_source: 'manual' | 'rule' | 'compte' | 'import' | null;
   rule_id: number | null;
   nb_parts: number;
   note: string | null;

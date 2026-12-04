@@ -17,20 +17,24 @@ interface TxRow {
 /**
  * Recalcule les types automatiques de toutes les transactions (idempotent) :
  * règlements carte et leur rapprochement, intérêts, transferts internes (comptes suivis
- * puis comptes externes), virements venant d'un compte non suivi, puis la personne de chaque opération.
+ * puis placements externes), virements vers ou depuis un compte de passage, contrepartie de chaque opération,
+ * puis la personne de chaque opération.
  * Les types et personnes fixés à la main et les paires confirmées par l'utilisateur sont conservés.
  */
 export function reconcile(db: DB): void {
   db.transaction(() => {
     db.exec(`DELETE FROM settlement; UPDATE "transaction" SET settlement_id = NULL;
       DELETE FROM transfer_link WHERE confirme = 0;
-      UPDATE "transaction" SET type = 'normal', sous_type = NULL WHERE type_manuel = 0;`);
+      UPDATE "transaction" SET type = 'normal', sous_type = NULL WHERE type_manuel = 0;
+      UPDATE "transaction" SET contrepartie_id = NULL WHERE contrepartie_id IS NOT NULL;`);
 
     const all = db.prepare('SELECT id, account_id, card_id, date_op, montant, libelle_brut, type_manuel FROM "transaction"').all() as TxRow[];
     const setTypeStmt = db.prepare('UPDATE "transaction" SET type = ?, sous_type = ? WHERE id = ? AND type_manuel = 0');
     const setType = (type: string, sousType: string | null, id: number) => setTypeStmt.run(type, sousType, id);
     // Compte d'où vient l'argent d'un virement reçu : sert à rattacher l'opération à une personne.
     const origine = new Map<number, number>();
+    // Autre compte de chaque opération (transfert, placement externe, compte de passage) : frontière des totaux.
+    const contrepartie = new Map<number, number>();
 
     // 1. Intérêts des livrets : revenu d'épargne.
     for (const t of all) if (!t.card_id && /INTER\.?\s*BRUTS/i.test(t.libelle_brut)) setType('normal', 'interet', t.id);
@@ -81,14 +85,16 @@ export function reconcile(db: DB): void {
     }
 
     // 3. Transferts confirmés à la main.
-    const accounts = db.prepare('SELECT id, nature, iban, motif_libelle, non_suivi FROM account').all() as {
-      id: number; nature: string; iban: string | null; motif_libelle: string | null; non_suivi: number;
+    const accounts = db.prepare('SELECT id, nature, iban, motif_libelle, passage FROM account').all() as {
+      id: number; nature: string; iban: string | null; motif_libelle: string | null; passage: number;
     }[];
     const byId = new Map(all.map((t) => [t.id, t]));
     const applyPair = (outId: number, inId: number) => {
       setType('transfert_interne', null, outId);
       setType('transfert_interne', null, inId);
       origine.set(inId, byId.get(outId)!.account_id);
+      contrepartie.set(outId, byId.get(inId)!.account_id);
+      contrepartie.set(inId, byId.get(outId)!.account_id);
       neutral.add(outId);
       neutral.add(inId);
     };
@@ -100,6 +106,7 @@ export function reconcile(db: DB): void {
       else {
         const t = byId.get(l.tx_out_id);
         if (t) setType('transfert_interne', t.montant < 0 ? 'epargne' : 'rachat', t.id);
+        if (t && l.external_account_id) contrepartie.set(t.id, l.external_account_id);
         neutral.add(l.tx_out_id);
       }
     }
@@ -115,9 +122,9 @@ export function reconcile(db: DB): void {
     }
 
     // 5. Vers ou depuis un compte externe : IBAN ou motif de libellé.
-    //    Compte externe suivi (placement, épargne) : mouvement neutre.
-    //    Compte non suivi (celui d'un proche, par exemple) : opération normale (revenu à l'arrivée),
-    //    rattachée au titulaire de ce compte.
+    //    Placement (solde saisi) : mouvement neutre, compté en épargne.
+    //    Compte de passage (un compte qui sert à payer un prêt, celui d'un proche…) : opération normale,
+    //    dépense au départ, revenu à l'arrivée rattaché au titulaire de ce compte.
     const externals = accounts.filter((a) => a.nature === 'external' && (a.iban || a.motif_libelle));
     const norm = (x: string) => x.toUpperCase().replace(/\s/g, '');
     for (const t of all) {
@@ -125,7 +132,8 @@ export function reconcile(db: DB): void {
       const lib = norm(t.libelle_brut);
       const ext = externals.find((a) => (a.iban && lib.includes(norm(a.iban))) || (a.motif_libelle && lib.includes(norm(a.motif_libelle))));
       if (!ext) continue;
-      if (ext.non_suivi) {
+      contrepartie.set(t.id, ext.id);
+      if (ext.passage) {
         if (t.montant > 0) origine.set(t.id, ext.id);
         continue;
       }
@@ -134,6 +142,9 @@ export function reconcile(db: DB): void {
       insertLink.run(t.id, null, ext.id);
       neutral.add(t.id);
     }
+
+    const setContrepartie = db.prepare('UPDATE "transaction" SET contrepartie_id = ? WHERE id = ?');
+    for (const [id, c] of contrepartie) setContrepartie.run(c, id);
 
     // 6. Personne de chaque opération (sauf choix à la main).
     const porteurs = new Map((db.prepare('SELECT id, porteur_id FROM card').all() as { id: number; porteur_id: number | null }[]).map((c) => [c.id, c.porteur_id]));

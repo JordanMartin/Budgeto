@@ -264,6 +264,7 @@ function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbP
   const classees = total - n('aucune');
   const parts = [
     { k: 'rule', label: 'par règle' },
+    { k: 'compte', label: 'compte de passage' },
     { k: 'import', label: 'reprise de l’import' },
     { k: 'manual', label: 'à la main' },
   ];
