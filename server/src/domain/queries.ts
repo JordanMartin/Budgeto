@@ -374,9 +374,9 @@ export function anomalies(db: DB, ref = today()): Anomaly[] {
 
   // Paires de transferts ambiguës.
   const remaining = db
-    .prepare(`SELECT t.id, t.account_id AS accountId, t.date_op AS dateOp, t.montant, t.libelle_brut, a.nom AS compte
+    .prepare(`SELECT t.id, t.account_id AS accountId, t.date_op AS dateOp, t.montant, t.libelle_brut, t.nature_op AS nature, a.nom AS compte
       FROM "transaction" t JOIN account a ON a.id = t.account_id WHERE t.card_id IS NULL AND t.type = 'normal' AND t.type_manuel = 0`)
-    .all() as { id: number; accountId: number; dateOp: string; montant: number; libelle_brut: string; compte: string }[];
+    .all() as { id: number; accountId: number; dateOp: string; montant: number; libelle_brut: string; nature: string | null; compte: string }[];
   const byId = new Map(remaining.map((r) => [r.id, r]));
   for (const amb of pairTransfers(remaining.map((r) => ({ ...r, libelle: r.libelle_brut }))).ambiguous) {
     const o = byId.get(amb.outId)!;

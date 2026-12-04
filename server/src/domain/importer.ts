@@ -185,9 +185,9 @@ export function commitSources(db: DB, sources: ImportSource[]): { batches: numbe
       'INSERT INTO import_batch (nom_fichier, format, periode_min, periode_max, nb_nouvelles, nb_ignorees) VALUES (?, ?, ?, ?, ?, ?)',
     );
     const insertTx = db.prepare(`INSERT INTO "transaction"
-      (account_id, card_id, import_batch_id, date_op, date_valeur, date_achat, date_budget, montant, libelle_brut, libelle_suggere,
+      (account_id, card_id, import_batch_id, date_op, date_valeur, date_achat, date_budget, montant, libelle_brut, libelle_suggere, nature_op, carte_reglee,
        categorie_import_id, category_id, note, pointage, empreinte, solde_csv, rang_fichier)
-      VALUES (@account_id, @card_id, @batch, @date_op, @date_valeur, @date_achat, @date_budget, @montant, @libelle_brut, @libelle_suggere,
+      VALUES (@account_id, @card_id, @batch, @date_op, @date_valeur, @date_achat, @date_budget, @montant, @libelle_brut, @libelle_suggere, @nature_op, @carte_reglee,
        @categorie_import_id, @category_id, @note, @pointage, @empreinte, @solde_csv, @rang_fichier)`);
     const upsertSnapshot = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id)
       VALUES (?, ?, ?, 'csv', ?) ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`);
@@ -213,7 +213,7 @@ export function commitSources(db: DB, sources: ImportSource[]): { batches: numbe
           accId = c.account_id;
         } else {
           accId = (accountByNumero.get({ n: r.numero }) as { id: number }).id;
-          // Le solde de la ligne est celui de sa date de valeur (voir checkBalances).
+          // Le solde de la ligne est celui de sa date de valeur (voir CsvRow.solde et checkBalances).
           if (r.solde !== null) upsertSnapshot.run(accId, r.dateValeur ?? r.dateOp, r.solde, batch);
         }
         if (!a.isNew[i]) return;
@@ -228,6 +228,8 @@ export function commitSources(db: DB, sources: ImportSource[]): { batches: numbe
           montant: r.montant,
           libelle_brut: r.libelle,
           libelle_suggere: r.libelleSuggere,
+          nature_op: r.nature,
+          carte_reglee: r.carteReglee,
           // La catégorie du fichier devient tout de suite une catégorie de l'application : rien ne garde la trace de la banque.
           categorie_import_id: r.categorie ? importCategory(r.categorieParente, r.categorie) : null,
           category_id: null,

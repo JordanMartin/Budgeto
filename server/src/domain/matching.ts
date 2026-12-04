@@ -71,12 +71,6 @@ function findContiguousLot(pool: CardOp[], target: number): CardOp[] | null {
   return null;
 }
 
-/** Libellé d'une ligne de règlement : « Relevé différé Carte 4810********6565 », « Crédit Carte … ». */
-export function settlementLast4(libelle: string): string | null {
-  const m = /carte\s+\d{4}\*{4,}(\d{4})/i.exec(libelle);
-  return m ? m[1] : null;
-}
-
 // ---------------------------------------------------------------------------
 // Transferts internes entre comptes suivis
 // ---------------------------------------------------------------------------
@@ -87,6 +81,8 @@ export interface TransferCandidate {
   dateOp: string;
   montant: number;
   libelle?: string;
+  /** Nature fournie par l'importeur (voir NatureOperation). */
+  nature?: string | null;
 }
 export interface TransferPairing {
   pairs: { outId: number; inId: number }[];
@@ -100,12 +96,12 @@ export function daysBetween(a: string, b: string): number {
   return Math.abs(Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86_400_000;
 }
 
-/** Libellés qui ne sont jamais un virement entre comptes : prélèvement, carte, retrait, chèque. */
-const NOT_TRANSFER = /^\s*(PRLV|CARTE|AVOIR|RETRAIT|CHQ|CHEQUE|REMISE)\b/i;
+/** Natures d'opération qui ne sont jamais un virement entre comptes : prélèvement, carte, retrait, chèque. */
+export const HORS_VIREMENT: ReadonlySet<string> = new Set(['prelevement', 'carte', 'avoir_carte', 'retrait', 'cheque', 'remise_cheque']);
 
 const norm = (s: string | undefined) => (s ?? '').toUpperCase().replace(/\s+/g, ' ').trim();
 
-/** Bourso reprend le même libellé des deux côtés d'un virement interne, parfois tronqué d'un côté. */
+/** Un virement interne porte souvent le même libellé des deux côtés, parfois tronqué d'un côté. */
 export function sameTransferLabel(a: string | undefined, b: string | undefined): boolean {
   const x = norm(a);
   const y = norm(b);
@@ -122,7 +118,7 @@ export function sameTransferLabel(a: string | undefined, b: string | undefined):
  * on les apparie dans l'ordre. Le reste est signalé comme ambigu.
  */
 export function pairTransfers(txs: TransferCandidate[]): TransferPairing {
-  const usable = txs.filter((t) => !NOT_TRANSFER.test(t.libelle ?? ''));
+  const usable = txs.filter((t) => !t.nature || !HORS_VIREMENT.has(t.nature));
   const outs = usable.filter((t) => t.montant < 0);
   const ins = usable.filter((t) => t.montant > 0);
   const cand = new Map<number, TransferCandidate[]>();
@@ -212,12 +208,11 @@ export interface BalanceGap {
 }
 
 /**
- * La colonne solde d'une ligne Bourso est le solde en fin de journée à la date de
- * valeur de la ligne, les opérations étant comptées par date d'opération : un virement
- * passé le lundi avec valeur au samedi porte le solde du samedi, sans lui-même.
- * Les soldes sont donc enregistrés à la date de valeur et recalculés ici en cumulant
- * les opérations par date d'opération, ancrés sur le plus ancien solde fourni.
- * Vérifié sur 4 comptes réels (2022-2026) le 2026-12-02.
+ * Chaque solde fourni est un solde de fin de journée à sa date, qui compte les opérations
+ * par date d'opération jusqu'à cette date incluse. C'est à l'importeur de dater les soldes
+ * de sa banque selon cette convention (voir CsvRow.solde). Les soldes sont
+ * recalculés ici en cumulant les opérations par date d'opération, ancrés sur le plus ancien
+ * solde fourni.
  */
 export function checkBalances(txs: BalanceTx[], snapshots: BalancePoint[]): BalanceGap[] {
   if (snapshots.length === 0) return [];

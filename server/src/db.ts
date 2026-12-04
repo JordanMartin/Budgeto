@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerAccesFunction } from './acces.js';
+import { completerNatureOperations } from './domain/csv.js';
 
 export type DB = Database.Database;
 
@@ -32,11 +33,19 @@ export function migrate(db: DB): void {
     const sql = readFileSync(join(MIGRATIONS_DIR, f), 'utf8');
     db.transaction(() => {
       db.exec(sql);
+      APRES_MIGRATION[f]?.(db);
       db.prepare("INSERT INTO schema_migration (version, applied_at) VALUES (?, datetime('now'))").run(f);
     })();
   }
   repairSchema(db);
 }
+
+/** Reprise des données à faire dans la même transaction qu'une migration SQL (code TypeScript). */
+const APRES_MIGRATION: Record<string, (db: DB) => void> = {
+  // Les opérations importées avant cette migration l'ont toutes été depuis des libellés au format Bourso
+  // (l'import Qonto en reprenait les préfixes) : on leur applique les règles de l'importeur Bourso.
+  '022_nature_operation.sql': completerNatureOperations,
+};
 
 /**
  * Colonnes que des bases créées avec une version de travail de 001_init.sql peuvent ne pas avoir :
