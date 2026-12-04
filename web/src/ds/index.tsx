@@ -5,7 +5,7 @@
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
   ArrowDownUp, Search, ArrowDownLeft, ArrowUpRight, Scale, CircleDashed, Inbox, ListTodo, Landmark, History, RefreshCw, ChartPie, ListFilter, ArrowLeftRight, Users, BanknoteArrowDown, CreditCard, HandCoins, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, Ellipsis, Eye, FilePen, Flag, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
-  Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, Send, Copy, Trash2, type LucideIcon,
+  Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, Send, Copy, Trash2, Merge, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
 import { AccountIcon, CategoryIcon, IconBadge, groupIconKey } from '../icons';
@@ -19,7 +19,7 @@ const ICONS = {
   settings: SlidersHorizontal, plus: Plus, download: Download, sort: ArrowDownUp, prev: ChevronLeft, next: ChevronRight, expand: ChevronDown,
   spend: ArrowUpRight, receive: ArrowDownLeft, scale: Scale, card: CreditCard, dashed: CircleDashed, inbox: Inbox, todo: ListTodo, landmark: Landmark,
   history: History, refresh: RefreshCw, pie: ChartPie, filter: ListFilter, users: Users, handCoins: HandCoins, search: Search, transfer: ArrowLeftRight,
-  logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, income: BanknoteArrowDown, home: House, trending: TrendingUp, more: Ellipsis, coins: Coins, eye: Eye, pencil: Pencil, layers: Layers, releve: FilePen, flag: Flag, send: Send, copy: Copy, trash: Trash2,
+  logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, income: BanknoteArrowDown, home: House, trending: TrendingUp, more: Ellipsis, coins: Coins, eye: Eye, pencil: Pencil, layers: Layers, releve: FilePen, flag: Flag, send: Send, copy: Copy, trash: Trash2, merge: Merge,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
 
@@ -184,7 +184,19 @@ const TYPES: Partial<Record<TxType, [string, 'neutral' | 'brand']>> = {
   transfert_interne: ['Interne', 'neutral'],
   reglement_carte: ['Règlement carte', 'neutral'],
 };
-export function TypeBadge({ type }: { type: TxType }) {
+/**
+ * Type d'une opération neutre. Un transfert dont l'autre compte est hors de la sélection (ou invisible) compte comme
+ * revenu ou dépense : il est marqué « Apport » ou « Versement » plutôt qu'« Interne ».
+ */
+export function TypeBadge({ type, counted, cents }: { type: TxType; counted?: boolean; cents?: number }) {
+  if (counted && type === 'transfert_interne') {
+    const apport = (cents ?? 0) > 0;
+    return (
+      <span title={`Transfert ${apport ? 'depuis' : 'vers'} un compte hors de la sélection : compté comme ${apport ? 'revenu' : 'dépense'}`}>
+        <Badge tone="brand">{apport ? 'Apport' : 'Versement'}</Badge>
+      </span>
+    );
+  }
   const t = TYPES[type];
   if (!t) return null;
   return <Badge tone={t[1]}>{t[0]}</Badge>;
@@ -245,6 +257,8 @@ export interface TransactionRow {
   personIndex?: number;
   /** Opération marquée « à vérifier ». */
   flagged?: boolean;
+  /** Transfert compté comme revenu ou dépense : son autre côté sort du périmètre regardé (affiché comme une opération). */
+  counted?: boolean;
 }
 const TYPE_AVATAR: Partial<Record<TxType, LucideIcon>> = { transfert_interne: ArrowLeftRight, reglement_carte: CreditCard };
 function TxAvatar({ row }: { row: TransactionRow }) {
@@ -304,7 +318,7 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
         </thead>
         <tbody>
           {rows.map((r) => {
-            const neutral = !!NEUTRAL_TYPES[r.type];
+            const neutral = !!NEUTRAL_TYPES[r.type] && !r.counted;
             const budgetDate = r.purchaseDate || r.date;
             const cell: Record<string, ReactNode> = {
               date: (
@@ -326,7 +340,7 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
                         À vérifier
                       </span>
                     ) : null}
-                    <TypeBadge type={r.type} />
+                    <TypeBadge type={r.type} counted={r.counted} cents={r.cents} />
                   </span>
                   {r.raw && show('brut') ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
                   {cardInLabel && r.card ? <span className="bd-tx-sub">{r.card}</span> : null}

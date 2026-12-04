@@ -1,7 +1,8 @@
 /**
- * Recherche rapide (Ctrl K / ⌘ K) : écrans, actions, catégories, comptes et opérations dans une seule
- * liste, au clavier. Une catégorie ouvre son poste dans Analyse, un compte ses transactions, une
- * opération la liste des transactions filtrée sur le texte saisi.
+ * Recherche rapide (Ctrl K / ⌘ K) : écrans, actions, catégories, comptes, charges et revenus fixes,
+ * projets, enveloppes et opérations dans une seule liste, au clavier. Une catégorie ouvre son poste
+ * dans Analyse, un compte ses transactions, une charge fixe, un projet ou une enveloppe sa section du
+ * Budget, une opération la liste des transactions filtrée sur le texte saisi.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type Meta, type Tx } from './api';
@@ -33,12 +34,18 @@ const SCREENS: [Screen, string, IconName][] = [
   ['configuration', 'Configuration', 'settings'],
 ];
 
+/** Projets et enveloppes du mois (de la vue en cours), chargés à l'ouverture de la recherche. */
+interface Projet { id: number; nom: string; icone: string | null; type: 'projet' | 'etalement'; montant: number; misDeCote: number; solde: number; statut: string }
+interface Enveloppe { categoryId: number; nom: string; parent: string | null; couleur: string | null; budget: number; reste: number }
+
 const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: Meta | null; open: boolean; onClose: () => void; onToggleTheme: () => void }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const [txs, setTxs] = useState<Tx[]>([]);
+  const [projets, setProjets] = useState<Projet[]>([]);
+  const [enveloppes, setEnveloppes] = useState<Enveloppe[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const query = q.trim();
@@ -49,6 +56,12 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
     setSel(0);
     setTxs([]);
     requestAnimationFrame(() => input.current?.focus());
+    let live = true;
+    api<Projet[]>('/api/projets').then((r) => live && setProjets(r)).catch(() => live && setProjets([]));
+    api<{ lignes: Enveloppe[] }>('/api/budgets').then((r) => live && setEnveloppes(r.lignes)).catch(() => live && setEnveloppes([]));
+    return () => {
+      live = false;
+    };
   }, [open]);
 
   useEffect(() => {
@@ -104,6 +117,42 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
     for (const a of meta?.accounts ?? [])
       if (a.actif && a.nature === 'imported' && match(a.nom))
         out.push({ key: 'acc-' + a.id, group: 'Comptes', label: a.nom, hint: 'transactions du compte', icon: <AccountIcon id={a.id} group={a.groupe_360} size="sm" />, run: go('transactions', { accounts: String(a.id) }) });
+    if (query) {
+      const charges = (meta?.charges ?? []).filter((c) => match(c.nom));
+      for (const c of charges.slice(0, 5)) {
+        const revenu = c.sens === 'credit';
+        out.push({
+          key: 'rf-' + c.id,
+          group: 'Charges et revenus fixes',
+          label: c.nom,
+          hint: (revenu ? 'revenu fixe' : 'charge fixe') + (c.actif ? '' : ' · arrêté' + (revenu ? '' : 'e')),
+          icon: badge(revenu ? 'income' : 'recurring'),
+          run: go('budget', { voir: revenu ? 'revenus-fixes' : 'charges-fixes' }),
+        });
+      }
+      for (const p of projets.filter((x) => match(x.nom)).slice(0, 5))
+        out.push({
+          key: 'p-' + p.id,
+          group: 'Projets',
+          label: p.nom,
+          hint: p.type === 'etalement' ? 'achat étalé' : `projet · ${formatCents(p.misDeCote)} mis de côté`,
+          right: formatCents(p.montant),
+          icon: badge('flag'),
+          run: go('budget'),
+        });
+      for (const e of enveloppes.filter((x) => match(x.nom, x.parent)).slice(0, 5)) {
+        const c = cats.find((x) => x.id === e.categoryId);
+        out.push({
+          key: 'e-' + e.categoryId,
+          group: 'Enveloppes',
+          label: e.nom,
+          hint: e.reste >= 0 ? `enveloppe · reste ${formatCents(e.reste)}` : `enveloppe · dépassée de ${formatCents(-e.reste)}`,
+          right: formatCents(e.budget),
+          icon: <CategoryIcon id={e.categoryId} name={e.nom} parent={e.parent ?? undefined} color={c?.couleur ?? e.couleur} />,
+          run: go('budget', { voir: 'enveloppes' }),
+        });
+      }
+    }
     if (query.length >= 2) {
       for (const t of txs) {
         const c = cats.find((x) => x.id === t.category_id);
@@ -122,7 +171,7 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
     }
     // Sans texte saisi : actions et écrans d'abord, puis les catégories principales.
     return query ? out : [...out.filter((i) => i.group === 'Actions').slice(0, 2), ...out.filter((i) => i.group !== 'Actions')];
-  }, [query, meta, txs, onClose, onToggleTheme]);
+  }, [query, meta, txs, projets, enveloppes, onClose, onToggleTheme]);
 
   // Accolades : un effet ne doit rien renvoyer d'autre qu'une fonction de nettoyage (scrollIntoView peut renvoyer une promesse).
   useEffect(() => {
@@ -146,7 +195,7 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
             aria-expanded="true"
             aria-controls="cmdk-list"
             aria-activedescendant={items[sel] ? 'cmdk-' + items[sel].key : undefined}
-            placeholder="Aller à, catégorie, compte, opération…"
+            placeholder="Aller à, catégorie, compte, charge fixe, projet, opération…"
             onChange={(e) => (setQ(e.target.value), setSel(0))}
             onKeyDown={(e) => {
               if (e.key === 'Escape') onClose();

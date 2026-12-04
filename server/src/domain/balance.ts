@@ -2,6 +2,7 @@ import type { DB } from '../db.js';
 import { budgetsForMonth } from './budgets.js';
 import { today } from './queries.js';
 import { recurringOverview } from './recurring.js';
+import { fixeDansPerimetre, perimetreMoi, statsPerimetre } from './perimetre.js';
 import { stats } from './stats.js';
 
 /**
@@ -15,23 +16,24 @@ import { stats } from './stats.js';
  * l'accueil et l'analyse). Un virement entre comptes suivis (ex. perso → joint) est neutre ;
  * un virement venant d'un compte non suivi est un revenu.
  *
- * Vue Moi (`moi`) : la part de la personne dans les revenus et charges fixes (selon leur répartition),
- * ses enveloppes et ses seules opérations.
+ * Vue Moi (`moi`) : le périmètre de la personne (ses comptes, voir perimetre.ts) : revenus et charges fixes de
+ * ses comptes, ses enveloppes et les opérations de ses comptes.
  */
 export function monthBalance(db: DB, mois: string, ref = today(), moi?: number) {
+  const p = moi != null ? perimetreMoi(db, moi) : null;
   const revenus = recurringOverview(db, mois, ref, 'credit');
   const charges = recurringOverview(db, mois, ref, 'debit');
   const budgets = budgetsForMonth(db, mois, moi ?? 0);
-  const reel = stats(db, { from: mois, to: mois, personnes: moi != null ? [moi] : undefined }).total;
+  const reel = stats(db, { from: mois, to: mois, ...statsPerimetre(p) }).total;
   const nbRevenus = revenus.charges.filter((r) => r.echeance).length;
-  const nom = moi != null ? ((db.prepare('SELECT nom FROM personne WHERE id = ?').pluck().get(moi) as string | undefined) ?? null) : null;
-  const partDe = (o: ReturnType<typeof recurringOverview>) => o.personnes.find((p) => nom != null && p.personne?.toLowerCase() === nom.toLowerCase())?.mois ?? 0;
-  // Part de la personne : la répartition s'applique aussi à ce qui est déjà reçu.
-  const ratio = (o: ReturnType<typeof recurringOverview>) => (o.total.attendu ? partDe(o) / o.total.attendu : 0);
-  const rev = moi != null
-    ? { attendu: partDe(revenus), recu: Math.round(revenus.total.paye * ratio(revenus)), aVenir: Math.round(revenus.total.aVenir * ratio(revenus)) }
-    : { attendu: revenus.total.attendu, recu: revenus.total.paye, aVenir: revenus.total.aVenir };
-  const chargesAttendues = moi != null ? partDe(charges) : charges.total.attendu;
+  // Montants fixes du périmètre : tout pour le foyer, ce qui passe par ses comptes en vue Moi (voir perimetre.ts).
+  const dues = (o: ReturnType<typeof recurringOverview>) => o.charges.filter((c) => c.enCours && c.echeance);
+  const montant = (c: ReturnType<typeof recurringOverview>['charges'][number]) => c.echeance?.paye ?? c.montant_attendu ?? c.dernierMontant ?? 0;
+  const somme = (o: ReturnType<typeof recurringOverview>, f: (c: ReturnType<typeof recurringOverview>['charges'][number]) => number) =>
+    dues(o).reduce((s, c) => s + fixeDansPerimetre(c, f(c), p), 0);
+  const enAttente = (c: ReturnType<typeof recurringOverview>['charges'][number]) => c.echeance?.statut === 'a_venir' || c.echeance?.statut === 'non_importee';
+  const rev = { attendu: somme(revenus, montant), recu: somme(revenus, (c) => c.echeance?.paye ?? 0), aVenir: somme(revenus, (c) => (enAttente(c) ? montant(c) : 0)) };
+  const chargesAttendues = somme(charges, montant);
   const depensesPrevues = chargesAttendues + budgets.total.budget;
   return {
     mois,

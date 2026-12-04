@@ -194,8 +194,9 @@ const PREFIXES: Record<string, string> = {
 function categoryOf(t: QontoTransaction): string | null {
   const named = t.cashflow_category?.name?.trim();
   if (named) return named;
+  // « transfer », « treasury_and_interco » : le mode de paiement ou un mouvement interne, pas une catégorie.
   const slug = t.category?.trim();
-  if (!slug || /^(other|other_expense|other_income|uncategorized)$/i.test(slug)) return null;
+  if (!slug || /^(other|other_expense|other_income|uncategorized|transfer|treasury_and_interco)$/i.test(slug)) return null;
   const words = slug.replace(/_/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

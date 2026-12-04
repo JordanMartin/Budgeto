@@ -14,6 +14,32 @@ import { ftsQuery } from './queries.js';
  */
 
 /**
+ * Colonnes sur lesquelles portent les règles de comptage : la vue `ligne_budget` (alias `l`) pour l'Analyse et le
+ * Budget, la table `transaction` (alias `t`, voir `TX_COLONNES`) pour les totaux de l'écran Transactions. Les deux
+ * écrans comptent ainsi de la même façon.
+ */
+export interface Colonnes {
+  type: string;
+  montant: string;
+  carte: string;
+  /** 1 quand l'opération est un transfert entre deux comptes courants importés (voir la vue `ligne_budget`). */
+  frontiere: string;
+  contrepartie: string;
+}
+const LIGNE: Colonnes = { type: 'l.type', montant: 'l.montant', carte: 'l.card_id', frontiere: 'l.frontiere', contrepartie: 'l.contrepartie_id' };
+/**
+ * Mêmes colonnes sur une requête `FROM "transaction" t JOIN account a … LEFT JOIN account ca ON ca.id = t.contrepartie_id`.
+ * La frontière reprend la définition de la colonne `frontiere` de la vue `ligne_budget` (migration 019).
+ */
+export const TX_COLONNES: Colonnes = {
+  type: 't.type',
+  montant: 't.montant',
+  carte: 't.card_id',
+  frontiere: "(CASE WHEN t.type = 'transfert_interne' AND a.groupe_360 = 'courant' AND ca.nature = 'imported' AND ca.groupe_360 = 'courant' THEN 1 ELSE 0 END)",
+  contrepartie: 't.contrepartie_id',
+};
+
+/**
  * Frontière du périmètre regardé : seul ce qui entre dans le périmètre ou en sort compte. Un transfert entre deux
  * comptes courants importés (colonne `frontiere` de la vue) est neutre quand ses deux côtés sont dans le périmètre,
  * et devient revenu ou dépense quand l'autre côté en sort : compte privé que l'utilisateur ne voit pas, ou compte
@@ -21,13 +47,15 @@ import { ftsQuery } from './queries.js';
  * Ainsi un salaire reçu sur un compte perso puis versé au joint ne compte jamais deux fois dans un même périmètre.
  * Les mouvements d'épargne (livrets, placements) restent neutres.
  */
-export function horsPerimetreSql(accounts?: number[]): string {
+export function horsPerimetreSql(accounts?: number[], c: Colonnes = LIGNE): string {
   const ids = (accounts ?? []).map(Number).filter(Number.isInteger);
-  return `(l.frontiere = 1 AND (acces(l.contrepartie_id) = 0${ids.length ? ` OR l.contrepartie_id NOT IN (${ids.join(',')})` : ''}))`;
+  return `(${c.frontiere} = 1 AND (acces(${c.contrepartie}) = 0${ids.length ? ` OR ${c.contrepartie} NOT IN (${ids.join(',')})` : ''}))`;
 }
-export const neutreSql = (accounts?: number[]) => `(l.type IN ('transfert_interne', 'reglement_carte') AND NOT ${horsPerimetreSql(accounts)})`;
-export const depenseSql = (accounts?: number[]) => `(NOT ${neutreSql(accounts)} AND (l.montant < 0 OR l.card_id IS NOT NULL))`;
-export const revenuSql = (accounts?: number[]) => `(NOT ${neutreSql(accounts)} AND l.montant > 0 AND l.card_id IS NULL)`;
+export const neutreSql = (accounts?: number[], c: Colonnes = LIGNE) =>
+  `(${c.type} IN ('transfert_interne', 'reglement_carte') AND NOT ${horsPerimetreSql(accounts, c)})`;
+export const depenseSql = (accounts?: number[], c: Colonnes = LIGNE) =>
+  `(NOT ${neutreSql(accounts, c)} AND (${c.montant} < 0 OR ${c.carte} IS NOT NULL))`;
+export const revenuSql = (accounts?: number[], c: Colonnes = LIGNE) => `(NOT ${neutreSql(accounts, c)} AND ${c.montant} > 0 AND ${c.carte} IS NULL)`;
 
 /** Périmètre par défaut : tous les comptes que l'utilisateur voit (vue Foyer). */
 export const NEUTRAL_SQL = neutreSql();
@@ -338,7 +366,8 @@ export function alimentation(db: DB, from: string, to: string, accounts?: number
  * et les comptes partagés ou ceux d'autres personnes du foyer. Neutres en vue Foyer (transferts internes),
  * ces virements deviennent « versé au commun » et « reçu du commun » en vue Moi. Les dépenses communes
  * sont les opérations sans personne des comptes partagés dont elle est titulaire.
- * Un compte sans titulaire renseigné n'est d'aucun côté : ses virements restent neutres.
+ * Un compte sans titulaire renseigné n'est d'aucun côté : ses virements restent neutres. Un virement vers un livret
+ * ou un placement partagé est de l'épargne (voir `stats`), pas du versé au commun.
  * Un compte privé que la personne ne voit pas n'en fait pas partie : la frontière du périmètre (voir `horsPerimetreSql`)
  * compte déjà ces virements en dépense ou en revenu.
  */
@@ -374,7 +403,8 @@ export function frontiereMoi(db: DB, personneId: number, from: string, to: strin
         AND ${mine}.account_id IN (SELECT value FROM json_each(?))
         AND ${autreCompte} NOT IN (SELECT value FROM json_each(?))
         AND acces(${autreCompte}) >= 1
-        AND EXISTS (SELECT 1 FROM account_titulaire x WHERE x.account_id = ${autreCompte})`;
+        AND EXISTS (SELECT 1 FROM account_titulaire x WHERE x.account_id = ${autreCompte})
+        AND (SELECT groupe_360 FROM account g WHERE g.id = ${autreCompte}) = 'courant'`;
   };
   const ids = JSON.stringify(siens);
   const verse = db.prepare(sql('out')).pluck().get(du, au, ids, ids) as number;

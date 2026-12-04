@@ -65,7 +65,8 @@ function txParams(ctx: PanelContext, id: number | null | undefined, from: string
     accounts: ctx.account,
     personnes: ctx.personnes,
     q: ctx.q.trim(),
-    sens: ctx.sens === 'depenses' ? 'debit' : 'credit',
+    // Mêmes règles que les totaux de l'Analyse : un avoir carte est une dépense négative, pas un revenu.
+    sens: ctx.sens,
     ...(id === undefined ? { categories: ctx.categories } : id === null ? { sansCategorie: '1' } : { categories: [id], exact: ownOnly(ctx, id) ? '1' : undefined }),
     ...extra,
   };

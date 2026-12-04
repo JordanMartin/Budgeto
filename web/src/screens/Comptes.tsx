@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useUrlState } from '../history';
 import { api } from '../api';
-import type { ScreenProps } from '../App';
+import { vueMoi, type ScreenProps } from '../App';
 import { AccountGroup, Alert, Amount, Badge, Button, Field, Panel, SelectField, type AccountItem, type RowMenuItem } from '../ds';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
@@ -69,7 +69,12 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
     placements.reload();
     refreshMeta();
   };
-  const groups = data.groupes;
+  // Vue Moi : ses comptes (seul titulaire) dans le total, comme sur l'Accueil ; les comptes partagés à part, hors total.
+  const prenom = vueMoi(moi) != null ? (moi?.personne ?? null) : null;
+  type Compte = Overview['groupes'][number]['comptes'][number];
+  const estMien = (c: Compte) => c.titulaires.length === 1 && c.titulaires[0] === prenom;
+  const groups = prenom ? data.groupes.map((g) => ({ ...g, comptes: g.comptes.filter(estMien) })) : data.groupes;
+  const partages = prenom ? data.groupes.flatMap((g) => g.comptes).filter((c) => c.titulaires.length > 1 && c.titulaires.includes(prenom)) : [];
   const groupTotal = (g: (typeof groups)[number]) => g.comptes.reduce((s, c) => s + c.solde, 0);
   const total = groups.reduce((s, g) => s + groupTotal(g), 0);
   const positive = groups.map((g) => Math.max(groupTotal(g), 0));
@@ -120,7 +125,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
     if (a.visibilite === 'prive') return <Badge>Privé</Badge>;
     return null;
   };
-  const items = (g: (typeof groups)[number]): AccountItem[] =>
+  const items = (g: { comptes: Compte[] }): AccountItem[] =>
     g.comptes.map((c) => ({
       id: c.id,
       name: c.nom,
@@ -151,15 +156,17 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
       menu: info(c.id)?.acces === 1 ? [] : menuOf(c),
     }));
 
-  const empty = groups.every((g) => g.comptes.length === 0);
+  const empty = data.groupes.every((g) => g.comptes.length === 0);
   const [courant, epargne, placement] = groups;
 
   return (
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
-          <h1 className="page-title">Comptes</h1>
-          <p className="page-sub">Patrimoine total au {formatDate(data.date)}</p>
+          <h1 className="page-title">{prenom ? `Comptes · ${prenom}` : 'Comptes'}</h1>
+          <p className="page-sub">
+            {prenom ? `Votre patrimoine au ${formatDate(data.date)} : vos comptes, les comptes partagés à part. La vue Foyer montre tous les comptes.` : `Patrimoine total au ${formatDate(data.date)}`}
+          </p>
           <Amount cents={total} variant="balance" size="xl" />
         </div>
         <div className="page-actions">
@@ -200,6 +207,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
             <div className="stack-lg" style={{ minWidth: 0 }}>
               <AccountGroup group="courant" title={TITLES.courant} accounts={items(courant)} />
               <AccountGroup group="epargne" title={TITLES.epargne} accounts={items(epargne)} />
+              {partages.length ? <AccountGroup group="courant" title="Comptes partagés, hors total" accounts={items({ comptes: partages })} /> : null}
             </div>
             <div className="stack-lg" style={{ minWidth: 0 }}>
               <AccountGroup
@@ -288,6 +296,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
           account={editAccount}
           meta={meta}
           moiPersonne={moi?.personne_id}
+          gestion={!!moi?.gestion}
           onClose={() => setEditAccount(null)}
           onSaved={() => {
             setEditAccount(null);

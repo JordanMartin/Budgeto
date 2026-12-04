@@ -31,7 +31,8 @@ interface Filters {
   to: string;
   min: string;
   max: string;
-  sens: '' | 'debit' | 'credit';
+  /** debit / credit : signe du montant ; depenses / revenus (liens depuis l'Analyse) : ce que l'Analyse compte. */
+  sens: '' | 'debit' | 'credit' | 'depenses' | 'revenus';
   categories: number[];
   /** Catégories seules, sans leurs sous-catégories (lien depuis l'Analyse). */
   exact: boolean;
@@ -176,7 +177,8 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     sens: f.sens,
     categories: f.categories,
     exact: f.exact && f.categories.length ? '1' : '',
-    types: f.verifier && f.types.join() === DEFAULT_TYPES.join() ? Object.keys(TYPE_LABELS) : f.types,
+    // Types par défaut : rien d'envoyé, le serveur garde les opérations comptées (dont un transfert qui sort du périmètre).
+    types: f.types.join() !== DEFAULT_TYPES.join() ? f.types : f.verifier ? Object.keys(TYPE_LABELS) : [],
     personnes: f.personnes,
     verifier: f.verifier ? '1' : '',
     sources: f.sources,
@@ -219,6 +221,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     person: t.personne_nom,
     personIndex: foyer.findIndex((p) => p.id === t.personne_id),
     flagged: !!t.a_verifier,
+    counted: !!t.comptee,
   }));
 
   const enCours = useMemo(() => {
@@ -387,6 +390,9 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
           value={f.sens}
           onChange={(v) => set('sens', v)}
           options={[
+            // Venu de l'Analyse : les dépenses ou revenus qu'elle compte (un avoir carte réduit les dépenses).
+            ...(f.sens === 'depenses' ? [{ value: 'depenses' as const, label: 'Dépenses comptées' }] : []),
+            ...(f.sens === 'revenus' ? [{ value: 'revenus' as const, label: 'Revenus comptés' }] : []),
             { value: 'debit', label: 'Débit' },
             { value: 'credit', label: 'Crédit' },
             { value: '', label: 'Tous' },
@@ -396,7 +402,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
       </section>
 
       <section className="stats" aria-label="Totaux de la sélection">
-        <Stat icon="spend" label="Dépenses" cents={t?.depenses ?? 0} variant="transaction" hint="hors mouvements internes" />
+        <Stat icon="spend" label="Dépenses" cents={t?.depenses ?? 0} variant="transaction" hint="avoirs carte déduits" />
         <Stat icon="receive" label="Revenus" cents={t?.revenus ?? 0} variant="transaction" hint="hors mouvements internes" />
         <Stat icon="scale" label="Solde de la sélection" cents={t?.somme ?? 0} hint="revenus − dépenses" />
         <Stat icon="card" label="En-cours cartes" cents={enCours} hint="opérations carte non encore réglées" />

@@ -249,8 +249,7 @@ export function parseBoursoCsv(content: string): ParseResult {
         dateValeur: c[1] ? parseDate(c[1]) : null,
         libelle,
         libelleSuggere: nullIfEmpty(c[3]),
-        categorie: normalizeCategory(c[4]),
-        categorieParente: normalizeCategory(c[5]),
+        ...bankCategory(c[4], c[5]),
         montant: parseAmountFr(c[6]),
         commentaire: nullIfEmpty(c[7]),
         numero,
@@ -269,6 +268,26 @@ export function parseBoursoCsv(content: string): ParseResult {
   }
   const format = formats.size === 0 ? 'vide' : formats.size === 2 ? 'mixte' : [...formats][0];
   return { rows, errors, format };
+}
+
+/**
+ * Catégories que Bourso donne au fonctionnement du compte plutôt qu'à une dépense ou un revenu
+ * (règlement du débit différé, crédit carte, virements reçus ou émis, mouvements internes) : elles
+ * ne deviennent pas des catégories de l'application. Le type de l'opération (règlement carte,
+ * transfert interne) est reconnu ailleurs ; un virement reçu prend sa catégorie par une règle.
+ */
+const TECHNICAL_CATEGORY =
+  /^(pr[ée]l[èe]vements? (de )?cartes?( [àa])? d[ée]bit diff[ée]r[ée]|cr[ée]dits? cartes?|virements?( (re[çc]us?|[ée]mis))?( de comptes? [àa] comptes?)?|mouvements? internes?( (d[ée]biteurs?|cr[ée]diteurs?))?)$/i;
+
+/** Catégorie et catégorie parente d'une ligne, sans les catégories techniques ni « Non catégorisé ». */
+export function bankCategory(categorie: string | undefined, parente: string | undefined): { categorie: string | null; categorieParente: string | null } {
+  const raw = nullIfEmpty(parente);
+  // Sous « Non catégorisé », Bourso range les lignes techniques : rien à reprendre.
+  if (raw && /^non cat[ée]goris[ée]$/i.test(raw)) return { categorie: null, categorieParente: null };
+  const cat = normalizeCategory(categorie);
+  if (!cat || TECHNICAL_CATEGORY.test(cat)) return { categorie: null, categorieParente: null };
+  const parent = normalizeCategory(parente);
+  return { categorie: cat, categorieParente: parent && !TECHNICAL_CATEGORY.test(parent) ? parent : null };
 }
 
 /** Bourso renvoie « Non catégorisé » quand il ne sait pas : traité comme sans catégorie. */

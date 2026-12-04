@@ -241,12 +241,24 @@ export function commitSources(db: DB, sources: ImportSource[]): { batches: numbe
         });
       });
     }
+    noterComptesImport(db, batches);
     reconcile(db);
     // Catégories : règles, puis catégorie d'import.
     categorize(db);
     return { batches, preview };
   });
   return run();
+}
+
+/**
+ * Retient les comptes touchés par des imports (opérations ou soldes) : c'est sur eux que se règlent
+ * la visibilité de l'import dans l'historique et le droit de l'annuler, même une fois annulé.
+ */
+export function noterComptesImport(db: DB, batches: number[]): void {
+  const ins = db.prepare(`INSERT OR IGNORE INTO import_batch_compte (batch_id, account_id)
+    SELECT @b, account_id FROM "transaction" WHERE import_batch_id = @b
+    UNION SELECT @b, account_id FROM balance_snapshot WHERE import_batch_id = @b`);
+  for (const b of batches) ins.run({ b });
 }
 
 /** Annule un import : supprime ses transactions et ses soldes, puis relance les rapprochements. */
