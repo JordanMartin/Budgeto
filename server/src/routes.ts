@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { DB } from './db.js';
 import { cancelImport, commitImport, ImportError, previewImport, type UploadedFile } from './domain/importer.js';
 import { reconcile } from './domain/reconcile.js';
+import { impactSuppression, qontoIgnores, setQontoIgnore, supprimerCompte } from './domain/suppression.js';
 import { fetchBankAccounts, previewQonto, QontoError, qontoCredentials, saveQontoCredentials, syncQonto, type Fetcher } from './domain/qonto.js';
 import { buildDiagnostic } from './domain/diagnostic.js';
 import { accounts360, anomalies, exportTransactionsCsv, groupTransactions, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
@@ -231,6 +232,30 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     reconcile(db);
     return { ok: true };
   });
+  // Suppression : réservée à qui voit tout le compte et gère le foyer, ou en est titulaire.
+  const refuseSuppression = (req: any, reply: any, id: number) => {
+    if (refuseCompte(reply, id, 2)) return reply;
+    const t = titulairesByAccount(db).get(id) ?? [];
+    const titulaire = req.utilisateur?.personne_id != null && t.includes(req.utilisateur.personne_id);
+    if (!req.utilisateur?.gestion && !titulaire) return reply.code(403).send({ error: 'Seuls les membres qui gèrent le foyer, ou les titulaires du compte, peuvent le supprimer.' });
+    return null;
+  };
+  app.get<{ Params: { id: string } }>('/api/accounts/:id/suppression', async (req, reply) => {
+    const id = Number(req.params.id);
+    if (refuseCompte(reply, id, 2)) return;
+    const impact = impactSuppression(db, id);
+    if (!impact) return reply.code(404).send({ error: 'Compte introuvable.' });
+    const t = titulairesByAccount(db).get(id) ?? [];
+    const autorise = !!req.utilisateur?.gestion || (req.utilisateur?.personne_id != null && t.includes(req.utilisateur.personne_id));
+    return { ...impact, autorise };
+  });
+  app.delete<{ Params: { id: string }; Querystring: { ignorer_qonto?: string } }>('/api/accounts/:id', async (req, reply) => {
+    const id = Number(req.params.id);
+    if (refuseSuppression(req, reply, id)) return;
+    const r = supprimerCompte(db, id, { ignorerQonto: req.query.ignorer_qonto === '1' || req.query.ignorer_qonto === 'true' });
+    if (!r) return reply.code(404).send({ error: 'Compte introuvable.' });
+    return { ok: true, ...r };
+  });
   app.get<{ Params: { id: string } }>('/api/accounts/:id/balances', async (req, reply) =>
     refuseCompte(reply, Number(req.params.id), 1) ??
     db.prepare("SELECT id, date, montant, source FROM balance_snapshot WHERE account_id = ? AND source = 'manual' ORDER BY date DESC").all(Number(req.params.id)),
@@ -397,7 +422,18 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.get('/api/qonto', async () => {
     const c = qontoCredentials(db);
     const derniere = db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE format = 'qonto-api' AND statut = 'imported'").pluck().get() as string | null;
-    return { connecte: !!c, source: c?.source ?? null, login: c?.login ?? null, derniereSynchro: derniere ?? null };
+    return { connecte: !!c, source: c?.source ?? null, login: c?.login ?? null, derniereSynchro: derniere ?? null, ignores: qontoIgnores(db) };
+  });
+  // Comptes Qonto laissés de côté par la synchronisation (compte supprimé de Budgeto, compte sans intérêt).
+  app.post<{ Body: { iban?: string } }>('/api/qonto/ignores', async (req, reply) => {
+    const iban = String(req.body?.iban ?? '').trim();
+    if (!iban) return reply.code(400).send({ error: 'IBAN obligatoire.' });
+    setQontoIgnore(db, iban, true);
+    return { ok: true, ignores: qontoIgnores(db) };
+  });
+  app.delete<{ Params: { iban: string } }>('/api/qonto/ignores/:iban', async (req) => {
+    setQontoIgnore(db, req.params.iban, false);
+    return { ok: true, ignores: qontoIgnores(db) };
   });
   app.put<{ Body: { login?: string; secret?: string } }>('/api/qonto', async (req, reply) => {
     const login = String(req.body?.login ?? '').trim();
