@@ -1,15 +1,14 @@
 import type { DB } from '../db.js';
-import { monthBalance } from './balance.js';
-import { budgetsForMonth } from './budgets.js';
+import { perimetreMoi, statsPerimetre } from './perimetre.js';
+import { pilotageMois } from './pilotage.js';
 import { positionsValueAt, trackedAccountIds } from './placements.js';
 import { accounts360, listTransactions, today } from './queries.js';
-import { recurringOverview } from './recurring.js';
-import { addMonths, comptesDe, frontiereMoi, monthEnd, REVENU_SQL, stats } from './stats.js';
+import { addMonths, comptesDe, frontiereMoi, monthEnd, stats } from './stats.js';
 
 /**
  * Tableau de bord d'accueil : une seule réponse qui rassemble, pour un mois, les totaux,
- * les budgets, les charges fixes, ce qui est à traiter, le patrimoine et les dernières opérations.
- * Tout est lu depuis les modules existants (statistiques, budgets, charges, vue 360, anomalies) :
+ * le budget du mois, ce qui est à traiter, le patrimoine et les dernières opérations.
+ * Tout est lu depuis les modules existants (statistiques, pilotage du budget, vue 360) :
  * l'accueil n'a pas de règle de calcul propre, il garde ainsi les mêmes chiffres que les autres écrans.
  */
 
@@ -52,22 +51,23 @@ function patrimoineAt(db: DB, date: string, accountIds: number[]): Map<number, n
   return out;
 }
 
-const STATUT_RANG: Record<string, number> = { absente: 0, montant_different: 1, non_importee: 2, a_venir: 3, payee: 4, externe: 5 };
-
 /**
- * `moi` : vue « Moi » d'une personne du foyer. Les totaux, catégories et opérations ne retiennent que ses
- * opérations ; le patrimoine, que ses comptes (les comptes partagés à part) ; les virements entre ses comptes
- * et le commun sont donnés à part (« versé au commun »). Budgets, charges fixes et « à traiter » restent ceux du foyer.
+ * `moi` : vue « Moi » d'une personne du foyer, sur son périmètre (ses comptes, voir perimetre.ts). Les totaux,
+ * catégories et opérations sont ceux de ses comptes ; le patrimoine, ses comptes (les comptes partagés à part) ;
+ * ce qu'elle verse aux comptes partagés est donné à part (« versé au commun ») et sort de son solde.
+ * Le budget est celui de l'écran Budget (même calcul : pilotageMois), et « à traiter » réunit tout ce qui attend
+ * une action : achats ponctuels, enveloppes dépassées, détections, opérations à vérifier.
  */
 export function dashboard(db: DB, moisDemande?: string, ref = today(), moi?: number) {
   const mois = moisDemande ?? defaultMonth(ref);
-  const personnes = moi != null ? [moi] : undefined;
+  const p = moi != null ? perimetreMoi(db, moi) : null;
+  const scope = statsPerimetre(p);
   const derniereOperation = db.prepare('SELECT MAX(date_op) FROM "transaction"').pluck().get() as string | null;
   const dernierImport = db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE statut <> 'cancelled'").pluck().get() as string | null;
 
   // Totaux du mois et moyenne des 3 mois précédents, avec les conventions des statistiques.
-  const courant = stats(db, { from: mois, to: mois, personnes });
-  const avant = stats(db, { from: addMonths(mois, -3), to: addMonths(mois, -1), personnes });
+  const courant = stats(db, { from: mois, to: mois, ...scope });
+  const avant = stats(db, { from: addMonths(mois, -3), to: addMonths(mois, -1), ...scope });
   const moyennes = new Map(avant.depenses.map((c) => [c.id, Math.round(c.total / 3)]));
   const top = courant.depenses.slice(0, TOP_CATEGORIES);
   const reste = courant.depenses.slice(TOP_CATEGORIES);
@@ -75,32 +75,8 @@ export function dashboard(db: DB, moisDemande?: string, ref = today(), moi?: num
   if (reste.length)
     categories.push({ id: null, nom: plural(reste.length, 'autre catégorie', 'autres catégories'), couleur: null, total: reste.reduce((s, c) => s + c.total, 0), moyenne3: null });
 
-  // Budgets : les plus consommés d'abord.
-  const b = budgetsForMonth(db, mois, moi ?? 0);
-  const budgets = {
-    total: b.total,
-    lignes: [...b.lignes].sort((x, y) => y.depense / (y.budget || 1) - x.depense / (x.budget || 1)),
-  };
-
-  // Charges fixes du mois : problèmes et échéances restantes d'abord.
-  const r = recurringOverview(db, mois, ref);
-  const echeances = r.charges
-    .filter((c) => c.enCours && c.echeance)
-    .map((c) => ({
-      id: c.id,
-      nom: c.nom,
-      prevue: c.echeance!.prevue,
-      statut: c.echeance!.statut,
-      montant: c.echeance!.paye ?? c.montant_attendu ?? c.dernierMontant ?? 0,
-    }))
-    .sort((x, y) => (STATUT_RANG[x.statut] ?? 9) - (STATUT_RANG[y.statut] ?? 9) || x.prevue.localeCompare(y.prevue));
-  const charges = {
-    total: r.total,
-    nombre: echeances.length,
-    payees: echeances.filter((e) => e.statut === 'payee' || e.statut === 'montant_different').length,
-    echeances,
-    personnes: r.personnes.filter((p) => p.mois > 0),
-  };
+  // Budget : le pilotage du mois de l'écran Budget.
+  const budget = pilotageMois(db, mois, ref, moi);
 
   // Patrimoine : lecture de la vue 360, et variation depuis la fin du mois précédant le mois affiché.
   const v = accounts360(db, ref);
@@ -123,32 +99,41 @@ export function dashboard(db: DB, moisDemande?: string, ref = today(), moi?: num
     depuis,
   };
 
-  const operations = listTransactions(db, { sort: 'date', dir: 'desc', page: 1, pageSize: NB_OPERATIONS, personnes }).rows;
+  const filtreOps = p ? (p.parComptes ? { accounts: p.comptes } : { personnes: [p.personne] }) : {};
+  const operations = listTransactions(db, { sort: 'date', dir: 'desc', page: 1, pageSize: NB_OPERATIONS, ...filtreOps }).rows;
   // Opérations marquées « à vérifier », de tous types (un transfert peut l'être aussi).
   const marquees = listTransactions(db, { aVerifier: true, types: ['normal', 'transfert_interne', 'reglement_carte'], sort: 'date', dir: 'desc', page: 1, pageSize: NB_A_VERIFIER });
+
+  // Vue Moi : virements avec le commun, dépenses communes, et ce que la personne a payé elle-même sur les comptes partagés.
+  let commun = null;
+  if (p) {
+    const f = frontiereMoi(db, p.personne, mois, mois);
+    const parMoi = p.parComptes && f.partages.length ? stats(db, { from: mois, to: mois, accounts: f.partages, perimetre: null, personnes: [p.personne] }).total.depenses : 0;
+    commun = { ...f, parMoi, partTheorique: budget.pots.commun?.partTheorique ?? 0, parComptes: p.parComptes };
+  }
+  const versementNet = commun && p?.parComptes ? commun.verse - commun.recu : 0;
 
   return {
     mois,
     ref,
     vue: moi != null ? ('moi' as const) : ('foyer' as const),
-    /** Vue Moi : virements avec le commun et dépenses communes du mois. */
-    commun: moi != null ? frontiereMoi(db, moi, mois, mois) : null,
+    commun,
     moisParDefaut: moisDemande == null,
     rythme: monthProgress(mois, ref),
     derniereOperation,
     dernierImport,
     totaux: {
       ...courant.total,
+      /** Solde du mois : revenus − dépenses (− versé au commun en vue Moi). L'épargne n'en sort pas. */
+      solde: courant.total.revenus - courant.total.depenses - versementNet,
+      objectifEpargne: budget.pots.epargne.objectif,
       depensesMoyenne3: Math.round(avant.total.depenses / 3),
       // Dépenses et revenus par personne (vide ou une seule ligne pour un foyer d'une personne).
-      personnes: courant.personnes.map((p) => ({ id: p.id, nom: p.nom, depenses: p.depenses.total, revenus: p.revenus.total })),
+      personnes: courant.personnes.map((x) => ({ id: x.id, nom: x.nom, depenses: x.depenses.total, revenus: x.revenus.total })),
     },
     categories,
-    budgets,
-    charges,
-    /** Revenus fixes contre dépenses prévues (charges fixes + enveloppes), comme sur l'écran Budget. */
-    balance: monthBalance(db, mois, ref, moi),
-    aVerifier: { total: marquees.total, operations: marquees.rows },
+    budget,
+    aTraiter: { ...budget.aTraiter, aVerifier: { total: marquees.total, operations: marquees.rows } },
     patrimoine,
     operations,
   };

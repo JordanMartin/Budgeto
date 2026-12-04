@@ -338,7 +338,8 @@ export function alimentation(db: DB, from: string, to: string, accounts?: number
  * et les comptes partagés ou ceux d'autres personnes du foyer. Neutres en vue Foyer (transferts internes),
  * ces virements deviennent « versé au commun » et « reçu du commun » en vue Moi. Les dépenses communes
  * sont les opérations sans personne des comptes partagés dont elle est titulaire.
- * Un compte sans titulaire renseigné n'est d'aucun côté : ses virements restent neutres.
+ * Un compte sans titulaire renseigné n'est d'aucun côté : ses virements restent neutres. Un virement vers un livret
+ * ou un placement partagé est de l'épargne (voir `stats`), pas du versé au commun.
  * Un compte privé que la personne ne voit pas n'en fait pas partie : la frontière du périmètre (voir `horsPerimetreSql`)
  * compte déjà ces virements en dépense ou en revenu.
  */
@@ -374,7 +375,8 @@ export function frontiereMoi(db: DB, personneId: number, from: string, to: strin
         AND ${mine}.account_id IN (SELECT value FROM json_each(?))
         AND ${autreCompte} NOT IN (SELECT value FROM json_each(?))
         AND acces(${autreCompte}) >= 1
-        AND EXISTS (SELECT 1 FROM account_titulaire x WHERE x.account_id = ${autreCompte})`;
+        AND EXISTS (SELECT 1 FROM account_titulaire x WHERE x.account_id = ${autreCompte})
+        AND (SELECT groupe_360 FROM account g WHERE g.id = ${autreCompte}) = 'courant'`;
   };
   const ids = JSON.stringify(siens);
   const verse = db.prepare(sql('out')).pluck().get(du, au, ids, ids) as number;

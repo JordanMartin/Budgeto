@@ -444,6 +444,18 @@ export function splitAmount(cents: number, repartition: Repartition | null): { p
   return parts;
 }
 
+/**
+ * Répartition retenue pour les calculs : celle choisie, sinon, pour une charge ou un revenu posé sur un compte
+ * à titulaire unique, ce titulaire à 100 % (le salaire versé sur le compte d'Alex est à Alex). Sans répartition
+ * et sur un compte partagé (ou sans compte), le montant reste « non réparti ».
+ */
+export function repartitionEffective(r: Pick<Recurring, 'repartition' | 'account_id'>, titulaires: Map<number, string[]>) {
+  if (r.repartition) return { repartitionEffective: r.repartition as Repartition | null, repartitionParDefaut: false };
+  const t = r.account_id != null ? titulaires.get(r.account_id) : undefined;
+  if (t && t.length === 1) return { repartitionEffective: { [t[0]]: 100 } as Repartition | null, repartitionParDefaut: true };
+  return { repartitionEffective: null as Repartition | null, repartitionParDefaut: false };
+}
+
 // ---------------------------------------------------------------------------
 // Vue du mois
 // ---------------------------------------------------------------------------
@@ -458,6 +470,7 @@ export function recurringOverview(db: DB, mois: string, ref = today(), sens: Sen
     }[]).map((c) => [c.id, c]),
   );
   const comptes = new Map((db.prepare('SELECT id, nom FROM account').all() as { id: number; nom: string }[]).map((a) => [a.id, a.nom]));
+  const titulaires = titulaireNames(db);
   // Une charge rattachée à un compte privé d'un autre membre n'apparaît pas.
   const charges = listRecurring(db).filter((r) => r.sens === sens && acces(r.account_id) >= 1).map((r) => {
     const txs = linked.get(r.id) ?? [];
@@ -474,6 +487,7 @@ export function recurringOverview(db: DB, mois: string, ref = today(), sens: Sen
     const actif = r.actif && (!r.mois_fin || r.mois_fin >= mois) && startMonth(r, txs, ref) <= mois;
     return {
       ...r,
+      ...repartitionEffective(r, titulaires),
       jourEffectif: r.jour ?? jourDefaut ?? 1,
       moisDebutEffectif: startMonth(r, txs, ref),
       toleranceEffective: toleranceOf(r),
@@ -500,9 +514,9 @@ export function recurringOverview(db: DB, mois: string, ref = today(), sens: Sen
     personnes.set(p, cur);
   };
   for (const c of actives) {
-    for (const s of splitAmount(c.mensuel, c.repartition)) add(s.personne, 'mensuel', s.montant);
-    if (c.echeance) for (const s of splitAmount(montantMois(c), c.repartition)) add(s.personne, 'mois', s.montant);
-    for (const s of splitAmount(1, c.repartition)) {
+    for (const s of splitAmount(c.mensuel, c.repartitionEffective)) add(s.personne, 'mensuel', s.montant);
+    if (c.echeance) for (const s of splitAmount(montantMois(c), c.repartitionEffective)) add(s.personne, 'mois', s.montant);
+    for (const s of splitAmount(1, c.repartitionEffective)) {
       const cur = personnes.get(s.personne);
       if (cur) cur.charges++;
     }

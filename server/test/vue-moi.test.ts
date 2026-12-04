@@ -6,6 +6,7 @@ import { commitImport } from '../src/domain/importer.js';
 import { frontiereMoi } from '../src/domain/stats.js';
 import { budgetsForMonth, setBudget } from '../src/domain/budgets.js';
 import { monthBalance } from '../src/domain/balance.js';
+import { pilotageMois } from '../src/domain/pilotage.js';
 import { matchRecurring } from '../src/domain/recurring.js';
 import { connecter, createAccount, csvBrut, memoryDb, personneId } from './helpers.js';
 
@@ -87,14 +88,17 @@ describe('vue Moi', () => {
     setBudget(db, cat, '2026-11', 5000, sam);
     expect(budgetsForMonth(db, '2026-11').lignes[0]).toMatchObject({ budget: 20000, depense: 10000 });
     expect(budgetsForMonth(db, '2026-11', sam).lignes[0]).toMatchObject({ budget: 5000, depense: 4000 });
-    // La part des charges fixes suit leur répartition.
+    // Le loyer est payé par le joint : il n'entre pas dans les charges de Sam, qui y verse 900 € ;
+    // sa part selon la répartition (40 %) n'est qu'un repère.
     db.prepare(`INSERT INTO recurring (nom, libelle_op, libelle_valeur, account_id, montant_attendu, repartition) VALUES ('Loyer', 'contient', 'LOYER', ?, 115000, '{"Alex":60,"Sam":40}')`).run(
       db.prepare("SELECT id FROM account WHERE nom = 'Joint'").pluck().get(),
     );
     matchRecurring(db);
     const b = monthBalance(db, '2026-11', '2026-12-03', sam);
     expect(b.part).toBe(true);
-    expect(b.depenses).toMatchObject({ charges: 46000, enveloppes: 5000 });
+    expect(b.depenses).toMatchObject({ charges: 0, enveloppes: 5000 });
+    const pil = pilotageMois(db, '2026-11', '2026-12-03', sam);
+    expect(pil.pots.commun).toEqual({ prevu: 90000, verse: 90000, recu: 0, partTheorique: 46000 });
     expect(monthBalance(db, '2026-11', '2026-12-03').depenses).toMatchObject({ charges: 115000, enveloppes: 20000 });
   });
 });
