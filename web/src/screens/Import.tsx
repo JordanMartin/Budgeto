@@ -782,7 +782,7 @@ function BankPicker({ onManageApp }: { onManageApp: () => void }) {
         </div>
       ) : null}
       <p className="caption" style={{ margin: 0 }}>
-        Vous allez vous identifier sur le site de votre banque, qui vous renverra ici. Budgeto n’a accès qu’en lecture, et l’accès expire de lui-même (90 à 180 jours selon la banque).
+        Vous allez vous identifier sur le site de votre banque, qui vous renverra ici. Budgeto n’a accès qu’en lecture, et l’accès expire de lui-même (90 à 180 jours selon la banque). Les livrets et l’épargne ne sont généralement pas transmis : importez-les par fichier.
       </p>
       <p className="caption" style={{ margin: 0 }}>
         <button type="button" className="link-btn" onClick={onManageApp}>Modifier ou déconnecter l’application Enable Banking</button>
