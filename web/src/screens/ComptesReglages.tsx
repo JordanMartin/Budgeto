@@ -158,6 +158,9 @@ export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: 
         if (v !== (c.porteur_id != null ? String(c.porteur_id) : '')) await api(`/api/cards/${c.id}`, { method: 'PATCH', body: { porteur_id: v ? Number(v) : null } });
       }
     });
+  const [suppression, setSuppression] = useState(false);
+  if (suppression && account.id)
+    return <SuppressionCompte id={account.id} nom={account.nom ?? ''} onCancel={() => setSuppression(false)} onClose={onClose} onDeleted={onSaved} />;
   const title = isNew ? (nonSuivi ? 'Ajouter un compte non suivi' : 'Ajouter un compte externe') : `Modifier ${a.nom}`;
   return (
     <Modal title={title} subtitle={a.numero ? <span className="raw">{a.numero}</span> : undefined} onClose={onClose}>
@@ -244,13 +247,89 @@ export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: 
           </label>
         ) : null}
         {error ? <Alert tone="danger" title="Compte non enregistré">{error}</Alert> : null}
-        <div className="row row-end">
+        <div className="row dialog-foot">
+          {isNew ? null : <Button variant="quiet" icon="trash" className="danger-text" onClick={() => setSuppression(true)}>Supprimer le compte</Button>}
+          <span style={{ flex: 1 }} />
           <Button variant="quiet" onClick={onClose}>Annuler</Button>
           <Button variant="primary" type="submit" disabled={!a.nom?.trim() || (nonSuivi && !a.motif_libelle?.trim() && !a.iban?.trim())}>
             {isNew ? 'Ajouter le compte' : 'Enregistrer le compte'}
           </Button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+interface Impact {
+  operations: number; releves: number; positions: number; cartes: number; reglesSupprimees: number; reglesElargies: number;
+  chargesFixes: number; virementsLies: number; imports: number; qonto: string | null; autorise: boolean;
+}
+const nb = (n: number, un: string, plusieurs: string) => `${n.toLocaleString('fr-FR')} ${n > 1 ? plusieurs : un}`;
+
+/** Confirmation de suppression : ce qui part avec le compte, ce qui reste, et la synchronisation Qonto. */
+function SuppressionCompte({ id, nom, onCancel, onClose, onDeleted }: { id: number; nom: string; onCancel: () => void; onClose: () => void; onDeleted: () => void }) {
+  const impact = useApi<Impact>(`/api/accounts/${id}/suppression`);
+  const [ignorerQonto, setIgnorerQonto] = useState(true);
+  const { error, run } = useSave(onDeleted);
+  const i = impact.data;
+  const supprimes = i
+    ? [
+        nb(i.operations, 'opération', 'opérations'),
+        i.releves ? nb(i.releves, 'relevé de solde', 'relevés de solde') : null,
+        i.positions ? nb(i.positions, 'position de placement', 'positions de placement') : null,
+        i.cartes ? nb(i.cartes, 'carte', 'cartes') : null,
+        i.reglesSupprimees ? nb(i.reglesSupprimees, 'règle de catégorisation qui ne porte que sur ce compte', 'règles de catégorisation qui ne portent que sur ce compte') : null,
+        i.imports ? nb(i.imports, 'import qui ne contient que ce compte (historique des imports)', 'imports qui ne contiennent que ce compte (historique des imports)') : null,
+      ].filter(Boolean)
+    : [];
+  const conserves = i
+    ? [
+        i.chargesFixes ? `${nb(i.chargesFixes, 'charge ou revenu fixe', 'charges ou revenus fixes')} payé${i.chargesFixes > 1 ? 's' : ''} depuis ce compte : gardé${i.chargesFixes > 1 ? 's' : ''}, sans compte` : null,
+        i.reglesElargies ? `${nb(i.reglesElargies, 'règle', 'règles')} sur un libellé et ce compte : gardée${i.reglesElargies > 1 ? 's' : ''}, elle${i.reglesElargies > 1 ? 's' : ''} vaudr${i.reglesElargies > 1 ? 'ont' : 'a'} pour tous les comptes` : null,
+        i.virementsLies ? `${nb(i.virementsLies, 'virement', 'virements')} d’autres comptes vers celui-ci : gardé${i.virementsLies > 1 ? 's' : ''}, ils redeviennent des opérations ordinaires` : null,
+      ].filter(Boolean)
+    : [];
+  const supprimer = () => run(() => api(`/api/accounts/${id}${i?.qonto && ignorerQonto ? '?ignorer_qonto=1' : ''}`, { method: 'DELETE' }));
+  return (
+    <Modal title={`Supprimer ${nom} ?`} onClose={onClose}>
+      <div className="stack">
+        {impact.error ? <Alert tone="danger" title="Impossible de préparer la suppression">{impact.error}</Alert> : null}
+        {!i ? (impact.error ? null : <p className="muted">Calcul de ce qui sera supprimé…</p>) : (
+          <>
+            <div className="stack" style={{ gap: 6 }}>
+              <span className="bd-field-label">Supprimé définitivement avec le compte</span>
+              <ul className="impact-list">{supprimes.map((x) => <li key={x}>{x}</li>)}</ul>
+            </div>
+            {conserves.length ? (
+              <div className="stack" style={{ gap: 6 }}>
+                <span className="bd-field-label">Conservé</span>
+                <ul className="impact-list">{conserves.map((x) => <li key={x}>{x}</li>)}</ul>
+              </div>
+            ) : null}
+            {i.qonto ? (
+              <label className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
+                <input type="checkbox" checked={ignorerQonto} onChange={(e) => setIgnorerQonto(e.target.checked)} style={{ marginTop: 3, flex: 'none' }} />
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  Ne plus synchroniser ce compte depuis Qonto
+                  <span className="caption" style={{ display: 'block' }}>
+                    {ignorerQonto
+                      ? 'Les synchronisations suivantes l’ignoreront. Vous pourrez le reprendre depuis Import › Qonto.'
+                      : 'À la prochaine synchronisation, Qonto le présentera comme un nouveau compte à configurer, et la synchronisation attendra qu’il le soit.'}
+                  </span>
+                </span>
+              </label>
+            ) : null}
+            {i.autorise ? null : (
+              <Alert tone="warning" title="Suppression non autorisée">Seuls les membres qui gèrent le foyer, ou les titulaires du compte, peuvent le supprimer.</Alert>
+            )}
+          </>
+        )}
+        {error ? <Alert tone="danger" title="Compte non supprimé">{error}</Alert> : null}
+        <div className="row row-end">
+          <Button variant="quiet" onClick={onCancel}>Retour</Button>
+          <Button variant="danger" icon="trash" disabled={!i?.autorise} onClick={supprimer}>Supprimer définitivement</Button>
+        </div>
+      </div>
     </Modal>
   );
 }

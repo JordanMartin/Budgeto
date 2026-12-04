@@ -9,6 +9,7 @@
  * Qonto pour le dédoublonnage), puis suit le même chemin qu'un import de fichier.
  */
 import type { DB } from '../db.js';
+import { qontoIgnores } from './suppression.js';
 import type { CsvRow } from './csv.js';
 import { commitSources, previewSources, type ImportPreview, type ImportSource } from './importer.js';
 
@@ -237,7 +238,9 @@ export interface QontoSync {
 /** Lit les comptes et les opérations depuis la dernière synchronisation (moins une marge), ou tout l'historique. */
 export async function fetchQonto(db: DB, fetcher: Fetcher = fetch as unknown as Fetcher, creds = qontoCredentials(db)): Promise<QontoSync> {
   if (!creds) throw new QontoError('Qonto n’est pas connecté : renseignez l’identifiant et la clé secrète.');
-  const accounts = await fetchBankAccounts(fetcher, creds);
+  // Comptes écartés (supprimés de Budgeto, par exemple) : laissés de côté.
+  const ignores = new Set(qontoIgnores(db));
+  const accounts = (await fetchBankAccounts(fetcher, creds)).filter((a) => !ignores.has(a.iban.replace(/\s/g, '').toUpperCase()));
   const lastDate = db.prepare(
     `SELECT MAX(t.date_op) FROM "transaction" t JOIN import_batch b ON b.id = t.import_batch_id
      JOIN account a ON a.id = t.account_id
