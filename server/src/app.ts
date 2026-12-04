@@ -9,8 +9,11 @@ import { registerAuthRoutes, requireAuth } from './auth.js';
 import { registerApiRoutes } from './routes.js';
 import { registerMembresRoutes } from './membres.js';
 import { avecPortee } from './acces.js';
+import { registerSourcesRoutes } from './sources.js';
+import type { Fetcher } from './domain/enablebanking.js';
 
-export async function buildApp(db: DB, config: Config): Promise<FastifyInstance> {
+/** `ebFetcher` : faux serveur Enable Banking des tests. */
+export async function buildApp(db: DB, config: Config, { ebFetcher }: { ebFetcher?: Fetcher } = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test', bodyLimit: 50 * 1024 * 1024 });
   await app.register(cookie);
 
@@ -24,6 +27,7 @@ export async function buildApp(db: DB, config: Config): Promise<FastifyInstance>
     api.addHook('preHandler', requireAuth(db));
     registerApiRoutes(api, db);
     registerMembresRoutes(api, db, config);
+    registerSourcesRoutes(api, db, config, ebFetcher);
   });
 
   if (config.webDist && existsSync(config.webDist)) {

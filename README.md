@@ -4,7 +4,7 @@ Application de budget pour un foyer : import des relevés bancaires, transaction
 
 ## Fonctionnement
 
-**Import.** Exports CSV Boursorama (variantes « comptes courants » et « livrets ») et synchronisation Qonto par API. L'aperçu signale les comptes et cartes inconnus, à configurer avant d'importer ; chaque import est tracé et annulable, les doublons sont écartés par empreinte. Une fois importées, les opérations ne dépendent plus de la banque : la catégorie proposée par le fichier devient une catégorie ordinaire de l'application, et les catégories techniques de la banque (règlement du débit différé, crédit carte, virements reçus ou émis, mouvements internes) ne sont pas reprises.
+**Import.** L'écran Import liste les sources du foyer et un catalogue pour en ajouter : connexion bancaire par Enable Banking (agrégateur DSP2, la plupart des banques européennes), synchronisation Qonto par API, exports CSV Boursorama (variantes « comptes courants » et « livrets »). Connecter ou retirer une source est réservé aux membres qui gèrent le foyer ; tout membre synchronise. L'aperçu signale les comptes et cartes inconnus, à configurer avant d'importer ; chaque import est tracé et annulable, les doublons sont écartés par empreinte. Une fois importées, les opérations ne dépendent plus de la banque : la catégorie proposée par le fichier devient une catégorie ordinaire de l'application, et les catégories techniques de la banque (règlement du débit différé, crédit carte, virements reçus ou émis, mouvements internes) ne sont pas reprises.
 
 **Rapprochements.** Débit différé (les achats carte comptent à leur date d'achat, la ligne de règlement est rapprochée), transferts entre comptes appariés, contrôle des soldes. Les écarts remontent dans Anomalies.
 
@@ -24,7 +24,7 @@ Application de budget pour un foyer : import des relevés bancaires, transaction
 
 1. Au premier lancement, créer sa passkey (le premier membre gère le foyer) et garder les codes de récupération.
 2. Configuration → Foyer : ajouter chaque personne ; Configuration → Membres : inviter les autres.
-3. Importer les relevés (ou connecter Qonto) : chaque compte inconnu demande ses titulaires et sa visibilité, chaque carte son porteur.
+3. Importer les relevés (ou connecter sa banque, Qonto) : chaque compte inconnu demande ses titulaires et sa visibilité, chaque carte son porteur.
 4. Comptes : déclarer les comptes externes (placements, comptes de passage).
 5. Catégories : supprimer ou fusionner les catégories reprises de l'import qui ne servent pas, créer des règles pour les libellés sans catégorie.
 6. Budget : valider les charges et revenus fixes détectés, poser les enveloppes, les projets et l'objectif d'épargne.
@@ -55,7 +55,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 ## Organisation
 
 - `server/` : API Fastify + SQLite (better-sqlite3, mode WAL). Migrations versionnées dans `server/migrations/`, appliquées au démarrage.
-  - `src/domain/csv.ts`, `src/domain/qonto.ts` : lecture des exports Boursorama et synchronisation Qonto, vers des lignes d'import neutres. Seuls ces fichiers connaissent la banque.
+  - `src/domain/csv.ts`, `src/domain/qonto.ts`, `src/domain/enablebanking.ts` : lecture des exports Boursorama, synchronisation Qonto et Enable Banking, vers des lignes d'import neutres (nature d'opération comprise). Seuls ces fichiers connaissent la banque.
   - `src/domain/importer.ts` : aperçu, import tracé et annulable, empreintes de dédoublonnage.
   - `src/domain/matching.ts`, `src/domain/reconcile.ts` : rapprochement des règlements carte, appariement des transferts, contrôle des soldes, recalcul idempotent des types d'opération.
   - `src/domain/rules.ts`, `src/domain/categories.ts`, `src/domain/categorisation.ts` : règles et recalcul des catégories (`categorize`), création, suppression et fusion des catégories, vue d'ensemble.
@@ -75,6 +75,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 | `RP_ID` | nom d'hôte de `ORIGIN` | Domaine des passkeys. |
 | `DB_FILE` | `data/budgeto.db` | Fichier SQLite. |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute de l'API. |
+| `ENABLE_BANKING_APP_ID` + `ENABLE_BANKING_PRIVATE_KEY` (ou `ENABLE_BANKING_PRIVATE_KEY_FILE`) | | Application Enable Banking du foyer (sinon saisie dans l'écran Import). Déclarer l'adresse de retour `ORIGIN/retour-banque` dans l'application. `ENABLE_BANKING_API_URL` pour un faux serveur (`server/scripts/fake-enablebanking.ts`). |
 | `QONTO_LOGIN` / `QONTO_SECRET_KEY` | | Clé API Qonto (sinon saisie dans l'écran Import). `QONTO_API_URL` et `QONTO_STAGING_TOKEN` pour le bac à sable. |
 
 ## Déploiement (Coolify)

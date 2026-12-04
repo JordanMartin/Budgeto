@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
-import { Alert, Badge, Button, Dropzone, Field, Panel, SelectField, Stat } from '../ds';
+import { Alert, Badge, Button, Dropzone, Field, Icon, Panel, RowMenu, Segmented, SelectField, Stat, type IconName, type RowMenuItem } from '../ds';
 import { formatDate } from '../format';
 import { useApi } from '../hooks';
+import { Modal } from '../Modal';
 import { foyerOf } from '../personnes';
 import { TitulairesField } from './ComptesReglages';
 
@@ -25,7 +26,9 @@ interface Batch {
   annulable?: boolean;
 }
 
-const FORMATS: Record<string, string> = { brut: 'Export brut', livret: 'Export brut (livret)', mixte: 'Mixte', vide: 'Vide', 'qonto-api': 'Synchronisation' };
+const FORMATS: Record<string, string> = {
+  brut: 'Export brut', livret: 'Export brut (livret)', mixte: 'Mixte', vide: 'Vide', 'qonto-api': 'Synchronisation', 'enablebanking-api': 'Synchronisation',
+};
 
 interface QontoStatus {
   connecte: boolean;
@@ -35,16 +38,56 @@ interface QontoStatus {
   /** IBAN des comptes Qonto laissés de côté par la synchronisation. */
   ignores?: string[];
 }
+interface Connexion {
+  id: number;
+  banque: string;
+  pays: string;
+  psu_type: string;
+  etat: 'en_attente' | 'active' | 'expiree' | 'revoquee';
+  valide_jusqu_au: string | null;
+  derniere_synchro: string | null;
+  derniere_erreur: string | null;
+  nbComptes: number;
+  /** Détail réservé aux membres qui gèrent le foyer. */
+  comptes?: { numero: string; nom: string }[];
+  comptes_ignores?: string[];
+}
+interface EbStatus {
+  configure: boolean;
+  source: 'env' | 'config' | null;
+  appId: string | null;
+  redirectUrl: string;
+  connexions: Connexion[];
+}
+interface Aspsp {
+  name: string;
+  country: string;
+  logo?: string;
+  beta?: boolean;
+  psu_types?: string[];
+}
+
+/** Ce que montre l'aperçu : des fichiers déposés, ou une source synchronisée. */
+type Origine = { kind: 'csv' } | { kind: 'qonto' } | { kind: 'eb'; id: number; banque: string };
+
+const RETOUR_BANQUE = 'budgeto-retour-banque';
 const n = (x: number) => x.toLocaleString('fr-FR');
+const DAY = 86_400_000;
 
 async function readFiles(files: File[]) {
   return Promise.all(files.map(async (f) => ({ name: f.name, content: await f.text() })));
 }
 
+function joursRestants(iso: string | null): number | null {
+  return iso ? Math.floor((Date.parse(iso) - Date.now()) / DAY) : null;
+}
+
 export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
-  /** Connexion Qonto et comptes écartés de la synchronisation : réglages du foyer, réservés à la gestion. */
+  /** Ajouter, renouveler ou retirer une source : réglages du foyer, réservés à la gestion. Tout membre synchronise. */
   const gestion = !!moi?.gestion;
   const history = useApi<Batch[]>('/api/imports');
+  const qonto = useApi<QontoStatus>('/api/qonto');
+  const eb = useApi<EbStatus>('/api/enablebanking');
   const [files, setFiles] = useState<{ name: string; content: string }[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,43 +95,77 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
   const [busy, setBusy] = useState(false);
   const [configuring, setConfiguring] = useState<{ kind: 'account'; item: Preview['comptesInconnus'][number] } | { kind: 'card'; item: Preview['cartesInconnues'][number] } | null>(null);
   const [confirmCancel, setConfirmCancel] = useState<Batch | null>(null);
-  /** Origine de l'aperçu affiché : fichiers déposés, ou synchronisation Qonto. */
-  const [mode, setMode] = useState<'csv' | 'qonto'>('csv');
-  const qonto = useApi<QontoStatus>('/api/qonto');
+  const [origine, setOrigine] = useState<Origine>({ kind: 'csv' });
+  const [adding, setAdding] = useState(false);
+  const [managing, setManaging] = useState<{ kind: 'qonto' } | { kind: 'eb'; id: number } | null>(null);
+  const dropRef = useRef<HTMLDivElement>(null);
 
-  const analyse = async (fs: { name: string; content: string }[], m: 'csv' | 'qonto' = mode) => {
+  const analyse = async (fs: { name: string; content: string }[], o: Origine = origine) => {
     setError(null);
     setDone(null);
     setBusy(true);
-    setMode(m);
+    setOrigine(o);
     try {
-      setPreview(m === 'qonto' ? await api<Preview>('/api/qonto/preview', { method: 'POST' }) : await api<Preview>('/api/import/preview', { body: { files: fs } }));
+      if (o.kind === 'qonto') setPreview(await api<Preview>('/api/qonto/preview', { method: 'POST' }));
+      else if (o.kind === 'eb') setPreview(await api<Preview>(`/api/enablebanking/connexions/${o.id}/preview`, { method: 'POST' }));
+      else setPreview(await api<Preview>('/api/import/preview', { body: { files: fs } }));
     } catch (e) {
+      setPreview(null);
       setError((e as Error).message);
+      if (o.kind === 'eb') eb.reload();
     } finally {
       setBusy(false);
     }
   };
+
+  // Retour de la banque après identification : la connexion est finalisée, puis synchronisée.
+  const retourTraite = useRef(false);
+  useEffect(() => {
+    const search = sessionStorage.getItem(RETOUR_BANQUE);
+    if (search == null || retourTraite.current) return;
+    retourTraite.current = true;
+    sessionStorage.removeItem(RETOUR_BANQUE);
+    const q = new URLSearchParams(search);
+    (async () => {
+      setBusy(true);
+      try {
+        const c = await api<Connexion>('/api/enablebanking/retour', {
+          body: { code: q.get('code'), state: q.get('state'), error: q.get('error'), error_description: q.get('error_description') },
+        });
+        eb.reload();
+        setBusy(false);
+        await analyse([], { kind: 'eb', id: c.id, banque: c.banque });
+      } catch (e) {
+        setError((e as Error).message);
+        setBusy(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const onFiles = async (list: File[]) => {
     const csv = list.filter((f) => /\.csv$/i.test(f.name) || f.type === 'text/csv');
     if (!csv.length) return setError('Aucun fichier CSV dans la sélection.');
     const fs = await readFiles(csv);
     setFiles(fs);
-    analyse(fs, 'csv');
+    analyse(fs, { kind: 'csv' });
   };
+
+  const sourceLabel = origine.kind === 'qonto' ? 'Qonto' : origine.kind === 'eb' ? origine.banque : null;
 
   const commit = async () => {
     setBusy(true);
     setError(null);
     try {
-      if (mode === 'qonto') {
-        const r = await api<{ nouvelles: number }>('/api/qonto/sync', { method: 'POST' });
-        setDone(`${n(r.nouvelles)} transaction${r.nouvelles > 1 ? 's' : ''} synchronisée${r.nouvelles > 1 ? 's' : ''} depuis Qonto.`);
-        qonto.reload();
-      } else {
+      if (origine.kind === 'csv') {
         await api('/api/import', { body: { files } });
         setDone(`${n(preview!.total.nouvelles)} transactions importées depuis ${files.length} fichier${files.length > 1 ? 's' : ''}.`);
+      } else {
+        const url = origine.kind === 'qonto' ? '/api/qonto/sync' : `/api/enablebanking/connexions/${origine.id}/sync`;
+        const r = await api<{ nouvelles: number }>(url, { method: 'POST' });
+        setDone(`${n(r.nouvelles)} transaction${r.nouvelles > 1 ? 's' : ''} synchronisée${r.nouvelles > 1 ? 's' : ''} depuis ${sourceLabel}.`);
+        qonto.reload();
+        eb.reload();
       }
       setPreview(null);
       setFiles([]);
@@ -101,6 +178,17 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
     }
   };
 
+  const ignorerCompte = async (numero: string) => {
+    if (origine.kind === 'qonto') {
+      await api('/api/qonto/ignores', { body: { iban: numero } });
+      qonto.reload();
+    } else if (origine.kind === 'eb') {
+      await api(`/api/enablebanking/connexions/${origine.id}/ignores`, { body: { numero } });
+      eb.reload();
+    }
+    analyse([], origine);
+  };
+
   const nextUnknown = preview
     ? preview.comptesInconnus[0]
       ? ({ kind: 'account', item: preview.comptesInconnus[0] } as const)
@@ -110,26 +198,104 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
     : null;
   const unknownCount = preview ? preview.comptesInconnus.length + preview.cartesInconnues.length : 0;
   const detected = preview ? [...new Set(preview.fichiers.flatMap((f) => f.comptes.map((c) => c.nom ?? c.libelleCompte)))] : [];
+  const synchro = origine.kind !== 'csv';
+  const managed = managing?.kind === 'eb' ? eb.data?.connexions.find((c) => c.id === managing.id) : null;
 
   return (
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Import</h1>
-          <p className="page-sub">Déposez les exports CSV de Boursorama. Rien n’est enregistré avant validation.</p>
+          <p className="page-sub">Synchronisez vos banques ou déposez un fichier. Rien n’est enregistré avant validation.</p>
         </div>
       </header>
 
-      <QontoPanel status={qonto.data} reload={qonto.reload} busy={busy} gestion={gestion} onSync={() => analyse([], 'qonto')} />
+      <section className="sources" aria-label="Sources d’import">
+        {qonto.data?.connecte ? (
+          <SourceCard
+            icon="plug"
+            title="Qonto"
+            via="Clé API Qonto"
+            etat={{ tone: 'credit', label: 'Connectée' }}
+            detail={qonto.data.derniereSynchro ? `Synchronisée le ${formatDate(qonto.data.derniereSynchro.slice(0, 10))}` : 'Jamais synchronisée'}
+            menu={gestion ? [{ label: 'Gérer la connexion', icon: 'settings', onClick: () => setManaging({ kind: 'qonto' }) }] : undefined}
+            action={<Button variant="primary" icon="refresh" disabled={busy} onClick={() => analyse([], { kind: 'qonto' })}>Synchroniser</Button>}
+          />
+        ) : null}
+        {eb.data?.connexions.map((c) => {
+          const jours = joursRestants(c.valide_jusqu_au);
+          const expiree = c.etat === 'expiree' || (jours != null && jours < 0);
+          const renouveler = async () => {
+            try {
+              const r = await api<{ url: string }>(`/api/enablebanking/connexions/${c.id}/renouveler`, { method: 'POST' });
+              window.location.href = r.url;
+            } catch (e) {
+              setError((e as Error).message);
+            }
+          };
+          return (
+            <SourceCard
+              key={c.id}
+              icon="landmark"
+              title={c.banque}
+              via={`Enable Banking · ${c.nbComptes} compte${c.nbComptes > 1 ? 's' : ''}`}
+              etat={
+                expiree
+                  ? { tone: 'danger', label: 'Accès expiré' }
+                  : jours != null && jours <= 14
+                    ? { tone: 'warning', label: `Expire dans ${Math.max(jours, 0)} j` }
+                    : { tone: 'credit', label: 'Connectée' }
+              }
+              detail={
+                c.derniere_erreur
+                  ? c.derniere_erreur
+                  : `${c.derniere_synchro ? `Synchronisée le ${formatDate(c.derniere_synchro.slice(0, 10))}` : 'Jamais synchronisée'}${c.valide_jusqu_au && !expiree ? ` · accès jusqu’au ${formatDate(c.valide_jusqu_au.slice(0, 10))}` : ''}`
+              }
+              menu={
+                gestion
+                  ? [
+                      { label: 'Renouveler l’accès', icon: 'refresh', onClick: renouveler },
+                      { label: 'Gérer la connexion', icon: 'settings', onClick: () => setManaging({ kind: 'eb', id: c.id }) },
+                    ]
+                  : undefined
+              }
+              action={
+                expiree ? (
+                  gestion ? <Button variant="primary" icon="key" onClick={renouveler}>Renouveler l’accès</Button> : <span className="muted">À renouveler par un membre qui gère le foyer</span>
+                ) : (
+                  <Button variant="primary" icon="refresh" disabled={busy} onClick={() => analyse([], { kind: 'eb', id: c.id, banque: c.banque })}>Synchroniser</Button>
+                )
+              }
+            />
+          );
+        })}
+        <div className="source-card source-card-file" ref={dropRef}>
+          <div className="source-head">
+            <span className="source-icon"><Icon name="sheet" /></span>
+            <div className="source-text">
+              <span className="source-title">Fichier CSV</span>
+              <span className="source-via">Export des opérations Boursorama</span>
+            </div>
+          </div>
+          <Dropzone onFiles={onFiles} title="Glissez vos exports CSV" hint="ou cliquez pour choisir · plusieurs fichiers acceptés" />
+        </div>
+        {gestion ? (
+          <button type="button" className="source-card source-add" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            <span className="source-title">Ajouter une source</span>
+            <span className="source-via">Banque, Qonto, fichier…</span>
+          </button>
+        ) : null}
+      </section>
 
-      <Dropzone onFiles={onFiles} hint="ou cliquez pour choisir · plusieurs fichiers acceptés · export brut ou réenregistré par Excel" />
       {done ? <Alert tone="success" title="Import terminé">{done} Les règlements carte et transferts ont été rapprochés.</Alert> : null}
       {error ? <Alert tone="danger" title="Import impossible">{error}</Alert> : null}
+      {busy && !preview ? <p className="muted">{synchro ? `Lecture des opérations ${sourceLabel ? `de ${sourceLabel}` : ''}…` : 'Analyse…'}</p> : null}
 
       {preview ? (
         <Panel
           title="Aperçu avant import"
-          subtitle={`${mode === 'qonto' ? 'Qonto' : `${files.length} fichier${files.length > 1 ? 's' : ''} analysé${files.length > 1 ? 's' : ''}`}${preview.total.periodeMin ? ` · du ${formatDate(preview.total.periodeMin)} au ${formatDate(preview.total.periodeMax)}` : ''}`}
+          subtitle={`${sourceLabel ?? `${files.length} fichier${files.length > 1 ? 's' : ''} analysé${files.length > 1 ? 's' : ''}`}${preview.total.periodeMin ? ` · du ${formatDate(preview.total.periodeMin)} au ${formatDate(preview.total.periodeMax)}` : ''}`}
         >
           <div className="stack-lg">
             <div className="stats stats-plain">
@@ -141,7 +307,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
             <div className="bd-table-wrap">
               <table className="bd-table simple-table">
                 <thead>
-                  <tr><th>{mode === 'qonto' ? 'Source' : 'Fichier'}</th><th>Compte</th><th>Banque</th><th>Période</th><th className="bd-num">Nouvelles</th><th className="bd-num">Ignorées</th></tr>
+                  <tr><th>{synchro ? 'Source' : 'Fichier'}</th><th>Compte</th><th>Banque</th><th>Période</th><th className="bd-num">Nouvelles</th><th className="bd-num">Ignorées</th></tr>
                 </thead>
                 <tbody>
                   {preview.fichiers.map((f) => (
@@ -174,13 +340,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
                 key={c.numero}
                 tone="info"
                 title={`Nouveau compte détecté : ${c.libelleCompte}`}
-                action={mode === 'qonto' && gestion ? (
-                  <Button size="sm" variant="quiet" onClick={async () => {
-                    await api('/api/qonto/ignores', { body: { iban: c.numero } });
-                    qonto.reload();
-                    analyse([], 'qonto');
-                  }}>Ne pas synchroniser ce compte</Button>
-                ) : undefined}
+                action={synchro && gestion ? <Button size="sm" variant="quiet" onClick={() => ignorerCompte(c.numero)}>Ne pas synchroniser ce compte</Button> : undefined}
               >
                 N° <span className="raw">{c.numero}</span> ({c.fichier.startsWith(c.institution) ? c.fichier : `${c.institution}, ${c.fichier}`}). Configurez-le avant d’importer.
               </Alert>
@@ -192,7 +352,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
             ))}
             <div className="row row-end">
               <Button variant="quiet" onClick={() => (setPreview(null), setFiles([]))}>Annuler</Button>
-              {mode === 'qonto' && preview.pret && preview.total.nouvelles === 0 ? <span className="muted">Tout est déjà à jour.</span> : null}
+              {synchro && preview.pret && preview.total.nouvelles === 0 ? <span className="muted">Tout est déjà à jour.</span> : null}
               {nextUnknown ? (
                 <Button onClick={() => setConfiguring(nextUnknown)}>
                   {nextUnknown.kind === 'account' ? `Configurer le compte ${nextUnknown.item.libelleCompte}` : `Configurer la carte … ${nextUnknown.item.last4}`}
@@ -201,7 +361,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
               <Button variant="primary" icon="upload" onClick={commit} disabled={busy || !preview.pret || preview.total.nouvelles === 0}>
                 {preview.total.nouvelles === 0
                   ? 'Rien de nouveau à importer'
-                  : `${mode === 'qonto' ? 'Synchroniser' : 'Importer'} ${n(preview.total.nouvelles)} transaction${preview.total.nouvelles > 1 ? 's' : ''}`}
+                  : `${synchro ? 'Synchroniser' : 'Importer'} ${n(preview.total.nouvelles)} transaction${preview.total.nouvelles > 1 ? 's' : ''}`}
               </Button>
             </div>
           </div>
@@ -213,7 +373,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
           <div className="bd-table-wrap">
             <table className="bd-table simple-table">
               <thead>
-                <tr><th>Date</th><th>Fichier</th><th>Période couverte</th><th className="bd-num">Nouvelles</th><th>Statut</th><th className="bd-num">Action</th></tr>
+                <tr><th>Date</th><th>Source</th><th>Période couverte</th><th className="bd-num">Nouvelles</th><th>Statut</th><th className="bd-num">Action</th></tr>
               </thead>
               <tbody>
                 {history.data.map((b) => (
@@ -238,6 +398,27 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
           <div className="empty"><p>Aucun import pour l’instant.</p></div>
         )}
       </Panel>
+
+      {adding ? (
+        <AddSourceDialog
+          qonto={qonto.data}
+          eb={eb.data}
+          onClose={() => setAdding(false)}
+          onQontoConnected={() => (setAdding(false), qonto.reload(), analyse([], { kind: 'qonto' }))}
+          onEbConfigured={() => eb.reload()}
+          onFile={() => {
+            setAdding(false);
+            dropRef.current?.querySelector<HTMLElement>('.bd-drop')?.focus();
+            dropRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
+        />
+      ) : null}
+      {managing?.kind === 'qonto' && qonto.data ? (
+        <QontoManageDialog status={qonto.data} reload={qonto.reload} onClose={() => setManaging(null)} />
+      ) : null}
+      {managing?.kind === 'eb' && managed ? (
+        <EbManageDialog connexion={managed} reload={eb.reload} onClose={() => setManaging(null)} />
+      ) : null}
 
       {configuring ? (
         <ConfigureDialog
@@ -269,7 +450,7 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
                       setConfirmCancel(null);
                       history.reload();
                       refreshMeta();
-                      if (files.length || mode === 'qonto') analyse(files);
+                      if (preview) analyse(files);
                     }}
                   >
                     Annuler cet import
@@ -281,6 +462,335 @@ export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
         </>
       ) : null}
     </main>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sources
+// ---------------------------------------------------------------------------
+
+function SourceCard({
+  icon, title, via, etat, detail, action, menu,
+}: { icon: IconName; title: string; via: string; etat: { tone: 'credit' | 'warning' | 'danger'; label: string }; detail: string; action: React.ReactNode; menu?: RowMenuItem[] }) {
+  return (
+    <div className="source-card">
+      <div className="source-head">
+        <span className="source-icon"><Icon name={icon} /></span>
+        <div className="source-text">
+          <span className="source-title">{title}</span>
+          <span className="source-via">{via}</span>
+        </div>
+        {menu ? <RowMenu items={menu} label={`Actions ${title}`} /> : null}
+      </div>
+      <div className="source-state">
+        <Badge tone={etat.tone}>{etat.label}</Badge>
+        <span className={etat.tone === 'danger' ? 'caption error-text' : 'caption'}>{detail}</span>
+      </div>
+      <div className="source-action">{action}</div>
+    </div>
+  );
+}
+
+type Integration = 'banque' | 'qonto' | 'fichier';
+
+const INTEGRATIONS: { id: Integration | 'csv-autre'; icon: IconName; title: string; text: string; mode: string; bientot?: boolean }[] = [
+  {
+    id: 'banque', icon: 'landmark', title: 'Ma banque', mode: 'Automatique',
+    text: 'Connexion sécurisée à plus de 2 500 banques européennes (Enable Banking). Vous vous identifiez chez votre banque ; Budgeto lit vos comptes et opérations pendant 90 à 180 jours.',
+  },
+  { id: 'qonto', icon: 'plug', title: 'Qonto', mode: 'Automatique', text: 'Synchronisation par la clé API de votre compte Qonto.' },
+  { id: 'fichier', icon: 'sheet', title: 'Fichier CSV Boursorama', mode: 'Fichier', text: 'Export des opérations depuis l’espace client. Aucune connexion à configurer.' },
+  { id: 'csv-autre', icon: 'sheet', title: 'Fichier CSV d’une autre banque', mode: 'Fichier', text: 'Colonnes à faire correspondre une fois, puis reconnues à chaque dépôt.', bientot: true },
+];
+
+function AddSourceDialog({
+  qonto, eb, onClose, onQontoConnected, onEbConfigured, onFile,
+}: {
+  qonto: QontoStatus | null | undefined;
+  eb: EbStatus | null | undefined;
+  onClose: () => void;
+  onQontoConnected: () => void;
+  onEbConfigured: () => void;
+  onFile: () => void;
+}) {
+  const [step, setStep] = useState<Integration | null>(null);
+  const title = step === 'banque' ? (eb?.configure ? 'Connecter ma banque' : 'Configurer Enable Banking') : step === 'qonto' ? 'Connecter Qonto' : 'Ajouter une source';
+  return (
+    <Modal title={title} large onClose={onClose} subtitle={step ? <button type="button" className="link-btn" onClick={() => setStep(null)}>← Toutes les sources</button> : 'Choisissez d’où viennent vos opérations.'}>
+      {step === null ? (
+        <div className="integrations">
+          {INTEGRATIONS.map((it) => {
+            const deja = it.id === 'qonto' && qonto?.connecte;
+            return (
+              <button
+                key={it.id}
+                type="button"
+                className="integration"
+                disabled={it.bientot || !!deja}
+                onClick={() => (it.id === 'fichier' ? onFile() : setStep(it.id as Integration))}
+              >
+                <span className="source-icon"><Icon name={it.icon} /></span>
+                <span className="integration-text">
+                  <span className="source-title">{it.title}</span>
+                  <span className="caption">{it.text}</span>
+                </span>
+                <span className="integration-mode">
+                  {it.bientot ? <Badge>Bientôt</Badge> : deja ? <Badge tone="credit">Déjà connecté</Badge> : <Badge tone={it.mode === 'Automatique' ? 'brand' : undefined}>{it.mode}</Badge>}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : step === 'qonto' ? (
+        <QontoForm onDone={onQontoConnected} onCancel={() => setStep(null)} />
+      ) : step === 'banque' && eb ? (
+        eb.configure ? <BankPicker /> : <EbAppForm status={eb} onDone={onEbConfigured} />
+      ) : null}
+    </Modal>
+  );
+}
+
+/** Identifiant + clé secrète Qonto, vérifiés avant d'être enregistrés. */
+function QontoForm({ initialLogin = '', onDone, onCancel }: { initialLogin?: string; onDone: () => void; onCancel?: () => void }) {
+  const [login, setLogin] = useState(initialLogin);
+  const [secret, setSecret] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const connect = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api('/api/qonto', { method: 'PUT', body: { login, secret } });
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <form className="stack" onSubmit={(e) => (e.preventDefault(), connect())}>
+      <p className="muted" style={{ margin: 0 }}>
+        Dans Qonto : Paramètres › Intégrations et partenariats › Clé API. La clé reste sur ce serveur et sert seulement à lire vos comptes et opérations.
+      </p>
+      <div className="form-grid">
+        <Field label="Identifiant" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="off" placeholder="organisation-1234" />
+        <Field label="Clé secrète" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
+      </div>
+      {error ? <Alert tone="danger" title="Connexion refusée">{error}</Alert> : null}
+      <div className="row row-end">
+        {onCancel ? <Button variant="quiet" onClick={onCancel}>Annuler</Button> : null}
+        <Button variant="primary" type="submit" disabled={saving || !login.trim() || !secret.trim()}>{saving ? 'Vérification…' : 'Connecter Qonto'}</Button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Application Enable Banking du foyer : chaque installation de Budgeto a la sienne (gratuite pour
+ * ses propres comptes), qui signe les accès aux banques.
+ */
+function EbAppForm({ status, onDone }: { status: EbStatus; onDone: () => void }) {
+  const [appId, setAppId] = useState(status.appId ?? '');
+  const [privateKey, setPrivateKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const r = await api<{ environnement: string; retourDeclare: boolean; nom: string }>('/api/enablebanking/application', { method: 'PUT', body: { appId, privateKey } });
+      if (!r.retourDeclare) setWarning(`L’application « ${r.nom} » ne déclare pas l’adresse de retour ${status.redirectUrl} : ajoutez-la dans Enable Banking, sinon la banque ne pourra pas vous renvoyer ici.`);
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const readPem = async (f: File | undefined) => f && setPrivateKey(await f.text());
+  return (
+    <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
+      <p className="muted" style={{ margin: 0 }}>
+        Budgeto accède à votre banque par Enable Banking, prestataire agréé pour l’accès aux comptes (DSP2). Une seule fois, créez votre application :
+      </p>
+      <ol className="steps">
+        <li>Créez un compte sur <a href="https://enablebanking.com/sign-in/" target="_blank" rel="noreferrer">enablebanking.com</a>.</li>
+        <li>Dans le panneau de contrôle, ajoutez une application en environnement <strong>Production</strong> ; activez-la en liant vos propres comptes (« linked accounts », gratuit).</li>
+        <li>
+          Déclarez cette adresse de retour :{' '}
+          <span className="copy-line">
+            <span className="raw">{status.redirectUrl}</span>
+            <Button size="sm" variant="quiet" icon={copied ? 'check' : 'copy'} onClick={async () => (await navigator.clipboard?.writeText(status.redirectUrl), setCopied(true))}>
+              {copied ? 'Copiée' : 'Copier'}
+            </Button>
+          </span>
+        </li>
+        <li>Renseignez ci-dessous l’identifiant de l’application et la clé privée (fichier .pem téléchargé à sa création).</li>
+      </ol>
+      <Field label="Identifiant de l’application" value={appId} onChange={(e) => setAppId(e.target.value)} autoComplete="off" placeholder="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" />
+      <label className="bd-field">
+        <span className="bd-field-label">Clé privée</span>
+        <textarea className="bd-input pem-input" value={privateKey} onChange={(e) => setPrivateKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----" rows={4} spellCheck={false} />
+        <span className="bd-field-hint">
+          Collez le contenu du fichier, ou <label className="link-btn">choisissez-le<input type="file" accept=".pem,.key,text/plain" hidden onChange={(e) => readPem(e.target.files?.[0])} /></label>. Elle reste sur ce serveur.
+        </span>
+      </label>
+      {warning ? <Alert tone="warning" title="Adresse de retour à déclarer">{warning}</Alert> : null}
+      {error ? <Alert tone="danger" title="Application refusée">{error}</Alert> : null}
+      <div className="row row-end">
+        <Button variant="primary" type="submit" disabled={saving || !appId.trim() || !privateKey.trim()}>{saving ? 'Vérification…' : 'Enregistrer et choisir ma banque'}</Button>
+      </div>
+    </form>
+  );
+}
+
+const PAYS = [
+  ['FR', 'France'], ['BE', 'Belgique'], ['LU', 'Luxembourg'], ['DE', 'Allemagne'], ['ES', 'Espagne'], ['IT', 'Italie'], ['NL', 'Pays-Bas'], ['PT', 'Portugal'],
+  ['AT', 'Autriche'], ['IE', 'Irlande'], ['FI', 'Finlande'], ['SE', 'Suède'], ['DK', 'Danemark'], ['NO', 'Norvège'], ['PL', 'Pologne'],
+].map(([value, label]) => ({ value, label }));
+
+/** Choix de la banque, puis départ vers son écran d'identification. */
+function BankPicker() {
+  const [pays, setPays] = useState('FR');
+  const [psu, setPsu] = useState<'personal' | 'business'>('personal');
+  const [q, setQ] = useState('');
+  const [banques, setBanques] = useState<Aspsp[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [going, setGoing] = useState<string | null>(null);
+  useEffect(() => {
+    setBanques(null);
+    setError(null);
+    api<Aspsp[]>(`/api/enablebanking/banques?pays=${pays}`).then(setBanques, (e) => setError((e as Error).message));
+  }, [pays]);
+  const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const list = useMemo(
+    () => (banques ?? []).filter((b) => (!b.psu_types || b.psu_types.includes(psu)) && norm(b.name).includes(norm(q.trim()))),
+    [banques, q, psu],
+  );
+  const go = async (b: Aspsp) => {
+    setGoing(b.name);
+    setError(null);
+    try {
+      const r = await api<{ url: string }>('/api/enablebanking/connexions', { body: { banque: b.name, pays, psuType: psu } });
+      window.location.href = r.url;
+    } catch (e) {
+      setError((e as Error).message);
+      setGoing(null);
+    }
+  };
+  return (
+    <div className="stack">
+      <div className="bank-filters">
+        <SelectField label="Pays" value={pays} onChange={(e) => setPays(e.target.value)} options={PAYS} />
+        <Field label="Banque" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rechercher…" autoFocus />
+        <div className="bd-field">
+          <span className="bd-field-label">Comptes</span>
+          <Segmented value={psu} onChange={setPsu} options={[{ value: 'personal', label: 'Particulier' }, { value: 'business', label: 'Professionnel' }]} />
+        </div>
+      </div>
+      {error ? <Alert tone="danger" title="Banques indisponibles">{error}</Alert> : null}
+      {!banques && !error ? <p className="muted">Chargement des banques…</p> : null}
+      {banques ? (
+        <div className="bank-list" role="list">
+          {list.map((b) => (
+            <button key={b.name} type="button" role="listitem" className="bank-item" disabled={!!going} onClick={() => go(b)}>
+              {b.logo ? <img src={b.logo} alt="" className="bank-logo" loading="lazy" /> : <span className="source-icon"><Icon name="landmark" /></span>}
+              <span className="bank-name">{b.name}</span>
+              {b.beta ? <Badge>Bêta</Badge> : null}
+              <span className="caption">{going === b.name ? 'Redirection…' : 'Se connecter'}</span>
+              <Icon name="external" />
+            </button>
+          ))}
+          {!list.length ? <p className="muted">Aucune banque ne correspond.</p> : null}
+        </div>
+      ) : null}
+      <p className="caption" style={{ margin: 0 }}>
+        Vous allez vous identifier sur le site de votre banque, qui vous renverra ici. Budgeto n’a accès qu’en lecture, et l’accès expire de lui-même (90 à 180 jours selon la banque).
+      </p>
+    </div>
+  );
+}
+
+function QontoManageDialog({ status, reload, onClose }: { status: QontoStatus; reload: () => void; onClose: () => void }) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <Modal title="Qonto" subtitle={`Connecté (${status.login})`} onClose={onClose}>
+      {editing ? (
+        <QontoForm initialLogin={status.login ?? ''} onDone={() => (setEditing(false), reload())} onCancel={() => setEditing(false)} />
+      ) : (
+        <div className="stack">
+          {status.ignores?.length ? (
+            <div className="stack" style={{ gap: 6 }}>
+              <span className="bd-field-label">Comptes non synchronisés</span>
+              {status.ignores.map((iban) => (
+                <div key={iban} className="row config-line">
+                  <span className="raw">{iban}</span>
+                  <Button size="sm" variant="quiet" onClick={async () => (await api(`/api/qonto/ignores/${encodeURIComponent(iban)}`, { method: 'DELETE' }), reload())}>
+                    Synchroniser à nouveau
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : <p className="muted" style={{ margin: 0 }}>Tous les comptes Qonto sont synchronisés.</p>}
+          <div className="row row-end">
+            {status.source === 'config' ? (
+              <>
+                <Button variant="danger" onClick={async () => (await api('/api/qonto', { method: 'DELETE' }), reload(), onClose())}>Déconnecter</Button>
+                <Button onClick={() => setEditing(true)}>Changer de clé</Button>
+              </>
+            ) : (
+              <span className="muted">Clé fournie par la configuration du serveur</span>
+            )}
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function EbManageDialog({ connexion: c, reload, onClose }: { connexion: Connexion; reload: () => void; onClose: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const ignores = new Set(c.comptes_ignores ?? []);
+  return (
+    <Modal title={c.banque} subtitle={c.valide_jusqu_au ? `Accès jusqu’au ${formatDate(c.valide_jusqu_au.slice(0, 10))}` : undefined} onClose={onClose}>
+      <div className="stack">
+        <span className="bd-field-label">Comptes autorisés</span>
+        {(c.comptes ?? []).map((a) => (
+          <div key={a.numero} className="row config-line">
+            <span>
+              {a.nom} <span className="raw caption">{a.numero}</span>
+            </span>
+            <Button
+              size="sm"
+              variant="quiet"
+              onClick={async () => {
+                if (ignores.has(a.numero)) await api(`/api/enablebanking/connexions/${c.id}/ignores/${encodeURIComponent(a.numero)}`, { method: 'DELETE' });
+                else await api(`/api/enablebanking/connexions/${c.id}/ignores`, { body: { numero: a.numero } });
+                reload();
+              }}
+            >
+              {ignores.has(a.numero) ? 'Synchroniser à nouveau' : 'Ne plus synchroniser'}
+            </Button>
+          </div>
+        ))}
+        {confirm ? (
+          <Alert
+            tone="warning"
+            title="Retirer cette connexion ?"
+            action={<Button size="sm" variant="danger" onClick={async () => (await api(`/api/enablebanking/connexions/${c.id}`, { method: 'DELETE' }), reload(), onClose())}>Retirer</Button>}
+          >
+            L’accès donné à la banque est révoqué. Les opérations déjà importées restent.
+          </Alert>
+        ) : (
+          <div className="row row-end">
+            <Button variant="danger" icon="trash" onClick={() => setConfirm(true)}>Retirer la connexion</Button>
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -388,92 +898,4 @@ function ConfigureDialog({
 function titleCase(s: string) {
   const l = s.toLowerCase();
   return l.charAt(0).toUpperCase() + l.slice(1).replace(/\b(a|b)\b/g, (m) => m.toUpperCase());
-}
-
-/** Connexion à l'API Qonto (identifiant + clé secrète du client) et bouton de synchronisation. */
-function QontoPanel({
-  status, reload, busy, gestion, onSync,
-}: { status: QontoStatus | null | undefined; reload: () => void; busy: boolean; gestion: boolean; onSync: () => void }) {
-  const [login, setLogin] = useState('');
-  const [secret, setSecret] = useState('');
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (!status) return null;
-  // Seul un membre qui gère le foyer connecte Qonto.
-  if (!status.connecte && !gestion) return null;
-
-  const connect = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await api('/api/qonto', { method: 'PUT', body: { login, secret } });
-      setSecret('');
-      setEditing(false);
-      reload();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-  const disconnect = async () => {
-    await api('/api/qonto', { method: 'DELETE' });
-    reload();
-  };
-
-  if (status.connecte && !editing)
-    return (
-      <Panel
-        icon="refresh"
-        title="Qonto"
-        subtitle={`Connecté (${status.login})${status.derniereSynchro ? ` · dernière synchronisation le ${formatDate(status.derniereSynchro.slice(0, 10))}` : ' · jamais synchronisé'}`}
-      >
-        <div className="row row-end">
-          {!gestion ? null : status.source === 'config' ? (
-            <>
-              <Button variant="quiet" onClick={disconnect}>Déconnecter</Button>
-              <Button variant="quiet" onClick={() => (setLogin(status.login ?? ''), setEditing(true))}>Changer de clé</Button>
-            </>
-          ) : (
-            <span className="muted">Clé fournie par la configuration du serveur</span>
-          )}
-          <Button variant="primary" icon="refresh" onClick={onSync} disabled={busy}>Synchroniser</Button>
-        </div>
-        {status.ignores?.length ? (
-          <div className="stack" style={{ gap: 6, marginTop: 'var(--space-3)' }}>
-            <span className="bd-field-label">Comptes Qonto non synchronisés</span>
-            {status.ignores.map((iban) => (
-              <div key={iban} className="row config-line" style={{ justifyContent: 'space-between' }}>
-                <span className="raw">{iban}</span>
-                {gestion ? (
-                  <Button size="sm" variant="quiet" onClick={async () => (await api(`/api/qonto/ignores/${encodeURIComponent(iban)}`, { method: 'DELETE' }), reload())}>
-                    Synchroniser à nouveau
-                  </Button>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </Panel>
-    );
-
-  return (
-    <Panel icon="refresh" title="Connecter Qonto" subtitle="Récupère directement les opérations de vos comptes Qonto, sans fichier à exporter.">
-      <form className="stack" onSubmit={(e) => (e.preventDefault(), connect())}>
-        <p className="muted" style={{ margin: 0 }}>
-          Dans Qonto : Paramètres › Intégrations et partenariats › Clé API. La clé reste sur ce serveur et sert seulement à lire vos comptes et opérations.
-        </p>
-        <div className="form-grid">
-          <Field label="Identifiant" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="off" placeholder="organisation-1234" />
-          <Field label="Clé secrète" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
-        </div>
-        {error ? <Alert tone="danger" title="Connexion refusée">{error}</Alert> : null}
-        <div className="row row-end">
-          {editing ? <Button variant="quiet" onClick={() => setEditing(false)}>Annuler</Button> : null}
-          <Button variant="primary" type="submit" disabled={saving || !login.trim() || !secret.trim()}>{saving ? 'Vérification…' : 'Connecter'}</Button>
-        </div>
-      </form>
-    </Panel>
-  );
 }

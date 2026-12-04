@@ -5,7 +5,7 @@
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
   ArrowDownUp, Search, ArrowDownLeft, ArrowUpRight, Scale, CircleDashed, Inbox, ListTodo, Landmark, History, RefreshCw, ChartPie, ListFilter, ArrowLeftRight, Users, BanknoteArrowDown, CreditCard, HandCoins, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, Ellipsis, Eye, FilePen, Flag, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
-  Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, Send, Copy, Trash2, Merge, type LucideIcon,
+  Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, Send, Copy, Trash2, Merge, Plug, KeyRound, ExternalLink, FileSpreadsheet, Clock, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
 import { AccountIcon, CategoryIcon, IconBadge, groupIconKey } from '../icons';
@@ -20,6 +20,7 @@ const ICONS = {
   spend: ArrowUpRight, receive: ArrowDownLeft, scale: Scale, card: CreditCard, dashed: CircleDashed, inbox: Inbox, todo: ListTodo, landmark: Landmark,
   history: History, refresh: RefreshCw, pie: ChartPie, filter: ListFilter, users: Users, handCoins: HandCoins, search: Search, transfer: ArrowLeftRight,
   logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, income: BanknoteArrowDown, home: House, trending: TrendingUp, more: Ellipsis, coins: Coins, eye: Eye, pencil: Pencil, layers: Layers, releve: FilePen, flag: Flag, send: Send, copy: Copy, trash: Trash2, merge: Merge,
+  plug: Plug, key: KeyRound, external: ExternalLink, sheet: FileSpreadsheet, clock: Clock,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
 
