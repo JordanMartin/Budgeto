@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createVerify, generateKeyPairSync } from 'node:crypto';
 import {
-  clearEbCache, comptesConnexion, completeAuthorization, getConnexion, removeAllConnexions, removeConnexion, EbClient, ebJwt, listConnexions, natureEb, previewConnexion, startAuthorization, syncConnexion, toRows,
+  carteDe, clearEbCache, comptesConnexion, setCarteLiee, completeAuthorization, getConnexion, removeAllConnexions, removeConnexion, EbClient, ebJwt, listConnexions, natureEb, previewConnexion, startAuthorization, syncConnexion, toRows,
   type EbAccountRef, type EbTransaction, type Fetcher,
 } from '../src/domain/enablebanking.js';
 import { cancelImport, commitImport } from '../src/domain/importer.js';
 import { accounts360 } from '../src/domain/queries.js';
-import { createAccount, csvBrut, memoryDb } from './helpers.js';
+import { createAccount, createCard, csvBrut, memoryDb } from './helpers.js';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const APP = { appId: 'app-123', privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() };
@@ -111,7 +111,7 @@ describe('Enable Banking : connexion et synchronisation', () => {
 
     const c = await completeAuthorization(db, client, { code: 'code-1', state });
     expect(c).toMatchObject({ id: connexionId, etat: 'active', session_id: 'sess-1', banque: 'Banque Test' });
-    expect(c.comptes).toEqual([{ uid: 'uid-1', numero: IBAN, iban: IBAN, nom: 'Compte de chèques', devise: 'EUR', hash: 'h1' }]);
+    expect(c.comptes).toEqual([{ uid: 'uid-1', numero: IBAN, iban: IBAN, nom: 'Compte de chèques', devise: 'EUR', hash: 'h1', carte: null }]);
     // Le jeton ne sert qu'une fois.
     await expect(completeAuthorization(db, client, { code: 'code-1', state })).rejects.toThrow(/inattendu/);
 
@@ -202,7 +202,7 @@ describe('Enable Banking : connexion et synchronisation', () => {
     ]) }]);
     const { url, connexionId } = await startAuthorization(db, client, { banque: 'Banque Test', pays: 'FR', redirectUrl: 'https://x/retour-banque' });
     await completeAuthorization(db, client, { code: 'c', state: new URL(url).searchParams.get('state')! });
-    expect(comptesConnexion(db, getConnexion(db, connexionId)!)).toEqual([{ numero: IBAN, nom: 'Compte de chèques', accountId: null, ignore: false }]);
+    expect(comptesConnexion(db, getConnexion(db, connexionId)!)).toEqual([{ numero: IBAN, nom: 'Compte de chèques', accountId: null, ignore: false, carte: false, last4: null, cardId: null, carteCompteId: null }]);
 
     // Rattachement : le compte reçoit l'IBAN.
     db.prepare('UPDATE account SET iban = ? WHERE id = ?').run(IBAN, acc);
@@ -211,5 +211,67 @@ describe('Enable Banking : connexion et synchronisation', () => {
     // Salaire (même jour) et Carrefour (un jour d'écart) déjà là : seuls l'EDF et le relevé différé arrivent.
     expect(r.nouvelles).toBe(2);
     expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE account_id = ?').pluck().get(acc)).toBe(4);
+  });
+
+  it('carte à débit différé présentée comme un compte : rattachée à la carte de Budgeto', async () => {
+    expect(carteDe({ cash_account_type: 'CARD', name: 'Visa Premier' })).toEqual({ last4: null });
+    expect(carteDe({ account_id: { other: { identification: '4974 XXXX XXXX 1234', scheme_name: 'CPAN' } } })).toEqual({ last4: '1234' });
+    expect(carteDe({ account_id: { other: { identification: '00040000099', scheme_name: 'BBAN' } }, cash_account_type: 'CACC' })).toBeNull();
+
+    const CARTE = { uid: 'uid-carte', account_id: { other: { identification: '4974XXXXXXXX1234', scheme_name: 'CPAN' } }, cash_account_type: 'CARD', name: 'Visa Premier', currency: 'EUR', identification_hash: 'hc' };
+    const AUTRE = { uid: 'uid-carte2', account_id: { other: { identification: '5132XXXXXXXX7777', scheme_name: 'CPAN' } }, cash_account_type: 'CARD', name: 'Mastercard Sam', currency: 'EUR', identification_hash: 'hc2' };
+    const achats: EbTransaction[] = [
+      tx('c1', { transaction_amount: { amount: '19.99', currency: 'EUR' }, transaction_date: '2026-11-28', booking_date: '2026-11-29', remittance_information: ['FNAC'] }),
+      tx('c2', { transaction_amount: { amount: '42.50', currency: 'EUR' }, transaction_date: '2026-12-01', booking_date: '2026-12-02', remittance_information: ['SNCF CONNECT'] }),
+      tx('c3', { transaction_amount: { amount: '5.00', currency: 'EUR' }, credit_debit_indicator: 'CRDT', transaction_date: '2026-12-01', booking_date: '2026-12-02', remittance_information: ['AVOIR DECATHLON'] }),
+      // Remboursement mensuel au crédit de la carte : déjà sur le compte courant.
+      tx('c4', { transaction_amount: { amount: '320.15', currency: 'EUR' }, credit_debit_indicator: 'CRDT', booking_date: '2026-11-30', remittance_information: ['PRELEVEMENT DEBIT DIFFERE'] }),
+    ];
+    const base = fakeEb(TXS);
+    const fetcher: Fetcher = async (url, init) => {
+      const u = new URL(url);
+      const json = (b: unknown) => ({ ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) });
+      if (u.pathname === '/sessions' && init.method === 'POST')
+        return json({ session_id: 'sess-1', access: { valid_until: '2027-03-04T00:00:00Z' }, accounts: [
+          { uid: 'uid-1', account_id: { iban: IBAN }, name: 'Compte de chèques', currency: 'EUR', identification_hash: 'h1' }, CARTE, AUTRE] });
+      if (u.pathname === '/accounts/uid-carte/transactions') return json({ transactions: achats });
+      if (u.pathname === '/accounts/uid-carte2/transactions') return json({ transactions: [tx('d1', { transaction_amount: { amount: '8.00', currency: 'EUR' }, transaction_date: '2026-12-01' })] });
+      return base(url, init);
+    };
+    const client = new EbClient(APP, fetcher);
+    const db = memoryDb();
+    const acc = createAccount(db, { nom: 'Courant', iban: IBAN });
+    // Carte connue par le fichier Bourso, avec un achat déjà importé.
+    const card = createCard(db, acc, '4974********1234');
+    commitImport(db, [{ name: 'carte.csv', content: csvBrut([{ op: '2026-11-30', lib: 'CARTE 28/11/26 FNAC', amount: -1999, num: '4974********1234', compte: 'X' }]) }]);
+
+    const { url, connexionId } = await startAuthorization(db, client, { banque: 'Banque Test', pays: 'FR', redirectUrl: 'https://x/retour-banque' });
+    await completeAuthorization(db, client, { code: 'c', state: new URL(url).searchParams.get('state')! });
+    const comptes = comptesConnexion(db, getConnexion(db, connexionId)!);
+    expect(comptes.map((a) => [a.nom, a.carte, a.last4, a.accountId, a.cardId])).toEqual([
+      ['Compte de chèques', false, null, acc, null],
+      // Même fin de numéro qu'une carte de Budgeto : rattachée d'office.
+      ['Visa Premier', true, '1234', null, card],
+      ['Mastercard Sam', true, '7777', null, null],
+    ]);
+    const p = await previewConnexion(db, client, connexionId);
+    expect(p.pret).toBe(false);
+    await expect(syncConnexion(db, client, connexionId)).rejects.toThrow(/pas encore configurés/);
+
+    // Seconde carte : nouvelle carte de Budgeto sur le compte courant.
+    const sam = createCard(db, acc, '5132XXXXXXXX7777');
+    setCarteLiee(db, connexionId, '5132XXXXXXXX7777', sam);
+    const r = await syncConnexion(db, client, connexionId);
+    const surCarte = db.prepare('SELECT libelle_brut, montant, date_achat, nature_op, account_id FROM "transaction" WHERE card_id = ? ORDER BY id');
+    // FNAC déjà importée par le fichier ; le remboursement n'est pas un avoir.
+    expect(surCarte.all(card)).toEqual([
+      { libelle_brut: 'CARTE 28/11/26 FNAC', montant: -1999, date_achat: '2026-11-28', nature_op: 'carte', account_id: acc },
+      { libelle_brut: 'SNCF CONNECT', montant: -4250, date_achat: '2026-12-01', nature_op: 'carte', account_id: acc },
+      { libelle_brut: 'AVOIR DECATHLON', montant: 500, date_achat: '2026-12-01', nature_op: 'avoir_carte', account_id: acc },
+    ]);
+    expect(surCarte.all(sam)).toHaveLength(1);
+    expect(r.nouvelles).toBe(4 + 2 + 1);
+    // Pas de solde de compte tiré de l'encours d'une carte.
+    expect(db.prepare("SELECT COUNT(*) FROM account WHERE nom LIKE '%Visa%'").pluck().get()).toBe(0);
   });
 });

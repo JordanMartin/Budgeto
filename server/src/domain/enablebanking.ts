@@ -169,6 +169,11 @@ export interface EbAccountRef {
   nom: string;
   devise: string;
   hash: string | null;
+  /**
+   * Compte carte (carte à débit différé que la banque présente comme un compte) : 4 derniers chiffres
+   * s'ils sont connus. `null` : compte ordinaire. Absent : connexion antérieure, à compléter.
+   */
+  carte?: { last4: string | null } | null;
 }
 
 export interface EbTransaction {
@@ -205,7 +210,34 @@ export function accountRef(a: any): EbAccountRef {
   const other = a?.account_id?.other?.identification ? normIban(String(a.account_id.other.identification)) : null;
   const hash = a?.identification_hash ?? null;
   const numero = iban ?? other ?? `EB-${String(hash ?? a.uid).slice(0, 24)}`;
-  return { uid: a.uid, numero, iban, nom: a?.name || a?.product || a?.details || numero, devise: a?.currency ?? 'EUR', hash };
+  return { uid: a.uid, numero, iban, nom: a?.name || a?.product || a?.details || numero, devise: a?.currency ?? 'EUR', hash, carte: iban ? null : carteDe(a) };
+}
+
+const MASQUE_CARTE = /^\d{0,6}[*xX•.]{4,}\d{4}$/;
+
+/**
+ * Un compte est une carte quand la banque le dit (cash_account_type CARD), quand son identifiant est
+ * un numéro de carte masqué ou de schéma PAN. Les 4 derniers chiffres viennent du numéro ou du nom.
+ */
+export function carteDe(a: any): { last4: string | null } | null {
+  const ids = [a?.account_id, ...((a?.all_account_ids ?? []) as any[])].filter(Boolean);
+  const autres = ids.map((x) => x?.other ?? x).filter((o) => o?.identification);
+  const masque = autres.map((o) => String(o.identification).replace(/\s/g, '')).find((id) => MASQUE_CARTE.test(id));
+  const pan = autres.find((o) => /PAN/i.test(String(o.scheme_name ?? '')));
+  const type = String(a?.cash_account_type ?? '').toUpperCase() === 'CARD';
+  if (!type && !masque && !pan) return null;
+  const source = masque ?? (pan ? String(pan.identification) : '') ?? '';
+  const last4 = /(\d{4})\D*$/.exec(source)?.[1] ?? /(\d{4})\s*\)?\s*$/.exec(String(a?.name ?? a?.details ?? ''))?.[1] ?? null;
+  return { last4 };
+}
+
+/** Comptes carte d'une connexion antérieure à leur reconnaissance : l'identifiant ou le nom suffisent. */
+function carteSansDetail(ref: EbAccountRef): { last4: string | null } | null {
+  if (ref.carte !== undefined) return ref.carte;
+  if (ref.iban) return null;
+  if (MASQUE_CARTE.test(ref.numero)) return { last4: ref.numero.slice(-4) };
+  if (/\bcarte\b|\bcard\b|\bvisa\b|mastercard/i.test(ref.nom)) return { last4: /(\d{4})\D*$/.exec(ref.nom)?.[1] ?? null };
+  return null;
 }
 
 /** Opérations comptabilisées d'un compte (toutes les pages). Sans date de début : l'historique le plus long proposé par la banque. */
@@ -291,7 +323,7 @@ function carteReglee(libelle: string): string | null {
 }
 
 /** Opérations d'un compte → lignes d'import, du plus ancien au plus récent. Le solde n'est gardé que sur la dernière opération de chaque jour. */
-export function toRows(account: EbAccountRef, txs: EbTransaction[]): CsvRow[] {
+export function toRows(account: EbAccountRef, txs: EbTransaction[], { carte = false } = {}): CsvRow[] {
   const booked = txs
     .filter((t) => (t.status ?? 'BOOK') === 'BOOK' && (t.booking_date || t.value_date || t.transaction_date) && cents(t.transaction_amount.amount) !== 0)
     .map((t, i) => ({ t, i, d: (t.booking_date || t.value_date || t.transaction_date)! }))
@@ -305,7 +337,10 @@ export function toRows(account: EbAccountRef, txs: EbTransaction[]): CsvRow[] {
     const remittance = clean((t.remittance_information ?? []).join(' '));
     const libelle = remittance || contrepartie || clean(t.bank_transaction_code?.description) || '(sans libellé)';
     const { nature, carteReglee: reglee } = natureEb(t, libelle);
-    const achat = t.transaction_date && t.transaction_date !== d && (nature === 'carte' || nature === 'avoir_carte') ? t.transaction_date : null;
+    // Sur un compte carte, toute opération est un achat (ou un avoir) : sa date est celle de l'achat.
+    const achat = carte
+      ? t.transaction_date || d
+      : t.transaction_date && t.transaction_date !== d && (nature === 'carte' || nature === 'avoir_carte') ? t.transaction_date : null;
     const ref = t.entry_reference || t.transaction_id;
     const amount = Math.abs(cents(t.transaction_amount.amount));
     return {
@@ -324,15 +359,20 @@ export function toRows(account: EbAccountRef, txs: EbTransaction[]): CsvRow[] {
       libelleCompte: account.nom,
       solde: null,
       pointage: null,
-      isCard: false,
-      last4: null,
+      isCard: carte,
+      last4: carte ? (account.carte?.last4 ?? null) : null,
       dateAchat: achat,
       // Référence de la banque, propre au compte : stable d'une synchronisation à l'autre.
       idExterne: ref ? `eb:${account.hash ?? account.numero}:${ref}` : null,
-      nature,
-      carteReglee: reglee,
+      nature: carte ? (credit ? 'avoir_carte' : 'carte') : nature,
+      carteReglee: carte ? null : reglee,
     };
   });
+  if (carte) {
+    // Le remboursement mensuel apparaît parfois au crédit du compte carte : il est déjà sur le compte
+    // courant (règlement de la carte), il n'est pas un avoir.
+    return rows.filter((r, i) => !(r.montant > 0 && (natureEb(booked[i].t, r.libelle).nature === 'reglement_carte' || REMBOURSEMENT_CARTE.test(r.libelle))));
+  }
   const lastOfDay = new Map<string, number>();
   rows.forEach((r, i) => lastOfDay.set(r.dateOp, i));
   for (const i of lastOfDay.values()) {
@@ -341,6 +381,8 @@ export function toRows(account: EbAccountRef, txs: EbTransaction[]): CsvRow[] {
   }
   return rows;
 }
+
+const REMBOURSEMENT_CARTE = /relev[ée]|d[ée]bit\s+diff[ée]r[ée]|remboursement|pr[ée]l[èe]vement|\bprlv\b|r[èe]glement/i;
 
 /** Solde à retenir parmi ceux que la banque donne : comptable d'abord, puis disponible. */
 export function pickBalance(balances: EbBalance[]): EbBalance | null {
@@ -364,6 +406,8 @@ export interface Connexion {
   valide_jusqu_au: string | null;
   comptes: EbAccountRef[];
   comptes_ignores: string[];
+  /** Compte carte de la banque (numéro) → carte de Budgeto, quand on l'a choisie. */
+  cartes: Record<string, number>;
   utilisateur_id: number | null;
   cree_le: string;
   derniere_synchro: string | null;
@@ -371,7 +415,7 @@ export interface Connexion {
 }
 
 function row(r: any): Connexion {
-  const c = { ...r, comptes: JSON.parse(r.comptes || '[]'), comptes_ignores: JSON.parse(r.comptes_ignores || '[]') } as Connexion & { jeton_retour?: string };
+  const c = { ...r, comptes: JSON.parse(r.comptes || '[]'), comptes_ignores: JSON.parse(r.comptes_ignores || '[]'), cartes: JSON.parse(r.cartes || '{}') } as Connexion & { jeton_retour?: string };
   delete c.jeton_retour;
   delete (c as any).jeton_expire_le;
   // Consentement échu : la banque refusera l'accès, il faut le renouveler.
@@ -458,10 +502,14 @@ function importsDe(db: DB, c: Connexion): number[] {
   const numeros = c.comptes.map((a) => a.numero);
   if (!numeros.length) return [];
   const marks = numeros.map(() => '?').join(',');
+  const cartes = c.comptes.map((a) => (carteSansDetail(a) ? carteLiee(db, c, a)?.id : undefined)).filter((x): x is number => x != null);
+  const parCarte = cartes.length
+    ? ` OR b.id IN (SELECT import_batch_id FROM "transaction" WHERE card_id IN (${cartes.map(() => '?').join(',')}))`
+    : '';
   return db.prepare(
     `SELECT DISTINCT b.id FROM import_batch b JOIN import_batch_compte bc ON bc.batch_id = b.id JOIN account a ON a.id = bc.account_id
-     WHERE b.format = ? AND b.statut = 'imported' AND (a.numero IN (${marks}) OR UPPER(REPLACE(a.iban, ' ', '')) IN (${marks}))`,
-  ).pluck().all(FORMAT_EB, ...numeros, ...numeros) as number[];
+     WHERE b.format = ? AND b.statut = 'imported' AND (a.numero IN (${marks}) OR UPPER(REPLACE(a.iban, ' ', '')) IN (${marks})${parCarte})`,
+  ).pluck().all(FORMAT_EB, ...numeros, ...numeros, ...cartes) as number[];
 }
 
 /**
@@ -496,6 +544,63 @@ export function setCompteIgnore(db: DB, id: number, numero: string, ignore: bool
   db.prepare('UPDATE connexion_bancaire SET comptes_ignores = ? WHERE id = ?').run(JSON.stringify([...set]), id);
 }
 
+export interface CarteBudgeto {
+  id: number;
+  numero_masque: string;
+  last4: string;
+  account_id: number;
+}
+
+/**
+ * Carte de Budgeto d'un compte carte de la banque : celle choisie, sinon celle de même numéro, sinon la
+ * seule carte de Budgeto qui finit par les mêmes 4 chiffres (carte d'abord importée par fichier).
+ */
+export function carteLiee(db: DB, c: Connexion, ref: EbAccountRef): CarteBudgeto | null {
+  const cols = 'SELECT id, numero_masque, last4, account_id FROM card';
+  const lien = c.cartes[ref.numero];
+  if (lien) return (db.prepare(`${cols} WHERE id = ?`).get(lien) as CarteBudgeto | undefined) ?? null;
+  const meme = db.prepare(`${cols} WHERE numero_masque = ?`).get(ref.numero) as CarteBudgeto | undefined;
+  if (meme) return meme;
+  const last4 = carteSansDetail(ref)?.last4;
+  if (!last4) return null;
+  const memes4 = db.prepare(`${cols} WHERE last4 = ? AND date_fin IS NULL`).all(last4) as CarteBudgeto[];
+  return memes4.length === 1 ? memes4[0] : null;
+}
+
+/** Choisit (ou retire, avec `null`) la carte de Budgeto d'un compte carte de la connexion. */
+export function setCarteLiee(db: DB, id: number, numero: string, cardId: number | null): void {
+  const c = getConnexion(db, id);
+  if (!c) return;
+  const cartes = { ...c.cartes };
+  if (cardId) cartes[numero] = cardId;
+  else delete cartes[numero];
+  db.prepare('UPDATE connexion_bancaire SET cartes = ? WHERE id = ?').run(JSON.stringify(cartes), id);
+  cache.delete(id);
+}
+
+/** Est-ce un compte carte (déduit sans appel à la banque pour une connexion antérieure) ? */
+export function estCarte(ref: EbAccountRef): { last4: string | null } | null {
+  return carteSansDetail(ref);
+}
+
+/**
+ * Connexion antérieure à la reconnaissance des cartes : le détail de chaque compte est relu une fois à la
+ * banque pour savoir lesquels sont des cartes.
+ */
+export async function completerComptes(db: DB, client: EbClient, c: Connexion): Promise<Connexion> {
+  if (c.etat !== 'active' || !c.comptes.some((a) => a.carte === undefined)) return c;
+  const comptes: EbAccountRef[] = [];
+  for (const a of c.comptes) {
+    if (a.carte !== undefined) comptes.push(a);
+    else {
+      const detail = await client.call('GET', `/accounts/${encodeURIComponent(a.uid)}/details`).catch(() => null);
+      comptes.push({ ...a, carte: detail ? (a.iban ? null : carteDe(detail) ?? carteSansDetail({ ...a, carte: undefined })) : carteSansDetail(a) });
+    }
+  }
+  db.prepare('UPDATE connexion_bancaire SET comptes = ? WHERE id = ?').run(JSON.stringify(comptes), c.id);
+  return { ...c, comptes };
+}
+
 // ---------------------------------------------------------------------------
 // Synchronisation
 // ---------------------------------------------------------------------------
@@ -522,7 +627,11 @@ function requireActive(c: Connexion | null): Connexion {
 export async function fetchConnexion(db: DB, client: EbClient, id: number, { fresh = false } = {}): Promise<EbSync> {
   const hit = cache.get(id);
   if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.sync;
-  const c = requireActive(getConnexion(db, id));
+  const c = await completerComptes(db, client, requireActive(getConnexion(db, id)));
+  const lastCarte = db.prepare(
+    `SELECT MAX(t.date_op) FROM "transaction" t JOIN import_batch b ON b.id = t.import_batch_id
+     WHERE b.format = ? AND b.statut = 'imported' AND t.card_id = ?`,
+  ).pluck();
   const lastDate = db.prepare(
     `SELECT MAX(t.date_op) FROM "transaction" t JOIN import_batch b ON b.id = t.import_batch_id
      JOIN account a ON a.id = t.account_id
@@ -534,10 +643,18 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
   try {
     for (const a of c.comptes) {
       if (c.comptes_ignores.includes(a.numero)) continue;
-      const last = lastDate.get(FORMAT_EB, { n: a.numero }) as string | null;
+      const carte = carteSansDetail(a);
+      const liee = carte ? carteLiee(db, c, a) : null;
+      const last = (carte ? (liee ? lastCarte.get(FORMAT_EB, liee.id) : null) : lastDate.get(FORMAT_EB, { n: a.numero })) as string | null;
       const from = last ? new Date(Date.parse(last + 'T00:00:00Z') - OVERLAP_DAYS * 86_400_000).toISOString().slice(0, 10) : null;
       const txs = await fetchTransactions(client, a.uid, from);
-      sources.push({ name: `${c.banque} · ${a.nom}`, banque: c.banque, parsed: { rows: toRows(a, txs), errors: [], format: FORMAT_EB } });
+      let rows = toRows({ ...a, carte }, txs, { carte: !!carte });
+      // Les opérations d'un compte carte vont sur la carte de Budgeto (et donc sur son compte) ;
+      // sans carte choisie, elles restent « carte inconnue » et la connexion est à configurer.
+      if (carte) rows = rows.map((r) => ({ ...r, numero: liee?.numero_masque ?? a.numero, last4: liee?.last4 ?? carte.last4 ?? a.numero.slice(-4) }));
+      sources.push({ name: `${c.banque} · ${a.nom}`, banque: c.banque, parsed: { rows, errors: [], format: FORMAT_EB } });
+      // L'encours d'une carte n'est pas le solde d'un compte.
+      if (carte) continue;
       const b = pickBalance(await fetchBalances(client, a.uid));
       if (b) soldes.push({ numero: a.numero, montant: cents(b.balance_amount.amount), date: b.reference_date && b.reference_date <= today ? b.reference_date : today });
     }
@@ -562,12 +679,32 @@ export function sansDoublonsAutresSources(db: DB, sources: ImportSource[]): Impo
   const accountOf = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
   const autres = db.prepare(
     `SELECT t.date_op, t.montant FROM "transaction" t LEFT JOIN import_batch b ON b.id = t.import_batch_id
-     WHERE t.account_id = ? AND t.date_op BETWEEN ? AND ? AND (b.id IS NULL OR b.format <> ?)`,
+     WHERE t.account_id = ? AND t.card_id IS NULL AND t.date_op BETWEEN ? AND ? AND (b.id IS NULL OR b.format <> ?)`,
   );
   const jour = (d: string) => Date.parse(d + 'T00:00:00Z') / 86_400_000;
+  const carteParNumero = db.prepare("SELECT id FROM card WHERE numero_masque = ?").pluck();
+  const autresCarte = db.prepare(
+    `SELECT COALESCE(t.date_achat, t.date_op) AS date_op, t.montant FROM "transaction" t LEFT JOIN import_batch b ON b.id = t.import_batch_id
+     WHERE t.card_id = ? AND COALESCE(t.date_achat, t.date_op) BETWEEN ? AND ? AND (b.id IS NULL OR b.format <> ?)`,
+  );
   return sources.map((src) => {
     const rows = src.parsed.rows;
     if (!rows.length) return src;
+    if (rows[0].isCard) {
+      // Carte : la date d'achat est la référence commune au fichier et à la banque (2 jours de marge).
+      const cardId = carteParNumero.get(rows[0].numero) as number | undefined;
+      if (!cardId) return src;
+      const ds = rows.map((r) => r.dateAchat ?? r.dateOp).sort();
+      const sh = (d: string, n: number) => new Date((jour(d) + n) * 86_400_000).toISOString().slice(0, 10);
+      const pool = (autresCarte.all(cardId, sh(ds[0], -2), sh(ds[ds.length - 1], 2), FORMAT_EB) as { date_op: string; montant: number }[]).map((t) => ({ ...t, pris: false }));
+      if (!pool.length) return src;
+      const gardees = rows.filter((r) => {
+        const m = pool.find((t) => !t.pris && t.montant === r.montant && Math.abs(jour(t.date_op) - jour(r.dateAchat ?? r.dateOp)) <= 2);
+        if (m) m.pris = true;
+        return !m;
+      });
+      return gardees.length === rows.length ? src : { ...src, parsed: { ...src.parsed, rows: gardees } };
+    }
     const accId = accountOf.get({ n: rows[0].numero }) as number | undefined;
     if (!accId) return src;
     const dates = rows.map((r) => r.dateOp).sort();
@@ -589,9 +726,35 @@ export async function previewConnexion(db: DB, client: EbClient, id: number, { f
 }
 
 /** Comptes autorisés d'une connexion et leur état dans Budgeto : rattachés à un compte, ignorés, ou à configurer. */
-export function comptesConnexion(db: DB, c: Connexion): { numero: string; nom: string; accountId: number | null; ignore: boolean }[] {
+export interface CompteConnexion {
+  numero: string;
+  nom: string;
+  accountId: number | null;
+  ignore: boolean;
+  /** Compte carte : ses opérations vont sur une carte de Budgeto (`cardId`), pas sur un compte. */
+  carte: boolean;
+  last4: string | null;
+  cardId: number | null;
+  /** Compte de rattachement de la carte. */
+  carteCompteId: number | null;
+}
+
+export function comptesConnexion(db: DB, c: Connexion): CompteConnexion[] {
   const accountOf = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
-  return c.comptes.map((a) => ({ numero: a.numero, nom: a.nom, accountId: (accountOf.get({ n: a.numero }) as number | undefined) ?? null, ignore: c.comptes_ignores.includes(a.numero) }));
+  return c.comptes.map((a) => {
+    const carte = carteSansDetail(a);
+    const liee = carte ? carteLiee(db, c, a) : null;
+    return {
+      numero: a.numero,
+      nom: a.nom,
+      accountId: carte ? null : ((accountOf.get({ n: a.numero }) as number | undefined) ?? null),
+      ignore: c.comptes_ignores.includes(a.numero),
+      carte: !!carte,
+      last4: carte?.last4 ?? null,
+      cardId: liee?.id ?? null,
+      carteCompteId: liee?.account_id ?? null,
+    };
+  });
 }
 
 /** Importe les nouvelles opérations de la connexion, puis enregistre le solde donné par la banque pour chaque compte. */

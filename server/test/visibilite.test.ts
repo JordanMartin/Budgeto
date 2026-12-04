@@ -192,6 +192,7 @@ describe('visibilité des comptes', () => {
       ['DELETE', '/api/enablebanking/connexions/1'],
       ['POST', '/api/enablebanking/connexions/1/ignores', { numero: 'FR76' }],
       ['DELETE', '/api/enablebanking/connexions/1/ignores/FR76'],
+      ['PUT', '/api/enablebanking/connexions/1/cartes', { numero: 'X', cardId: 1 }],
     ];
     for (const [method, url, payload] of refus)
       expect((await f.app.inject({ method: method as 'POST', url, cookies: s, payload })).statusCode, `${method} ${url}`).toBe(403);
