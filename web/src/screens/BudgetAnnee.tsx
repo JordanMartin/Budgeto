@@ -43,7 +43,7 @@ export function BudgetAnnee({ annee }: { annee: number }) {
   const epargneAnnee = Math.max(0, d.mois.reduce((s, m) => s + m.epargne, 0));
   return (
     <>
-      <div className="stats">
+      <div className="stats stats-5">
         <Stat label={`Revenus ${annee}`} icon="income" value={<span className="bd-amount bd-amount-lg is-credit">{euros(t.revenus)}</span>} hint={prevus.length ? `dont ${euros(prevus.reduce((s, m) => s + m.revenus, 0))} prévus` : `sur ${t.moisReels} mois`} />
         <Stat label="Dépenses courantes" icon="spend" value={<span className="bd-amount bd-amount-lg">{euros(t.fixes + t.courant)}</span>} hint={`${euros(t.fixes)} de charges fixes`} />
         <Stat label="Achats ponctuels" icon="layers" value={<span className="bd-amount bd-amount-lg">{euros(t.achats)}</span>} hint={t.nbAchats ? `${t.nbAchats} ${t.nbAchats > 1 ? 'achats cette année' : 'achat cette année'}` : 'aucun achat cette année'} />
@@ -78,7 +78,7 @@ export function BudgetAnnee({ annee }: { annee: number }) {
               sources={[{ nom: 'Revenus', montant: t.revenus }]}
               pots={[
                 { nom: POTS.charges.label, montant: t.fixes, color: POTS.charges.color },
-                ...(d.part ? [{ nom: POTS.commun.label, montant: t.commun, color: POTS.commun.color }] : []),
+                ...(d.part ? [{ nom: 'Au commun', montant: t.commun, color: POTS.commun.color }] : []),
                 { nom: 'Courant', montant: t.courant, color: POTS.enveloppes.color },
                 { nom: 'Achats ponctuels', montant: t.achats, color: POTS.projets.color },
                 { nom: POTS.epargne.label, montant: epargneAnnee, color: POTS.epargne.color },

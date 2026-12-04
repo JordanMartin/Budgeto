@@ -242,6 +242,7 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
               /> : null}
 
             <h2 className="pil-section-title">Détail du mois</h2>
+            {prenom ? <p className="caption">Revenus et charges fixes du foyer : seuls ceux de vos comptes entrent dans votre reste à vivre ; ceux des comptes partagés sont couverts par ce que vous versez au commun.</p> : null}
             <ChargesSection ref={revenusRef} sens="credit" mois={mois} data={revenus.data} reload={reloadRevenus} meta={meta} refreshMeta={refreshMeta} />
             <ChargesSection ref={chargesRef} mois={mois} data={charges.data} reload={reloadCharges} meta={meta} refreshMeta={refreshMeta} />
             <EnveloppesSection ref={enveloppesRef} mois={mois} data={budgets.data} reload={reloadBudgets} meta={meta} />

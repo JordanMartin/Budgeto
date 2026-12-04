@@ -135,7 +135,7 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
 
       {data ? (
         <>
-          <section className="stats" aria-label={`Totaux de ${formatMonth(data.mois)}`}>
+          <section className={'stats' + (c?.parComptes ? ' stats-5' : '')} aria-label={`Totaux de ${formatMonth(data.mois)}`}>
             <Stat
               label={c ? 'Mes dépenses' : 'Dépenses du mois'}
               icon="spend"
@@ -392,8 +392,14 @@ function BudgetPanel({ data, enCours, pace }: { data: Dashboard; enCours: boolea
   const lignes = [
     { key: 'charges', ...POTS.charges, texte: pots.charges.prevu ? `${euros(pots.charges.paye)} payés sur ${euros(pots.charges.prevu)}` : 'aucune', fait: pots.charges.paye, sur: pots.charges.prevu },
     ...(pots.commun ? [{ key: 'commun', ...POTS.commun, texte: `${euros(net)} versés${pots.commun.partTheorique ? ` · votre part des charges communes ${euros(pots.commun.partTheorique)}` : ''}`, fait: net, sur: pots.commun.prevu }] : []),
-    { key: 'enveloppes', ...POTS.enveloppes, texte: pots.enveloppes.prevu ? `${euros(pots.enveloppes.depense)} dépensés sur ${euros(pots.enveloppes.prevu)}` : 'aucune', fait: pots.enveloppes.depense, sur: pots.enveloppes.prevu },
     ...(pots.projets.part ? [{ key: 'projets', ...POTS.projets, texte: `${euros(pots.projets.part)} réservés ce mois · ${euros(pots.projets.solde)} de côté`, fait: pots.projets.part, sur: pots.projets.part }] : []),
+    {
+      key: 'libre',
+      ...POTS.libre,
+      texte: pots.libre.prevu > 0 ? `${euros(pots.libre.horsBudget + pots.libre.depassements)} utilisés sur ${euros(pots.libre.prevu)}` : 'rien de libre ce mois',
+      fait: pots.libre.horsBudget + pots.libre.depassements,
+      sur: Math.max(0, pots.libre.prevu),
+    },
     {
       key: 'epargne',
       ...POTS.epargne,
