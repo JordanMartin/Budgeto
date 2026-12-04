@@ -588,6 +588,8 @@ const detectKey = (sens: Sens, accountId: number, motif: string) => `${sens === 
 /**
  * Propose des charges fixes à partir des débits non rattachés des 14 derniers mois : même compte et même
  * motif de libellé, au plus une fois par période, à jour presque fixe ou à montant constant, encore présents récemment.
+ * Les paiements carte doivent revenir une fois par période à montant constant (abonnement) : les achats
+ * répétés chez un commerçant du quotidien ne sont pas proposés.
  * Avec `sens = 'credit'`, propose de la même façon des revenus fixes à partir des crédits qui comptent comme
  * revenus (hors opérations carte et transferts internes).
  */
@@ -599,7 +601,7 @@ export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
   const ignored = new Set(db.prepare('SELECT cle FROM recurring_ignore').pluck().all() as string[]);
   const rows = db
     .prepare(
-      `SELECT t.id, t.account_id, t.date_budget, t.montant, t.libelle_brut, t.libelle_suggere, t.category_id, a.nom AS compte
+      `SELECT t.id, t.account_id, t.card_id, t.date_budget, t.montant, t.libelle_brut, t.libelle_suggere, t.category_id, a.nom AS compte
        FROM "transaction" t JOIN account a ON a.id = t.account_id
        WHERE ${
          sens === 'credit'
@@ -609,7 +611,7 @@ export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
        ORDER BY t.date_budget, t.id`,
     )
     .all(since) as {
-    id: number; account_id: number; date_budget: string; montant: number; libelle_brut: string; libelle_suggere: string | null;
+    id: number; account_id: number; card_id: number | null; date_budget: string; montant: number; libelle_brut: string; libelle_suggere: string | null;
     category_id: number | null; compte: string;
   }[];
   const titulaires = titulaireNames(db);
@@ -639,6 +641,11 @@ export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
     }
     const months = [...new Set(g.map((t) => t.date_budget.slice(0, 7)))];
     if (months.length < 3 || g.length > months.length * 1.34) continue;
+    // Paiements carte : un abonnement payé par carte revient une fois par période, au même montant.
+    // Des achats chez un commerçant du quotidien (boulangerie, supermarché) reviennent eux aussi
+    // souvent, et parfois vers le même jour, mais à des montants qui varient : ce n'est pas une charge.
+    const parCarte = g.filter((t) => t.card_id != null).length > g.length / 2;
+    if (parCarte && g.length > months.length) continue;
     const gaps = months.slice(1).map((m, i) => monthsDiff(months[i], m));
     const step = mostFrequent(gaps)!;
     const periodicite = (Object.entries(PERIODICITES).find(([, s]) => s === step)?.[0] ?? null) as Periodicite | null;
@@ -656,7 +663,8 @@ export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
       const median = montants[Math.floor(montants.length / 2)];
       const near = days.filter((d) => Math.min(Math.abs(d - jour), 31 - Math.abs(d - jour)) <= 4).length;
       const constant = montants.every((m) => Math.abs(m - median) <= Math.max(100, median * 0.02));
-      return near >= sample.length * 0.75 || constant ? { jour, median } : null;
+      // Jour fixe mais montant variable : accepté pour un prélèvement (énergie, eau), pas pour la carte.
+      return constant || (near >= sample.length * 0.75 && !parCarte) ? { jour, median } : null;
     };
     const fit = regular(g) ?? (g.length > 4 ? regular(g.slice(-4)) : null);
     if (!fit) continue;
