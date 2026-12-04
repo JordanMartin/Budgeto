@@ -85,7 +85,7 @@ function filtersFromQuery(q: Record<string, unknown>): TxFilters {
     to: (q.to as string) || undefined,
     min: cents(q.min),
     max: cents(q.max),
-    sens: q.sens === 'debit' || q.sens === 'credit' ? q.sens : undefined,
+    sens: q.sens === 'debit' || q.sens === 'credit' || q.sens === 'depenses' || q.sens === 'revenus' ? q.sens : undefined,
     categories: nums(q.categories),
     exact: q.exact === '1',
     types: list(q.types),

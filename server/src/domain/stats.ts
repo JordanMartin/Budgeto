@@ -14,6 +14,32 @@ import { ftsQuery } from './queries.js';
  */
 
 /**
+ * Colonnes sur lesquelles portent les règles de comptage : la vue `ligne_budget` (alias `l`) pour l'Analyse et le
+ * Budget, la table `transaction` (alias `t`, voir `TX_COLONNES`) pour les totaux de l'écran Transactions. Les deux
+ * écrans comptent ainsi de la même façon.
+ */
+export interface Colonnes {
+  type: string;
+  montant: string;
+  carte: string;
+  /** 1 quand l'opération est un transfert entre deux comptes courants importés (voir la vue `ligne_budget`). */
+  frontiere: string;
+  contrepartie: string;
+}
+const LIGNE: Colonnes = { type: 'l.type', montant: 'l.montant', carte: 'l.card_id', frontiere: 'l.frontiere', contrepartie: 'l.contrepartie_id' };
+/**
+ * Mêmes colonnes sur une requête `FROM "transaction" t JOIN account a … LEFT JOIN account ca ON ca.id = t.contrepartie_id`.
+ * La frontière reprend la définition de la colonne `frontiere` de la vue `ligne_budget` (migration 019).
+ */
+export const TX_COLONNES: Colonnes = {
+  type: 't.type',
+  montant: 't.montant',
+  carte: 't.card_id',
+  frontiere: "(CASE WHEN t.type = 'transfert_interne' AND a.groupe_360 = 'courant' AND ca.nature = 'imported' AND ca.groupe_360 = 'courant' THEN 1 ELSE 0 END)",
+  contrepartie: 't.contrepartie_id',
+};
+
+/**
  * Frontière du périmètre regardé : seul ce qui entre dans le périmètre ou en sort compte. Un transfert entre deux
  * comptes courants importés (colonne `frontiere` de la vue) est neutre quand ses deux côtés sont dans le périmètre,
  * et devient revenu ou dépense quand l'autre côté en sort : compte privé que l'utilisateur ne voit pas, ou compte
@@ -21,13 +47,15 @@ import { ftsQuery } from './queries.js';
  * Ainsi un salaire reçu sur un compte perso puis versé au joint ne compte jamais deux fois dans un même périmètre.
  * Les mouvements d'épargne (livrets, placements) restent neutres.
  */
-export function horsPerimetreSql(accounts?: number[]): string {
+export function horsPerimetreSql(accounts?: number[], c: Colonnes = LIGNE): string {
   const ids = (accounts ?? []).map(Number).filter(Number.isInteger);
-  return `(l.frontiere = 1 AND (acces(l.contrepartie_id) = 0${ids.length ? ` OR l.contrepartie_id NOT IN (${ids.join(',')})` : ''}))`;
+  return `(${c.frontiere} = 1 AND (acces(${c.contrepartie}) = 0${ids.length ? ` OR ${c.contrepartie} NOT IN (${ids.join(',')})` : ''}))`;
 }
-export const neutreSql = (accounts?: number[]) => `(l.type IN ('transfert_interne', 'reglement_carte') AND NOT ${horsPerimetreSql(accounts)})`;
-export const depenseSql = (accounts?: number[]) => `(NOT ${neutreSql(accounts)} AND (l.montant < 0 OR l.card_id IS NOT NULL))`;
-export const revenuSql = (accounts?: number[]) => `(NOT ${neutreSql(accounts)} AND l.montant > 0 AND l.card_id IS NULL)`;
+export const neutreSql = (accounts?: number[], c: Colonnes = LIGNE) =>
+  `(${c.type} IN ('transfert_interne', 'reglement_carte') AND NOT ${horsPerimetreSql(accounts, c)})`;
+export const depenseSql = (accounts?: number[], c: Colonnes = LIGNE) =>
+  `(NOT ${neutreSql(accounts, c)} AND (${c.montant} < 0 OR ${c.carte} IS NOT NULL))`;
+export const revenuSql = (accounts?: number[], c: Colonnes = LIGNE) => `(NOT ${neutreSql(accounts, c)} AND ${c.montant} > 0 AND ${c.carte} IS NULL)`;
 
 /** Périmètre par défaut : tous les comptes que l'utilisateur voit (vue Foyer). */
 export const NEUTRAL_SQL = neutreSql();
