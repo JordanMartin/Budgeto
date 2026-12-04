@@ -34,7 +34,7 @@ const TYPES = [
   { value: 'assurance_vie', label: 'Assurance-vie' }, { value: 'cto', label: 'Compte-titres' }, { value: 'per', label: 'PER' },
   { value: 'crypto', label: 'Crypto' }, { value: 'autre', label: 'Autre' },
 ];
-const GROUPS = [{ value: 'courant', label: 'Disponible' }, { value: 'epargne', label: 'Épargne réglementée' }, { value: 'placement', label: 'Placements' }];
+const GROUPS = [{ value: 'courant', label: 'Disponible' }, { value: 'epargne', label: 'Épargne' }, { value: 'placement', label: 'Placements' }];
 const typeLabel = (t: string) => TYPES.find((x) => x.value === t)?.label ?? t;
 const modeLabel = (m: string) => (m === 'deferred' ? 'Différé' : 'Immédiat');
 
