@@ -27,6 +27,7 @@ import {
 import { dashboard } from './domain/dashboard.js';
 import { acces, VISIBILITES, voitOperation, type Visibilite } from './acces.js';
 import { categorisationOverview } from './domain/categorisation.js';
+import { reinstallerReglesDeBase } from './domain/regles-base.js';
 import { affecterMotifs, groupesATrier, ignorerMotifs, TriError, type FiltresTri } from './domain/tri.js';
 import { CategoryError, categoryUsage, deleteCategory, mergeCategory } from './domain/categories.js';
 import { CorrespondanceError, definirCorrespondance, listerCorrespondances, retablirCorrespondance, type Choix } from './domain/correspondances.js';
@@ -723,6 +724,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     const id = createRule(db, { ...req.body, origine: req.body.origine === 'correction' ? 'correction' : 'manual' });
     return { id, ...categorize(db) };
   });
+  // Règles de base supprimées : les remettre (celles qui restent ne changent pas).
+  app.post('/api/rules/base', async () => ({ ajoutees: reinstallerReglesDeBase(db), ...categorize(db) }));
   app.patch<{ Params: { id: string }; Body: Partial<RuleInput> }>('/api/rules/:id', async (req, reply) => {
     const cur = getRule(db, Number(req.params.id));
     if (!cur) return reply.code(404).send({ error: 'Règle inconnue.' });

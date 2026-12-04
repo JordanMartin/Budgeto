@@ -14,13 +14,15 @@ import { SimpleTable, useSave } from './Tables';
 import { TriPanel, type Tri } from './Tri';
 import { CorrespondancesSummary, CorrespondancesTable, type Correspondances } from './Correspondances';
 
-type Op = 'contient' | 'commence' | 'egal';
+type Op = 'contient' | 'commence' | 'egal' | 'mot';
+/** Opérateurs des règles : ceux des charges fixes, plus « contient le mot » (mots entiers). */
+const RULE_OPS = [...LABEL_OPS, { value: 'mot', label: 'contient le mot' }];
 interface Rule {
   id: number;
   nom: string | null;
   priorite: number;
   actif: boolean;
-  origine: 'manual' | 'correction';
+  origine: 'manual' | 'correction' | 'base';
   conditions: { libelle?: { op: Op; valeur: string }; sens?: 'debit' | 'credit'; montantMin?: number; montantMax?: number; accountId?: number };
   actions: { categoryId: number };
   transactions: number;
@@ -29,7 +31,7 @@ interface Overview {
   compteurs: Record<string, number>;
 }
 
-const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction' };
+const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction', base: 'Règle de base' };
 
 interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null; icone?: string | null }
 const COLORS = Array.from({ length: 16 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
@@ -73,6 +75,18 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
     correspondances.reload();
     refreshMeta();
   };
+  const [ruleQ, setRuleQ] = useState('');
+  const [ruleOrigine, setRuleOrigine] = useState<'' | 'miennes' | 'base' | 'off'>('');
+  const [ruleInfo, setRuleInfo] = useState<string | null>(null);
+  const rulesShown = useMemo(() => {
+    const n = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = n(ruleQ.trim());
+    return (rules.data ?? []).filter(
+      (r) =>
+        (ruleOrigine === '' || (ruleOrigine === 'base' ? r.origine === 'base' : ruleOrigine === 'miennes' ? r.origine !== 'base' : !r.actif)) &&
+        (!q || n(`${r.nom ?? ''} ${r.conditions.libelle?.valeur ?? ''} ${categoryLabel(meta, r.actions.categoryId).name ?? ''}`).includes(q)),
+    );
+  }, [rules.data, ruleQ, ruleOrigine, meta]);
   const cats = categories.data ?? [];
   const parents = cats.filter((x) => x.parent_id === null);
 
@@ -151,6 +165,31 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
         summary={<RulesSummary rules={rules.data ?? []} />}
       >
         {rules.data?.length ? (
+          <>
+          <div className="rules-bar">
+            <input className="bd-input" type="search" placeholder="Chercher une règle (nom, motif)" aria-label="Chercher une règle" value={ruleQ} onChange={(e) => setRuleQ(e.target.value)} />
+            <select className="bd-input" aria-label="Origine des règles" value={ruleOrigine} onChange={(e) => setRuleOrigine(e.target.value as typeof ruleOrigine)}>
+              <option value="">Toutes les règles ({rules.data.length})</option>
+              <option value="miennes">Mes règles ({rules.data.filter((r) => r.origine !== 'base').length})</option>
+              <option value="base">Règles de base ({rules.data.filter((r) => r.origine === 'base').length})</option>
+              <option value="off">Désactivées ({rules.data.filter((r) => !r.actif).length})</option>
+            </select>
+            <span className="rules-spacer" />
+            <Button
+              size="sm"
+              variant="quiet"
+              icon="undo"
+              title="Remet les règles de base supprimées ; celles qui restent ne changent pas."
+              onClick={async () => {
+                const r = await api<{ ajoutees: number }>('/api/rules/base', { method: 'POST' });
+                setRuleInfo(r.ajoutees ? `${r.ajoutees} règle${r.ajoutees > 1 ? 's' : ''} de base remise${r.ajoutees > 1 ? 's' : ''}.` : 'Toutes les règles de base sont déjà là.');
+                refresh();
+              }}
+            >
+              Remettre les règles de base supprimées
+            </Button>
+          </div>
+          {ruleInfo ? <p className="caption rules-info" role="status">{ruleInfo}</p> : null}
           <div className="bd-table-wrap">
             <table className="bd-table simple-table">
               <thead>
@@ -164,7 +203,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
                 </tr>
               </thead>
               <tbody>
-                {rules.data.map((r) => {
+                {rulesShown.map((r) => {
                   const cat = categoryLabel(meta, r.actions.categoryId);
                   return (
                     <tr key={r.id} className={r.actif ? undefined : 'row-off'}>
@@ -185,7 +224,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
                         )}
                       </td>
                       <td>
-                        {r.actif ? <Badge>{ORIGINES[r.origine]}</Badge> : <Badge tone="warning">Désactivée</Badge>}
+                        {r.actif ? <Badge tone={r.origine === 'base' ? 'brand' : undefined}>{ORIGINES[r.origine]}</Badge> : <Badge tone="warning">Désactivée</Badge>}
                       </td>
                       <td className="bd-num">
                         <span className="row row-end">
@@ -210,6 +249,8 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
               </tbody>
             </table>
           </div>
+          {!rulesShown.length ? <p className="caption rules-info">Aucune règle pour ce filtre.</p> : null}
+          </>
         ) : (
           <div className="empty">
             <p>Aucune règle. Corrigez la catégorie d'une transaction ou classez un libellé ci-dessus pour en créer une.</p>
@@ -268,7 +309,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
 function RulesSummary({ rules }: { rules: Rule[] }) {
   const actives = rules.filter((r) => r.actif).length;
   const by = (o: Rule['origine']) => rules.filter((r) => r.origine === o).length;
-  const parts = (['manual', 'correction'] as const).filter((o) => by(o)).map((o) => `${by(o)} ${ORIGINES[o].toLowerCase()}`);
+  const parts = (['manual', 'correction', 'base'] as const).filter((o) => by(o)).map((o) => `${by(o)} ${ORIGINES[o].toLowerCase()}`);
   return (
     <p className="fold-line">
       {rules.length} règle{rules.length > 1 ? 's' : ''}
@@ -481,7 +522,7 @@ function RuleSummary({ rule, meta }: { rule: Pick<Rule, 'conditions' | 'nom'>; m
       {rule.nom ? <strong>{rule.nom}</strong> : null}
       {c.libelle ? (
         <span>
-          <span className="muted">Libellé {LABEL_OPS.find((o) => o.value === c.libelle!.op)?.label} </span>
+          <span className="muted">Libellé {RULE_OPS.find((o) => o.value === c.libelle!.op)?.label} </span>
           <span className="raw raw-ink">{c.libelle.valeur}</span>
         </span>
       ) : null}
@@ -563,8 +604,8 @@ function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; me
     <Modal title={rule.id ? 'Modifier la règle' : 'Nouvelle règle'} subtitle={rule.id ? undefined : 'Reconnaît des transactions par leur libellé brut et leur donne une catégorie.'} onClose={onCancel}>
       <div className="stack">
         <div className="form-grid">
-          <SelectField label="Libellé brut" options={LABEL_OPS} value={op} onChange={(e) => setOp(e.target.value as Op)} />
-          <Field label="Motif" value={valeur} onChange={(e) => setValeur(e.target.value)} placeholder="CARREFOUR" hint="Sans casse ni accents." />
+          <SelectField label="Libellé brut" options={RULE_OPS} value={op} onChange={(e) => setOp(e.target.value as Op)} />
+          <Field label="Motif" value={valeur} onChange={(e) => setValeur(e.target.value)} placeholder="CARREFOUR" hint="Sans casse ni accents. Plusieurs variantes : séparez-les par |." />
           <CategoryField label="Catégorie" meta={meta} emptyLabel={null} placeholder="Choisir…" value={category} onChange={setCategory} />
         </div>
         {RULE_OPTIONS.some((o) => shown(o.key)) ? (
@@ -615,12 +656,10 @@ function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; me
 function SansCategorieSummary({ tri }: { tri: Tri | null }) {
   const g = tri?.groupes ?? [];
   const n = g.reduce((s, x) => s + x.nb, 0);
-  const sugg = g.filter((x) => x.suggestion).length;
   return (
     <p className="fold-line">
       <span className="fold-line-text">
         {g.length} libellé{g.length > 1 ? 's' : ''} · {n} opération{n > 1 ? 's' : ''}
-        {sugg ? ` · ${sugg} suggestion${sugg > 1 ? 's' : ''} à valider` : ''}
         {g.length ? ` · les plus fréquents : ${g.slice(0, 3).map((x) => x.motif).join(', ')}` : ''}
       </span>
     </p>

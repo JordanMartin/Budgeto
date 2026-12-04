@@ -10,10 +10,14 @@ import type { DB } from '../db.js';
  * Une correction à la main peut créer une règle : elle s'applique alors aussi aux autres libellés semblables.
  */
 
-export type LabelOp = 'contient' | 'commence' | 'egal';
+/** `mot` : le motif apparaît comme mot(s) entier(s) (« EDF » trouve « PRLV EDF CLIENTS » mais pas « CREDFIN »). */
+export type LabelOp = 'contient' | 'commence' | 'egal' | 'mot';
 
 export interface RuleConditions {
-  /** Motif cherché dans le libellé brut, sans tenir compte de la casse, des accents ni des espaces multiples. */
+  /**
+   * Motif cherché dans le libellé brut, sans tenir compte de la casse, des accents ni des espaces multiples.
+   * Plusieurs variantes séparées par « | » : l'une d'elles suffit.
+   */
   libelle?: { op: LabelOp; valeur: string };
   sens?: 'debit' | 'credit';
   /** Bornes sur la valeur absolue, en centimes. */
@@ -31,7 +35,8 @@ export interface Rule {
   nom: string | null;
   priorite: number;
   actif: boolean;
-  origine: 'manual' | 'correction';
+  /** base : livrée avec l'application (commerçants courants), modifiable et supprimable comme les autres. */
+  origine: 'manual' | 'correction' | 'base';
   conditions: RuleConditions;
   actions: RuleActions;
   created_at: string | null;
@@ -53,12 +58,29 @@ export function normalizeLabel(s: string): string {
     .trim();
 }
 
+const matchers = new Map<string, (lib: string) => boolean>();
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Test d'un libellé déjà normalisé, mis en cache (les règles de base sont nombreuses). */
+function libelleMatcher(op: LabelOp, valeur: string): (lib: string) => boolean {
+  const key = `${op}\u0000${valeur}`;
+  let m = matchers.get(key);
+  if (!m) {
+    const vs = valeur.split('|').map((v) => normalizeLabel(v)).filter(Boolean);
+    if (op === 'egal') m = (lib) => vs.includes(lib);
+    else if (op === 'commence') m = (lib) => vs.some((v) => lib.startsWith(v));
+    else if (op === 'mot') {
+      const re = new RegExp(`(?:^|[^A-Z0-9])(?:${vs.map(escapeRe).join('|')})(?=$|[^A-Z0-9])`);
+      m = (lib) => re.test(lib);
+    } else m = (lib) => vs.some((v) => lib.includes(v));
+    if (matchers.size > 5000) matchers.clear();
+    matchers.set(key, m);
+  }
+  return m;
+}
+
 export function ruleMatches(c: RuleConditions, t: RuleTarget): boolean {
   if (c.libelle?.valeur) {
-    const lib = normalizeLabel(t.libelle_brut);
-    const v = normalizeLabel(c.libelle.valeur);
-    const ok = c.libelle.op === 'egal' ? lib === v : c.libelle.op === 'commence' ? lib.startsWith(v) : lib.includes(v);
-    if (!ok) return false;
+    if (!libelleMatcher(c.libelle.op, c.libelle.valeur)(normalizeLabel(t.libelle_brut))) return false;
   }
   if (c.sens === 'debit' && t.montant >= 0) return false;
   if (c.sens === 'credit' && t.montant <= 0) return false;
@@ -73,7 +95,7 @@ export function ruleMatches(c: RuleConditions, t: RuleTarget): boolean {
 export function validateRule(c: RuleConditions, a: RuleActions): string | null {
   if (!a?.categoryId) return 'Catégorie obligatoire.';
   if (!c?.libelle?.valeur?.trim() && c?.accountId == null) return 'Une règle porte au moins sur un libellé ou un compte.';
-  if (c.libelle && !['contient', 'commence', 'egal'].includes(c.libelle.op)) return 'Opérateur de libellé inconnu.';
+  if (c.libelle && !['contient', 'commence', 'egal', 'mot'].includes(c.libelle.op)) return 'Opérateur de libellé inconnu.';
   if (c.sens && !['debit', 'credit'].includes(c.sens)) return 'Sens inconnu.';
   if (c.montantMin != null && c.montantMax != null && c.montantMin > c.montantMax) return 'Montant minimum supérieur au maximum.';
   return null;

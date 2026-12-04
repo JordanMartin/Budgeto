@@ -1,7 +1,7 @@
 /**
  * Base de démonstration pour les captures du tri des opérations sans catégorie :
  *   npx tsx scripts/capture-tri.ts fichier.db
- * Catégories par défaut et des opérations sans catégorie de banque (comme une synchronisation DSP2).
+ * Catégories et règles de base, et des opérations sans catégorie de banque (comme une synchronisation DSP2).
  * Codes de récupération : capturealex, capturealex1 à capturealex299.
  */
 import { createHash } from 'node:crypto';
@@ -9,6 +9,8 @@ import { rmSync } from 'node:fs';
 import { openDb } from '../src/db.js';
 import { installerCategoriesParDefaut } from '../src/domain/categories-defaut.js';
 import { commitImport } from '../src/domain/importer.js';
+import { installerReglesDeBase } from '../src/domain/regles-base.js';
+import { categorize } from '../src/domain/rules.js';
 import { createAccount, csvBrut, personneId, type Line } from '../test/helpers.js';
 
 const file = process.argv[2] ?? 'capture.db';
@@ -54,6 +56,8 @@ for (const m of ['06', '07', '08', '09', '10', '11']) {
 carte(PERSO, '2026-11-27', 'DECATHLON', -8999);
 carte(PERSO, '2026-10-02', 'CASTORAMA', -14590);
 commitImport(db, [{ name: 'demo.csv', content: csvBrut(lines) }]);
+installerReglesDeBase(db);
+categorize(db);
 
 for (const nom of ['Alex']) {
   const uid = Number(db.prepare('INSERT INTO utilisateur (personne_id, gestion) VALUES (?, 1)').run(personneId(db, nom)).lastInsertRowid);

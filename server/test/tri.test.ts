@@ -3,8 +3,8 @@ import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { installerCategoriesParDefaut } from '../src/domain/categories-defaut.js';
 import { commitImport } from '../src/domain/importer.js';
-import { marchand } from '../src/domain/marchands.js';
-import { categorize } from '../src/domain/rules.js';
+import { installerReglesDeBase, reinstallerReglesDeBase, REGLES_BASE } from '../src/domain/regles-base.js';
+import { categorize, createRule, listRules, ruleMatches } from '../src/domain/rules.js';
 import { affecterMotifs, groupesATrier, ignorerMotifs } from '../src/domain/tri.js';
 import { connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
 
@@ -27,6 +27,7 @@ function base() {
         ligne('2026-11-03', 'CARTE 03/11/26 GASTALDI ORSOLANI', -2500),
         ligne('2026-11-05', 'VIR VIREMENT PAPA', 5000),
         ligne('2026-11-06', 'PRLV SEPA EDF CLIENTS PARTICULIERS', -9000),
+        ligne('2026-11-07', '*FRAIS PRLV IMP EDF CLIENTS PARTICUL', -2000),
       ]),
     },
     {
@@ -44,19 +45,14 @@ function base() {
 }
 
 describe('tri des opérations sans catégorie', () => {
-  it('regroupe par motif, pas par libellé exact, et suggère le commerçant connu', () => {
-    const { db, cle } = base();
+  it('regroupe par motif, pas par libellé exact', () => {
+    const { db } = base();
     const { groupes, progression } = groupesATrier(db);
     const gf = groupes.find((g) => g.motif === 'GRAND FRAIS')!;
     expect(gf).toMatchObject({ nb: 4, total: -19220, min: 3890, max: 6000, variantes: 4, sens: 'debit' });
     expect(gf.comptes).toHaveLength(2);
-    expect(gf.suggestion).toEqual({ categoryId: cle('alimentation.courses'), marchand: 'Grand Frais' });
     expect(groupes[0].motif).toBe('GRAND FRAIS');
-    expect(groupes.find((g) => g.motif.includes('EDF'))!.suggestion?.categoryId).toBe(cle('logement.energie'));
-    // Inconnu ou virement d'un proche : pas de suggestion.
-    expect(groupes.find((g) => g.motif === 'GASTALDI ORSOLANI')!.suggestion).toBeNull();
-    expect(groupes.find((g) => g.motif === 'VIR VIREMENT PAPA')!.suggestion).toBeNull();
-    expect(progression).toMatchObject({ total: 9, restantes: 9, ignorees: 0 });
+    expect(progression).toMatchObject({ total: 10, restantes: 10, ignorees: 0 });
   });
 
   it('filtre par sens, compte, montant et texte', () => {
@@ -76,7 +72,7 @@ describe('tri des opérations sans catégorie', () => {
     expect(cat('CARTE 16/11/26 GRAND FRAIS CB*9211')).toEqual([cle('alimentation.courses')]);
     expect(cat('CARTE 04/11/26 GRAND FRAIS CB*1111')).toEqual([cle('alimentation.courses')]);
     expect(cat('CARTE 03/11/26 GASTALDI ORSOLANI')).toEqual([cle('alimentation.commerces')]);
-    expect(groupesATrier(db).progression.restantes).toBe(4);
+    expect(groupesATrier(db).progression.restantes).toBe(5);
   });
 
   it('les filtres actifs peuvent restreindre la règle (compte, montant) et elle passe avant la règle générale', () => {
@@ -93,19 +89,11 @@ describe('tri des opérations sans catégorie', () => {
     const r = groupesATrier(db);
     expect(r.groupes.some((g) => g.motif === 'VIR VIREMENT PAPA')).toBe(false);
     expect(r.ignores).toEqual(['VIR VIREMENT PAPA']);
-    expect(r.progression).toMatchObject({ restantes: 8, ignorees: 1 });
+    expect(r.progression).toMatchObject({ restantes: 9, ignorees: 1 });
     ignorerMotifs(db, ['VIR VIREMENT PAPA'], false);
     expect(groupesATrier(db).ignores).toEqual([]);
   });
 
-  it('reconnaît les commerçants courants sans confondre les prénoms', () => {
-    expect(marchand('CARTE 05/06/26 AUCHAN.FR')?.cle).toBe('alimentation.courses');
-    expect(marchand('AMAZON PAYMENTS')?.nom).toBe('Amazon');
-    expect(marchand('PRLV SEPA MAIF NIORT CEDEX')?.cle).toBe('banque.assurances');
-    expect(marchand('PRLV SEPA DIRECTION GENERALE DES FINANCES')?.cle).toBe('impots');
-    expect(marchand('VIR SEPA PAUL MARTIN')).toBeNull();
-    expect(marchand('VIR M JULES ACTION')).toBeNull();
-  });
 });
 
 describe('API du tri et catégorie en masse', () => {
@@ -133,5 +121,51 @@ describe('API du tri et catégorie en masse', () => {
     expect(auto.statusCode).toBe(200);
     expect(cat('CARTE 03/11/26 GASTALDI ORSOLANI')).toEqual([null]);
     expect((await app.inject({ method: 'POST', url: '/api/transactions/categorie', payload: { ids: [999999], category_id: cle('shopping') }, cookies: alex.cookies })).statusCode).toBe(404);
+  });
+});
+
+describe('règles de base', () => {
+  const mot = (valeur: string, lib: string) => ruleMatches({ libelle: { op: 'mot', valeur } }, { libelle_brut: lib, montant: -100, account_id: 1 });
+
+  it('« contient le mot » : mots entiers, variantes séparées par |', () => {
+    expect(mot('EDF', 'PRLV SEPA EDF CLIENTS PARTICULIERS')).toBe(true);
+    expect(mot('EDF', 'VIR CREDFIN')).toBe(false);
+    expect(mot('AUCHAN', 'CARTE 05/06/26 AUCHAN.FR')).toBe(true);
+    expect(mot('ESSO', 'CARTE 02/03/26 ESSONNE TRAITEUR')).toBe(false);
+    expect(mot('AMAZON | AMZN', 'CARTE 01/02/26 AMZN MKTP FR')).toBe(true);
+    expect(mot('grand frais', 'CARTE 20/10/26 GRAND FRAIS')).toBe(true);
+    expect(mot('PAIE', 'PAIEMENT CB')).toBe(false);
+    expect(ruleMatches({ libelle: { op: 'contient', valeur: 'FRAIS | XYZ' } }, { libelle_brut: 'GRAND FRAIS', montant: -1, account_id: 1 })).toBe(true);
+  });
+
+  it('sont installées une fois, catégorisent les commerçants courants et passent après les règles de l’utilisateur', () => {
+    const { db, cle, cat } = base();
+    const n = installerReglesDeBase(db);
+    expect(n).toBe(REGLES_BASE.length);
+    expect(installerReglesDeBase(db)).toBe(0);
+    expect(listRules(db).every((r) => r.origine === 'base' && r.priorite < 0)).toBe(true);
+    categorize(db);
+    expect(cat('CARTE 02/11/26 GRAND FRAIS CB*6565')).toEqual([cle('alimentation.courses')]);
+    expect(cat('PRLV SEPA EDF CLIENTS PARTICULIERS')).toEqual([cle('logement.energie')]);
+    expect(cat('VIR VIREMENT PAPA')).toEqual([null]);
+    // Frais d'un prélèvement rejeté : frais bancaires, pas électricité.
+    expect(cat('*FRAIS PRLV IMP EDF CLIENTS PARTICUL')).toEqual([cle('banque.frais')]);
+    expect(cat('CARTE 03/11/26 GASTALDI ORSOLANI')).toEqual([null]);
+    // Une règle de l'utilisateur, plus récente, l'emporte.
+    createRule(db, { conditions: { libelle: { op: 'contient', valeur: 'GRAND FRAIS' } }, actions: { categoryId: cle('alimentation.commerces') } });
+    categorize(db);
+    expect(cat('CARTE 02/11/26 GRAND FRAIS CB*6565')).toEqual([cle('alimentation.commerces')]);
+    // Supprimées : pas réinstallées.
+    db.exec("DELETE FROM rule WHERE origine = 'base' AND nom IN ('EDF', 'Lidl')");
+    expect(installerReglesDeBase(db)).toBe(0);
+    expect(reinstallerReglesDeBase(db)).toBe(2);
+    expect(reinstallerReglesDeBase(db)).toBe(0);
+  });
+
+  it('visent toutes une catégorie par défaut existante', () => {
+    const db = memoryDb();
+    installerCategoriesParDefaut(db);
+    const cles = new Set(db.prepare('SELECT cle FROM category_cle').pluck().all() as string[]);
+    expect(REGLES_BASE.filter(([, c]) => !cles.has(c)).map(([n]) => n)).toEqual([]);
   });
 });

@@ -9,7 +9,7 @@ import { useApi } from '../hooks';
 /**
  * Tri des opérations sans catégorie : une ligne par motif (libellé nettoyé de la date, de la référence et
  * du numéro de carte), à catégoriser en masse. Choisir une catégorie crée une règle « libellé contient le
- * motif » qui vaut aussi pour l'historique. Une suggestion (commerçant connu) n'est appliquée qu'une fois validée.
+ * motif » qui vaut aussi pour l'historique. Les commerçants courants sont déjà classés par les règles de base.
  */
 
 export interface GroupeTri {
@@ -23,7 +23,6 @@ export interface GroupeTri {
   variantes: number;
   comptes: number[];
   sens: 'debit' | 'credit' | 'mixte';
-  suggestion: { categoryId: number; marchand: string } | null;
 }
 export interface Tri {
   groupes: GroupeTri[];
@@ -90,7 +89,7 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
   }, [tri.data]);
 
   const motifDe = (g: GroupeTri) => (motifs.get(g.motif) ?? g.motif).trim();
-  const valeurDe = (g: GroupeTri) => choix.get(g.motif) ?? (g.suggestion ? String(g.suggestion.categoryId) : '');
+  const valeurDe = (g: GroupeTri) => choix.get(g.motif) ?? '';
   const nomCategorie = (id: string | number) => {
     const c = meta?.categories.find((x) => String(x.id) === String(id));
     const p = c?.parent_id ? meta?.categories.find((x) => x.id === c.parent_id) : null;
@@ -140,7 +139,6 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
     }
   };
 
-  const suggestions = groupes.filter((g) => g.suggestion && !choix.has(g.motif));
   const choisis = groupes.filter((g) => selection.has(g.motif));
   const opsChoisies = choisis.reduce((s, g) => s + g.nb, 0);
   const toutCoche = visibles.length > 0 && visibles.every((g) => selection.has(g.motif));
@@ -229,11 +227,6 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
           <span className="caption">Cochez des libellés pour les affecter ensemble à une catégorie.</span>
         )}
         <span className="tri-spacer" />
-        {suggestions.length ? (
-          <Button size="sm" variant="primary" icon="sparkles" disabled={busy} onClick={() => affecter(suggestions.map((g) => ({ g, categoryId: String(g.suggestion!.categoryId) })))}>
-            Valider les {suggestions.length} suggestion{suggestions.length > 1 ? 's' : ''}
-          </Button>
-        ) : null}
       </div>
 
       {error ? <p className="error-text">{error}</p> : null}
@@ -281,7 +274,6 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
                   motif={motifs.get(g.motif) ?? g.motif}
                   onMotif={(m) => setMotifs((x) => new Map(x).set(g.motif, m))}
                   valeur={valeurDe(g)}
-                  suggeree={!choix.has(g.motif) && !!g.suggestion}
                   onChoisir={(v) => {
                     setChoix((x) => new Map(x).set(g.motif, v));
                     affecter([{ g, categoryId: v }], i);
@@ -307,7 +299,7 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
       ) : null}
 
       <p className="caption tri-aide">
-        Au clavier : tapez quelques lettres d’une catégorie puis Entrée pour l’affecter, Entrée sur une suggestion la valide, Tab passe à la ligne suivante.
+        Au clavier : tapez quelques lettres d’une catégorie puis Entrée pour l’affecter et passer à la ligne suivante.
       </p>
 
       {tri.data?.ignores.length ? (
@@ -334,7 +326,7 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
 }
 
 function LigneTri({
-  g, meta, coche, onCocher, motif, onMotif, valeur, suggeree, onChoisir, onValider, onIgnorer, nomCompte, busy,
+  g, meta, coche, onCocher, motif, onMotif, valeur, onChoisir, onValider, onIgnorer, nomCompte, busy,
 }: {
   g: GroupeTri;
   meta: ScreenProps['meta'];
@@ -343,7 +335,6 @@ function LigneTri({
   motif: string;
   onMotif: (m: string) => void;
   valeur: string;
-  suggeree: boolean;
   onChoisir: (v: string) => void;
   onValider: () => void;
   onIgnorer: () => void;
@@ -351,7 +342,7 @@ function LigneTri({
   busy: boolean;
 }) {
   const [edition, setEdition] = useState(false);
-  // Entrée sur le sélecteur fermé d'une ligne déjà remplie (suggestion) : valide au lieu d'ouvrir le menu.
+  // Entrée sur le sélecteur fermé d'une ligne déjà remplie : valide au lieu d'ouvrir le menu.
   const onKey = (e: KeyboardEvent<HTMLTableRowElement>) => {
     const t = e.target as HTMLElement;
     if (e.key === 'Enter' && valeur && t.classList.contains('catpick-trigger') && t.getAttribute('aria-expanded') !== 'true') {
@@ -405,11 +396,10 @@ function LigneTri({
       <td>
         <span className="stack" style={{ gap: 2 }}>
           <CategoryPicker meta={meta} aria-label={`Catégorie de ${g.motif}`} emptyLabel={null} placeholder="Choisir…" value={valeur} onChange={onChoisir} />
-          {suggeree ? <span className="tri-sugg caption">Suggérée · {g.suggestion!.marchand}</span> : null}
         </span>
       </td>
       <td className="bd-num tri-boutons">
-        <Button size="sm" variant={suggeree ? 'primary' : 'secondary'} icon="check" disabled={busy || !valeur || !motif.trim()} onClick={onValider} aria-label={`Valider pour ${g.motif}`}>
+        <Button size="sm" variant="secondary" icon="check" disabled={busy || !valeur || !motif.trim()} onClick={onValider} aria-label={`Valider pour ${g.motif}`}>
           Valider
         </Button>
         <Button size="sm" variant="quiet" icon="x" disabled={busy} onClick={onIgnorer} aria-label={`Ignorer ${g.motif}`} title="Ignorer ce libellé (virement entre proches, opération ponctuelle…)" />

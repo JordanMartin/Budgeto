@@ -1139,3 +1139,8 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .tx-masse { position: sticky; top: 44px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; background: var(--brand-soft); border-bottom: 1px solid var(--line); }
 .tx-masse-pick .catpick-trigger { min-width: 220px; }
 .tx-masse-info { margin: 0; padding: 8px 16px; color: var(--credit, var(--brand)); }
+.rules-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px 4px; }
+.rules-bar .bd-input { width: auto; }
+.rules-bar input[type=search] { flex: 1 1 240px; }
+.rules-spacer { flex: 1; }
+.rules-info { margin: 4px 16px; }

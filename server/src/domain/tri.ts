@@ -1,5 +1,4 @@
 import type { DB } from '../db.js';
-import { marchand } from './marchands.js';
 import { createRule, normalizeLabel, suggestPattern, type RuleConditions } from './rules.js';
 
 /**
@@ -7,8 +6,7 @@ import { createRule, normalizeLabel, suggestPattern, type RuleConditions } from 
  * référence et du numéro de carte : « CARTE 20/10/26 GRAND FRAIS » → « GRAND FRAIS »), pour les
  * catégoriser en masse. Affecter une catégorie à un motif crée une règle « libellé contient le motif »,
  * éventuellement restreinte par les filtres (sens, compte, montant), qui vaut aussi pour l'historique.
- * Une catégorie est suggérée quand le libellé désigne un commerçant connu : elle n'est appliquée qu'une
- * fois validée.
+ * Les commerçants courants sont déjà catégorisés par les règles de base (regles-base.ts).
  */
 
 export interface FiltresTri {
@@ -33,7 +31,6 @@ export interface GroupeTri {
   variantes: number;
   comptes: number[];
   sens: 'debit' | 'credit' | 'mixte';
-  suggestion: { categoryId: number; marchand: string } | null;
 }
 
 const CLE_IGNORES = 'tri_motifs_ignores';
@@ -88,7 +85,7 @@ export function groupesATrier(db: DB, f: FiltresTri = {}) {
     if (q && !normalizeLabel(r.libelle_brut).includes(q)) continue;
     let g = groupes.get(motif);
     if (!g) {
-      g = { motif, nb: 0, total: 0, min: abs, max: abs, derniere: r.date_budget, exemples: [], variantes: 0, comptes: [], sens: 'debit', suggestion: null, _lib: new Map(), _comptes: new Set(), _debit: 0, _credit: 0 };
+      g = { motif, nb: 0, total: 0, min: abs, max: abs, derniere: r.date_budget, exemples: [], variantes: 0, comptes: [], sens: 'debit', _lib: new Map(), _comptes: new Set(), _debit: 0, _credit: 0 };
       groupes.set(motif, g);
     }
     g.nb++;
@@ -101,19 +98,9 @@ export function groupesATrier(db: DB, f: FiltresTri = {}) {
     if (r.montant < 0) g._debit++;
     else g._credit++;
   }
-  const cles = new Map((db.prepare('SELECT cle, category_id FROM category_cle').all() as { cle: string; category_id: number }[]).map((r) => [r.cle, r.category_id]));
   const out: GroupeTri[] = [...groupes.values()].map(({ _lib, _comptes, _debit, _credit, ...g }) => {
     const libs = [..._lib.entries()].sort((a, b) => b[1] - a[1]).map(([l]) => l);
-    const m = marchand(g.motif) ?? marchand(libs[0]);
-    const categoryId = m ? (cles.get(m.cle) ?? cles.get(m.cle.split('.')[0]) ?? null) : null;
-    return {
-      ...g,
-      exemples: libs.slice(0, 3),
-      variantes: libs.length,
-      comptes: [..._comptes],
-      sens: _debit && _credit ? 'mixte' : _credit ? 'credit' : 'debit',
-      suggestion: m && categoryId != null ? { categoryId, marchand: m.nom } : null,
-    };
+    return { ...g, exemples: libs.slice(0, 3), variantes: libs.length, comptes: [..._comptes], sens: _debit && _credit ? 'mixte' : _credit ? 'credit' : 'debit' };
   });
   out.sort((a, b) => b.nb - a.nb || Math.abs(b.total) - Math.abs(a.total) || a.motif.localeCompare(b.motif, 'fr'));
   const total = db.prepare(`SELECT COUNT(*) FROM "transaction" t WHERE ${PERIMETRE}`).pluck().get() as number;
