@@ -54,7 +54,7 @@ describe('visibilité des comptes', () => {
       `/api/transactions/groupes?${MOIS}`, `/api/transactions/export?${MOIS}&types=normal,transfert_interne,reglement_carte`,
       '/api/stats?from=2026-11&to=2026-11', '/api/alimentation?from=2026-11&to=2026-11',
       `/api/accounts/${f.secret}/balances`, `/api/placements/${f.secret}`, `/api/transactions/${f.txSecret}/splits`, `/api/transactions/${f.txTotaux}/splits`,
-      '/api/anomalies/diagnostic', `/api/accounts/${f.secret}/suppression`, `/api/accounts/${f.courant}/suppression`,
+      '/api/anomalies/diagnostic', '/api/qonto', '/api/enablebanking', `/api/accounts/${f.secret}/suppression`, `/api/accounts/${f.courant}/suppression`,
     ];
     for (const vue of ['foyer', 'moi']) {
       await f.app.inject({ method: 'PATCH', url: '/api/moi', cookies: f.sam.cookies, payload: { vue } });
@@ -170,7 +170,7 @@ describe('visibilité des comptes', () => {
     expect((await f.app.inject({ method: 'PATCH', url: `/api/recurring/${secrete}`, cookies: f.alex.cookies, payload: { nom: 'CHARGE-SECRETE-K2' } })).statusCode).toBe(200);
   });
 
-  it('personnes, seuil d’achat ponctuel et Qonto : réservés aux membres qui gèrent le foyer', async () => {
+  it('personnes, seuil d’achat ponctuel, Qonto et Enable Banking : réservés aux membres qui gèrent le foyer', async () => {
     const f = await foyer();
     const s = f.sam.cookies;
     const alexP = personneId(f.db, 'Alex');
@@ -183,6 +183,15 @@ describe('visibilité des comptes', () => {
       ['DELETE', '/api/qonto'],
       ['POST', '/api/qonto/ignores', { iban: 'FR76' }],
       ['DELETE', '/api/qonto/ignores/FR76'],
+      ['PUT', '/api/enablebanking/application', { appId: 'x', privateKey: 'y' }],
+      ['DELETE', '/api/enablebanking/application'],
+      ['GET', '/api/enablebanking/banques?pays=FR'],
+      ['POST', '/api/enablebanking/connexions', { banque: 'X', pays: 'FR' }],
+      ['POST', '/api/enablebanking/connexions/1/renouveler'],
+      ['POST', '/api/enablebanking/retour', { code: 'c', state: 's' }],
+      ['DELETE', '/api/enablebanking/connexions/1'],
+      ['POST', '/api/enablebanking/connexions/1/ignores', { numero: 'FR76' }],
+      ['DELETE', '/api/enablebanking/connexions/1/ignores/FR76'],
     ];
     for (const [method, url, payload] of refus)
       expect((await f.app.inject({ method: method as 'POST', url, cookies: s, payload })).statusCode, `${method} ${url}`).toBe(403);
