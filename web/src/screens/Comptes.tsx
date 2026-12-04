@@ -26,6 +26,8 @@ interface Overview {
     comptes: {
       id: number; nom: string; nature: string; institution: string | null; titulaires: string[]; solde: number; date: string | null; manuel: boolean;
       ancien: boolean; enCours: number; positions: number | null; cartes: { id: number; nom: string; last4: string; enCours: number }[];
+      /** Compte de passage : externe, sans solde ; fluxMois = ce que les comptes visibles lui ont versé ce mois-ci. */
+      passage: boolean; fluxMois: number | null; motif: string | null;
     }[];
   }[];
 }
@@ -73,7 +75,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
   const positive = groups.map((g) => Math.max(groupTotal(g), 0));
   const posSum = positive.reduce((a, b) => a + b, 0) || 1;
   // Les comptes suivis par positions se valorisent par quantités × cours, pas par relevé.
-  const externals = groups.flatMap((g) => g.comptes).filter((c) => c.nature === 'external' && c.positions == null);
+  const externals = groups.flatMap((g) => g.comptes).filter((c) => c.nature === 'external' && !c.passage && c.positions == null);
   const stale = externals.filter((c) => c.ancien);
 
   const edit = (id: number) => {
@@ -96,6 +98,8 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
           { label: 'Arrêter le suivi par positions', icon: 'undo', hint: 'Revenir au suivi par relevé', onClick: () => stopTracking(c.id) },
           modifier(c.id),
         ]
+      : c.passage
+      ? [modifier(c.id)]
       : c.nature === 'external'
       ? [
           { label: 'Saisir un relevé', icon: 'releve', onClick: () => setReleve(c.id) },
@@ -122,7 +126,9 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
       name: c.nom,
       // Le propriétaire (une personne ou « Commun ») suit l'établissement et les cartes.
       institution: [
-        c.positions != null
+        c.passage
+          ? ['Compte de passage', c.motif ? `reconnu par ${c.motif}` : null].filter(Boolean).join(' · ')
+          : c.positions != null
           ? [c.institution, `${c.positions} ligne${c.positions > 1 ? 's' : ''}`].filter(Boolean).join(' · ')
           : c.nature === 'external'
           ? c.institution || 'Saisie manuelle'
@@ -139,6 +145,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
       stale: c.ancien,
       staleLabel: c.positions != null ? (c.date ? 'Cours du ' + formatDate(c.date) : 'Cours à saisir') : undefined,
       pendingCents: c.enCours,
+      passage: c.passage ? { fluxCents: c.fluxMois ?? 0 } : undefined,
       action: visBadge(c.id),
       // Compte d'un autre membre vu en totaux : ni modification ni saisie.
       menu: info(c.id)?.acces === 1 ? [] : menuOf(c),

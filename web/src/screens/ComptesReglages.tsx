@@ -6,6 +6,7 @@ import { useApi } from '../hooks';
 import { Modal } from '../Modal';
 import { foyerOf, titulairesLabel, type PersonneRef } from '../personnes';
 import { SimpleTable, useSave } from './Tables';
+import { CategoryPicker } from '../CategoryPicker';
 import { ACCOUNT_ICON_CHOICES, ICON_SET, IconGrid, accountIconKey, type IconKey } from '../icons';
 
 
@@ -14,8 +15,10 @@ export interface Account {
   motif_libelle: string | null; groupe_360: string; actif: number; icone?: string | null;
   /** Titulaires (identifiants de personnes) : plusieurs = compte joint. */
   titulaires: number[];
-  /** Compte non suivi : compte d'un proche, seulement reconnu dans les libellés de virement. */
+  /** Compte de passage : externe, sans solde, reconnu dans les libellés ; ce qu'on y verse est une dépense. */
   passage: number;
+  /** Compte de passage : catégorie donnée à ses opérations (après les règles). */
+  categorie_id?: number | null;
   /** Ce que voient les membres du foyer qui n'en sont pas titulaires. */
   visibilite?: 'tout' | 'totaux' | 'prive';
   /** Accès de l'utilisateur connecté : 2 = tout, 1 = totaux seulement. */
@@ -38,21 +41,18 @@ const GROUPS = [{ value: 'courant', label: 'Disponible' }, { value: 'epargne', l
 const typeLabel = (t: string) => TYPES.find((x) => x.value === t)?.label ?? t;
 const modeLabel = (m: string) => (m === 'deferred' ? 'Différé' : 'Immédiat');
 
-/** Nouveau compte externe : titulaires à choisir. */
+/** Nouveau compte externe : un placement (solde saisi) par défaut, ou un compte de passage. */
 export const NEW_EXTERNAL: Partial<Account> = { nature: 'external', type: 'pea', groupe_360: 'placement', titulaires: [], passage: 0 };
-/** Nouveau compte non suivi (celui d'un proche) : ses virements comptent comme revenus, rattachés à son titulaire. */
-export const NEW_PASSAGE: Partial<Account> = { nature: 'external', type: 'autre', groupe_360: 'courant', titulaires: [], passage: 1, actif: 0 };
 
 /**
- * Bas de l'écran Comptes : les cartes (porteur, mode de débit historisé, date de fin), les comptes non suivis
- * et les comptes masqués de la vue 360. Les comptes eux-mêmes se modifient depuis leur ligne, en haut de l'écran.
+ * Bas de l'écran Comptes : les cartes (porteur, mode de débit historisé, date de fin) et les comptes masqués
+ * de la vue 360. Les comptes eux-mêmes se modifient depuis leur ligne, en haut de l'écran.
  */
 export function ComptesReglages({ accounts, meta, onEditAccount, onChange, version }: { accounts: Account[]; meta: Meta | null; onEditAccount: (a: Partial<Account>) => void; onChange: () => void; version: number }) {
   const cards = useApi<Card[]>(`/api/cards?v=${version}`);
   const [editCard, setEditCard] = useState<Card | null>(null);
   const imported = accounts.filter((a) => a.nature === 'imported');
-  const hidden = accounts.filter((a) => a.actif !== 1 && !a.passage);
-  const passages = accounts.filter((a) => a.passage);
+  const hidden = accounts.filter((a) => a.actif !== 1);
   const foyer = foyerOf(meta);
   const multi = foyer.length > 1;
   const person = (id: number | null) => {
@@ -82,25 +82,6 @@ export function ComptesReglages({ accounts, meta, onEditAccount, onChange, versi
               ))}
             </div>,
             <Button size="sm" variant="quiet" onClick={() => setEditCard(c)}>Modifier</Button>,
-          ])}
-        />
-      </Panel>
-
-      <Panel
-        icon="handCoins"
-        title="Comptes non suivis"
-        subtitle="Comptes non importés (celui d’un proche, par exemple) reconnus dans les libellés de virement : ce qui en vient compte comme revenu, rattaché à leur titulaire"
-        actions={<Button size="sm" icon="plus" onClick={() => onEditAccount(NEW_PASSAGE)}>Ajouter un compte non suivi</Button>}
-        flush
-      >
-        <SimpleTable
-          head={['Compte', 'Titulaire', 'Reconnu par', '']}
-          empty="Aucun. Ajoutez-en un pour suivre l’argent qui arrive d’un compte que vous n’importez pas."
-          rows={passages.map((a) => [
-            <b>{a.nom}</b>,
-            titulairesLabel(meta, a.titulaires) ?? <span className="muted">Non renseigné</span>,
-            <span className="raw">{[a.motif_libelle, a.iban].filter(Boolean).join(' · ') || '—'}</span>,
-            <Button size="sm" variant="quiet" onClick={() => onEditAccount(a)}>Modifier</Button>,
           ])}
         />
       </Panel>
@@ -144,14 +125,18 @@ export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: 
   const [porteurs, setPorteurs] = useState<Record<number, string>>(() => Object.fromEntries(cards.map((c) => [c.id, c.porteur_id != null ? String(c.porteur_id) : ''])));
   const save = () =>
     run(async () => {
+      // Compte de passage : pas de solde, toujours dans le groupe Disponible ; ce qu'on y verse prend sa catégorie.
       const body = passage
-        ? { nom: a.nom, iban: a.iban, motif_libelle: a.motif_libelle, institution: a.institution, titulaires }
+        ? {
+            nom: a.nom, iban: a.iban, motif_libelle: a.motif_libelle, institution: a.institution, titulaires, passage: 1, type: 'autre',
+            groupe_360: 'courant', actif: 1, icone: a.icone || null, categorie_id: a.categorie_id ?? null,
+          }
         : {
             nom: a.nom, type: a.type, institution: a.institution, iban: a.iban, motif_libelle: a.motif_libelle, titulaires,
-            groupe_360: a.groupe_360, actif: a.actif ?? 1, icone: a.icone || null,
+            groupe_360: a.groupe_360, actif: a.actif ?? 1, icone: a.icone || null, ...(external ? { passage: 0 } : {}),
           };
       const withVis = !passage && foyer.length > 1 && peutRegler ? { ...body, visibilite } : body;
-      if (isNew) await api('/api/accounts', { body: { ...withVis, nature: 'external', passage: passage } });
+      if (isNew) await api('/api/accounts', { body: { ...withVis, nature: 'external' } });
       else await api(`/api/accounts/${a.id}`, { method: 'PATCH', body: withVis });
       for (const c of cards) {
         const v = porteurs[c.id] ?? '';
@@ -161,14 +146,32 @@ export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: 
   const [suppression, setSuppression] = useState(false);
   if (suppression && account.id)
     return <SuppressionCompte id={account.id} nom={account.nom ?? ''} onCancel={() => setSuppression(false)} onClose={onClose} onDeleted={onSaved} />;
-  const title = isNew ? (passage ? 'Ajouter un compte non suivi' : 'Ajouter un compte externe') : `Modifier ${a.nom}`;
+  const title = isNew ? 'Ajouter un compte externe' : `Modifier ${a.nom}`;
+  const subtitle = a.numero ? <span className="raw">{a.numero}</span> : isNew ? 'Un compte dont les opérations ne sont pas importées' : undefined;
+  // Placement ↔ passage : le type et le groupe suivent.
+  const choisirPassage = (p: boolean) =>
+    setA((x) => ({ ...x, passage: p ? 1 : 0, ...(p ? {} : { type: x.type === 'autre' || x.type === 'courant' ? 'pea' : x.type, groupe_360: x.groupe_360 === 'courant' ? 'placement' : x.groupe_360 }) }));
   return (
-    <Modal title={title} subtitle={a.numero ? <span className="raw">{a.numero}</span> : undefined} onClose={onClose}>
+    <Modal title={title} subtitle={subtitle} onClose={onClose}>
       <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
-        {passage ? (
-          <p className="muted" style={{ margin: 0 }}>
-            Compte que vous n’importez pas (celui d’un proche, par exemple). Les virements qui en viennent comptent comme revenus et sont rattachés à son titulaire.
-          </p>
+        {external ? (
+          <div className="stack" style={{ gap: 6 }}>
+            <span className="bd-field-label">Ce qu’on y verse, c’est…</span>
+            <div className="vis-pick" role="radiogroup" aria-label="Sorte de compte externe">
+              {[
+                { p: false, label: 'De l’épargne · placement', hint: 'PEA, assurance-vie… Vous saisissez son solde de temps en temps ; il compte dans le patrimoine.' },
+                { p: true, label: 'Une dépense · compte de passage', hint: 'Un compte qui sert à payer (un prêt, des assurances…). Pas de solde ; ce qu’on y verse est une dépense, ce qui en vient un revenu de son titulaire.' },
+              ].map((o) => (
+                <label key={o.label} className={'vis-opt' + (passage === o.p ? ' is-on' : '')}>
+                  <input type="radio" name="sorte" checked={passage === o.p} onChange={() => choisirPassage(o.p)} />
+                  <span>
+                    <b>{o.label}</b>
+                    <span className="caption">{o.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
         ) : null}
         <div className="form-grid">
           <Field label="Nom" value={a.nom ?? ''} onChange={(e) => set('nom', e.target.value)} className="span-2" placeholder={passage ? 'Compte de …' : undefined} />
@@ -187,9 +190,22 @@ export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: 
                 value={a.motif_libelle ?? ''}
                 onChange={(e) => set('motif_libelle', e.target.value)}
                 className={passage ? 'span-2' : undefined}
-                hint={passage ? 'Texte présent dans le libellé des virements reçus, ex. « VIR Virement depuis CCP »' : 'Texte présent dans le libellé des virements'}
+                hint={passage ? 'Texte présent dans le libellé des virements, ex. « VIR CERA PRET »' : 'Texte présent dans le libellé des virements'}
               />
             </>
+          ) : null}
+          {passage ? (
+            <div className="bd-field span-2">
+              <span className="bd-field-label">Catégorie de ce qu’on y verse</span>
+              <CategoryPicker
+                meta={meta}
+                aria-label="Catégorie par défaut"
+                emptyLabel="Aucune (règles et catégorie d’import)"
+                value={a.categorie_id != null ? String(a.categorie_id) : ''}
+                onChange={(v) => set('categorie_id', v ? Number(v) : null)}
+              />
+              <span className="bd-field-hint">Donnée à ses virements quand aucune règle ne s’applique, par exemple « Prêt immobilier ».</span>
+            </div>
           ) : null}
         </div>
         <TitulairesField foyer={foyer} value={titulaires} onChange={(v) => set('titulaires', v)} passage={passage} />
@@ -239,7 +255,7 @@ export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: 
             <span className="caption">Chaque opération carte est rattachée à son porteur.</span>
           </div>
         ) : null}
-        {passage ? null : <AccountIconField account={a} onChange={(v) => set('icone', v)} />}
+        <AccountIconField account={a} onChange={(v) => set('icone', v)} />
         {!isNew && !passage ? (
           <label className="row">
             <input type="checkbox" checked={(a.actif ?? 1) === 1} onChange={(e) => set('actif', e.target.checked ? 1 : 0)} />
@@ -339,7 +355,7 @@ export function TitulairesField({ foyer, value, onChange, passage }: { foyer: Pe
   if (!foyer.length)
     return <span className="caption">Ajoutez les personnes du foyer dans Configuration pour indiquer les titulaires de ce compte.</span>;
   const hint = passage
-    ? 'Ses virements sont rattachés à son titulaire.'
+    ? 'Ce qui en vient est rattaché à son titulaire (un seul) ; à plusieurs, ses virements restent partagés.'
     : value.length > 1
       ? 'Compte joint : ses dépenses sans carte restent partagées, et ce qui l’alimente est suivi par personne.'
       : value.length === 1
@@ -347,7 +363,7 @@ export function TitulairesField({ foyer, value, onChange, passage }: { foyer: Pe
         : 'Sans titulaire, les opérations sans carte de ce compte restent partagées.';
   return (
     <div className="stack" style={{ gap: 6 }}>
-      <span className="bd-field-label">{passage ? 'Titulaire' : 'Titulaires'}</span>
+      <span className="bd-field-label">Titulaires</span>
       <div className="person-pick" role="group" aria-label="Titulaires">
         {foyer.map((p, i) => (
           <label key={p.id} className={value.includes(p.id) ? 'on' : undefined}>

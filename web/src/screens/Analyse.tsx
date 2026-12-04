@@ -169,6 +169,12 @@ export function Analyse({ meta, params, moi }: ScreenProps) {
       />
 
       {error ? <Alert tone="danger" title="Statistiques indisponibles">{error}</Alert> : null}
+      {account ? (
+        <p className="caption an-perimetre">
+          Périmètre limité à {account.split(',').length > 1 ? 'ces comptes' : 'ce compte'} : les virements avec les autres comptes courants comptent comme revenus et
+          dépenses (les virements des comptes perso deviennent les revenus d’un compte joint). Les mouvements d’épargne restent neutres.
+        </p>
+      ) : null}
 
       {data ? (
         <div className={shown && ctx ? 'an-layout has-panel' : 'an-layout'}>

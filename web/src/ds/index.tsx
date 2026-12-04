@@ -394,6 +394,11 @@ export interface AccountItem {
   /** Libellé du badge d'alerte quand stale (par défaut « Relevé du … »). */
   staleLabel?: string;
   pendingCents?: number;
+  /**
+   * Compte de passage (externe, sans solde) : aucun montant au solde, seulement ce que les comptes visibles
+   * lui ont versé dans le mois (négatif : ce qu'il leur a versé).
+   */
+  passage?: { fluxCents: number };
   action?: ReactNode;
   /** Actions du compte, regroupées dans un menu « … » en bout de ligne. */
   menu?: RowMenuItem[];
@@ -454,7 +459,7 @@ export function AccountGroup({ group, title, accounts, menu }: { group: keyof ty
       </header>
       {accounts.length === 0 ? <div className="bd-acc-row bd-acc-empty">Aucun compte dans ce groupe</div> : null}
       {accounts.map((a) => (
-        <div className={a.menu?.length ? 'bd-acc-row has-menu' : 'bd-acc-row'} key={a.id ?? a.name}>
+        <div className={['bd-acc-row', a.menu?.length ? 'has-menu' : '', a.passage ? 'is-passage' : ''].filter(Boolean).join(' ')} key={a.id ?? a.name}>
           <div className="tx-lead">
             <AccountIcon id={a.id} name={a.name} group={group} />
             <div>
@@ -466,6 +471,18 @@ export function AccountGroup({ group, title, accounts, menu }: { group: keyof ty
             </div>
             </div>
           </div>
+          {a.passage ? (
+            <div className="bd-acc-right">
+              <span className="bd-acc-nosolde">Sans solde</span>
+              <div className="bd-acc-meta" style={{ justifyContent: 'flex-end' }}>
+                <span>
+                  {a.passage.fluxCents
+                    ? `${formatCents(Math.abs(a.passage.fluxCents))} ${a.passage.fluxCents > 0 ? 'reçus' : 'versés'} ce mois`
+                    : 'rien ce mois-ci'}
+                </span>
+              </div>
+            </div>
+          ) : (
           <div className="bd-acc-right">
             <Amount cents={a.cents} variant="balance" />
             <div className="bd-acc-meta" style={{ justifyContent: 'flex-end' }}>
@@ -476,6 +493,7 @@ export function AccountGroup({ group, title, accounts, menu }: { group: keyof ty
               ) : null}
             </div>
           </div>
+          )}
           {a.menu?.length ? <RowMenu items={a.menu} label={`Actions sur ${a.name}`} /> : null}
         </div>
       ))}

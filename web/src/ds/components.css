@@ -99,6 +99,10 @@ select.bd-input { appearance: none; padding-right: 32px; background-image: linea
 .bd-acc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); padding: 10px var(--space-4); border-bottom: 1px solid var(--line); align-items: center; }
 .bd-acc-row:last-child { border-bottom: 0; }
 .bd-acc-row.has-menu { grid-template-columns: minmax(0, 1fr) auto auto; }
+/* Compte de passage : pas de solde, ligne en pointillés. */
+.bd-acc-row.is-passage { border-top: 1.5px dashed var(--line-strong, var(--line)); background: repeating-linear-gradient(135deg, transparent 0 10px, var(--surface-sunken) 10px 20px); }
+.bd-acc-row.is-passage .bd-acc-icon, .bd-acc-row.is-passage .tx-lead > :first-child { opacity: .75; }
+.bd-acc-nosolde { color: var(--ink-muted); font-weight: 600; }
 .bd-rowmenu { position: relative; }
 .bd-acc-head-right { display: flex; align-items: center; gap: var(--space-2); }
 .bd-rowmenu-btn { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-muted); cursor: pointer; }
