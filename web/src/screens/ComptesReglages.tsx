@@ -307,9 +307,9 @@ function SuppressionCompte({ id, nom, onCancel, onClose, onDeleted }: { id: numb
               </div>
             ) : null}
             {i.qonto ? (
-              <label className="row" style={{ alignItems: 'flex-start' }}>
-                <input type="checkbox" checked={ignorerQonto} onChange={(e) => setIgnorerQonto(e.target.checked)} style={{ marginTop: 3 }} />
-                <span>
+              <label className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
+                <input type="checkbox" checked={ignorerQonto} onChange={(e) => setIgnorerQonto(e.target.checked)} style={{ marginTop: 3, flex: 'none' }} />
+                <span style={{ flex: 1, minWidth: 0 }}>
                   Ne plus synchroniser ce compte depuis Qonto
                   <span className="caption" style={{ display: 'block' }}>
                     {ignorerQonto
