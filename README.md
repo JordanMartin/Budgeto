@@ -34,6 +34,7 @@ Application de budget pour un foyer : import des relevés bancaires, transaction
 ```bash
 npm install
 npm run dev            # API sur :3000 (tsx watch) + front Vite sur :5173
+npm run dev:https      # idem en https://localhost:5173 (certificat auto-signé), pour l'adresse de retour Enable Banking
 ```
 
 Ouvrir http://localhost:5173 : au premier lancement, l'application demande de créer une passkey et affiche 10 codes de récupération à usage unique.
@@ -75,7 +76,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 | `RP_ID` | nom d'hôte de `ORIGIN` | Domaine des passkeys. |
 | `DB_FILE` | `data/budgeto.db` | Fichier SQLite. |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute de l'API. |
-| `ENABLE_BANKING_APP_ID` + `ENABLE_BANKING_PRIVATE_KEY` (ou `ENABLE_BANKING_PRIVATE_KEY_FILE`) | | Application Enable Banking du foyer (sinon saisie dans l'écran Import). Déclarer l'adresse de retour `ORIGIN/retour-banque` dans l'application. `ENABLE_BANKING_API_URL` pour un faux serveur (`server/scripts/fake-enablebanking.ts`). |
+| `ENABLE_BANKING_APP_ID` + `ENABLE_BANKING_PRIVATE_KEY` (ou `ENABLE_BANKING_PRIVATE_KEY_FILE`) | | Application Enable Banking du foyer (sinon saisie dans l'écran Import). Déclarer l'adresse de retour `ORIGIN/retour-banque` dans l'application (en production Enable Banking n'accepte que https : en local, `npm run dev:https` et `https://localhost:5173/retour-banque` ; si localhost est refusé, `ORIGIN=https://budgeto.localtest.me:5173 npm run dev:https`, nom public qui pointe vers 127.0.0.1). `ENABLE_BANKING_API_URL` pour un faux serveur (`server/scripts/fake-enablebanking.ts`). |
 | `QONTO_LOGIN` / `QONTO_SECRET_KEY` | | Clé API Qonto (sinon saisie dans l'écran Import). `QONTO_API_URL` et `QONTO_STAGING_TOKEN` pour le bac à sable. |
 
 ## Déploiement (Coolify)
