@@ -21,6 +21,8 @@ interface Preview {
 }
 interface Batch {
   id: number; nom_fichier: string; importe_le: string; periode_min: string | null; periode_max: string | null; nb_nouvelles: number; nb_ignorees: number; statut: 'imported' | 'cancelled'; importe_par?: string | null;
+  /** L'utilisateur peut l'annuler : il l'a fait, est titulaire des comptes concernés ou gère le foyer. */
+  annulable?: boolean;
 }
 
 const FORMATS: Record<string, string> = { brut: 'Export brut', livret: 'Export brut (livret)', mixte: 'Mixte', vide: 'Vide', 'qonto-api': 'Synchronisation' };
@@ -39,7 +41,9 @@ async function readFiles(files: File[]) {
   return Promise.all(files.map(async (f) => ({ name: f.name, content: await f.text() })));
 }
 
-export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
+export function ImportScreen({ meta, refreshMeta, moi }: ScreenProps) {
+  /** Connexion Qonto et comptes écartés de la synchronisation : réglages du foyer, réservés à la gestion. */
+  const gestion = !!moi?.gestion;
   const history = useApi<Batch[]>('/api/imports');
   const [files, setFiles] = useState<{ name: string; content: string }[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -116,7 +120,7 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
         </div>
       </header>
 
-      <QontoPanel status={qonto.data} reload={qonto.reload} busy={busy} onSync={() => analyse([], 'qonto')} />
+      <QontoPanel status={qonto.data} reload={qonto.reload} busy={busy} gestion={gestion} onSync={() => analyse([], 'qonto')} />
 
       <Dropzone onFiles={onFiles} hint="ou cliquez pour choisir · plusieurs fichiers acceptés · export brut ou réenregistré par Excel" />
       {done ? <Alert tone="success" title="Import terminé">{done} Les règlements carte et transferts ont été rapprochés.</Alert> : null}
@@ -170,7 +174,7 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
                 key={c.numero}
                 tone="info"
                 title={`Nouveau compte détecté : ${c.libelleCompte}`}
-                action={mode === 'qonto' ? (
+                action={mode === 'qonto' && gestion ? (
                   <Button size="sm" variant="quiet" onClick={async () => {
                     await api('/api/qonto/ignores', { body: { iban: c.numero } });
                     qonto.reload();
@@ -223,7 +227,7 @@ export function ImportScreen({ meta, refreshMeta }: ScreenProps) {
                     <td className="bd-num"><span className={'bd-amount' + (b.nb_nouvelles ? '' : ' bd-amount-neutral')}>{n(b.nb_nouvelles)}</span></td>
                     <td>{b.statut === 'imported' ? <Badge tone="credit">Importé</Badge> : <Badge>Annulé</Badge>}</td>
                     <td className="bd-num">
-                      {b.statut === 'imported' ? <Button size="sm" variant="quiet" onClick={() => setConfirmCancel(b)}>Annuler cet import</Button> : null}
+                      {b.statut === 'imported' && b.annulable ? <Button size="sm" variant="quiet" onClick={() => setConfirmCancel(b)}>Annuler cet import</Button> : null}
                     </td>
                   </tr>
                 ))}
@@ -387,13 +391,17 @@ function titleCase(s: string) {
 }
 
 /** Connexion à l'API Qonto (identifiant + clé secrète du client) et bouton de synchronisation. */
-function QontoPanel({ status, reload, busy, onSync }: { status: QontoStatus | null | undefined; reload: () => void; busy: boolean; onSync: () => void }) {
+function QontoPanel({
+  status, reload, busy, gestion, onSync,
+}: { status: QontoStatus | null | undefined; reload: () => void; busy: boolean; gestion: boolean; onSync: () => void }) {
   const [login, setLogin] = useState('');
   const [secret, setSecret] = useState('');
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!status) return null;
+  // Seul un membre qui gère le foyer connecte Qonto.
+  if (!status.connecte && !gestion) return null;
 
   const connect = async () => {
     setSaving(true);
@@ -422,7 +430,7 @@ function QontoPanel({ status, reload, busy, onSync }: { status: QontoStatus | nu
         subtitle={`Connecté (${status.login})${status.derniereSynchro ? ` · dernière synchronisation le ${formatDate(status.derniereSynchro.slice(0, 10))}` : ' · jamais synchronisé'}`}
       >
         <div className="row row-end">
-          {status.source === 'config' ? (
+          {!gestion ? null : status.source === 'config' ? (
             <>
               <Button variant="quiet" onClick={disconnect}>Déconnecter</Button>
               <Button variant="quiet" onClick={() => (setLogin(status.login ?? ''), setEditing(true))}>Changer de clé</Button>
@@ -438,9 +446,11 @@ function QontoPanel({ status, reload, busy, onSync }: { status: QontoStatus | nu
             {status.ignores.map((iban) => (
               <div key={iban} className="row config-line" style={{ justifyContent: 'space-between' }}>
                 <span className="raw">{iban}</span>
-                <Button size="sm" variant="quiet" onClick={async () => (await api(`/api/qonto/ignores/${encodeURIComponent(iban)}`, { method: 'DELETE' }), reload())}>
-                  Synchroniser à nouveau
-                </Button>
+                {gestion ? (
+                  <Button size="sm" variant="quiet" onClick={async () => (await api(`/api/qonto/ignores/${encodeURIComponent(iban)}`, { method: 'DELETE' }), reload())}>
+                    Synchroniser à nouveau
+                  </Button>
+                ) : null}
               </div>
             ))}
           </div>

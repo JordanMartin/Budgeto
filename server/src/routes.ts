@@ -120,11 +120,16 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   /** Vue Moi de l'utilisateur connecté : sa personne, sinon 0 (vue Foyer). */
   const moiDe = (req: any): number => (req.utilisateur?.vue === 'moi' && req.utilisateur.personne_id != null ? req.utilisateur.personne_id : 0);
   const refuseOperation = (reply: any, txId: number) => (voitOperation(db, txId) ? null : reply.code(404).send({ error: 'Opération introuvable.' }));
-  /** La visibilité d'un compte se règle par ses titulaires (par tous s'il n'en a pas). */
-  const peutRegler = (req: any, accountId: number) => {
-    const t = titulairesByAccount(db).get(accountId) ?? [];
-    return !t.length || t.includes(req.utilisateur?.personne_id);
-  };
+  const estGestion = (req: any) => !!req.utilisateur?.gestion;
+  const titulairesDe = (accountId: number) => titulairesByAccount(db).get(accountId) ?? [];
+  const estTitulaire = (req: any, accountId: number) => req.utilisateur?.personne_id != null && titulairesDe(accountId).includes(req.utilisateur.personne_id);
+  /**
+   * Titulaires et visibilité d'un compte : réglés par ses titulaires actuels, ou par un membre qui gère le foyer
+   * (qui doit, comme pour toute écriture, voir le compte en détail).
+   */
+  const peutRegler = (req: any, accountId: number) => estTitulaire(req, accountId) || estGestion(req);
+  /** Réglages du foyer (personnes, seuil d'achat ponctuel, connexion Qonto) : réservés aux membres qui gèrent le foyer. */
+  const refuseHorsGestion = (req: any, reply: any) => (estGestion(req) ? null : reply.code(403).send({ error: 'Réservé aux membres qui gèrent le foyer.' }));
   /** Anomalies des seuls comptes vus en détail. */
   const anomaliesVisibles = () => {
     const cardAccount = new Map((db.prepare('SELECT id, account_id FROM card').all() as { id: number; account_id: number }[]).map((c) => [c.id, c.account_id]));
@@ -139,6 +144,38 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       return true;
     });
   };
+  interface ImportVu {
+    id: number;
+    statut: string;
+    importe_le: string;
+    utilisateur_id: number | null;
+    comptes: number[];
+  }
+  /**
+   * Imports que l'utilisateur voit dans l'historique : ceux dont il voit tous les comptes (au moins en totaux).
+   * Un import sans compte connu (aucune opération ni solde) n'est montré qu'à qui l'a fait et aux membres qui gèrent le foyer.
+   */
+  const importsVisibles = (req: any): ImportVu[] => {
+    const comptes = new Map<number, number[]>();
+    for (const r of db.prepare('SELECT batch_id, account_id FROM import_batch_compte').all() as { batch_id: number; account_id: number }[])
+      comptes.set(r.batch_id, [...(comptes.get(r.batch_id) ?? []), r.account_id]);
+    const rows = db
+      .prepare(
+        `SELECT b.*, p.nom AS importe_par FROM import_batch b LEFT JOIN utilisateur u ON u.id = b.utilisateur_id LEFT JOIN personne p ON p.id = u.personne_id
+         ORDER BY b.importe_le DESC, b.id DESC`,
+      )
+      .all() as (Omit<ImportVu, 'comptes'> & Record<string, unknown>)[];
+    return rows
+      .map((b) => ({ ...b, comptes: comptes.get(b.id) ?? [] }))
+      .filter((b) =>
+        b.comptes.length ? b.comptes.every((a) => acces(a) >= 1) : b.utilisateur_id == null || b.utilisateur_id === req.utilisateur?.id || estGestion(req),
+      );
+  };
+  /** Annuler un import efface ses opérations : il faut les voir toutes, et l'avoir fait, en être titulaire ou gérer le foyer. */
+  const peutAnnuler = (req: any, b: Omit<ImportVu, 'comptes'>, comptes: number[]) =>
+    b.statut === 'imported' &&
+    comptes.every((a) => acces(a) === 2) &&
+    ((b.utilisateur_id != null && b.utilisateur_id === req.utilisateur?.id) || estGestion(req) || (comptes.length > 0 && comptes.every((a) => estTitulaire(req, a))));
   // Routes qui visent un compte, une carte ou une position : refusées si le compte n'est pas visible (lecture : totaux suffisent).
   app.addHook('preHandler', async (req, reply) => {
     const url = req.routeOptions.url ?? '';
@@ -150,12 +187,20 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     else if (url.startsWith('/api/cards/:id')) compte = db.prepare('SELECT account_id FROM card WHERE id = ?').pluck().get(Number(p.id)) as number | undefined;
     else if (url === '/api/positions/:id') compte = db.prepare('SELECT account_id FROM position WHERE id = ?').pluck().get(Number(p.id)) as number | undefined;
     else if ((url === '/api/positions' || url === '/api/cards') && req.method !== 'GET' && b.account_id != null) compte = Number(b.account_id);
-    else return;
+    else if (url.startsWith('/api/recurring') && req.method !== 'GET') {
+      // Charge ou revenu fixe : son compte actuel, et le compte vers lequel on le déplace, doivent être vus en détail.
+      if (url === '/api/recurring/:id') {
+        const cur = db.prepare('SELECT account_id FROM recurring WHERE id = ?').get(Number(p.id)) as { account_id: number | null } | undefined;
+        if (cur?.account_id != null && acces(cur.account_id) < 2) return reply.code(404).send({ error: 'Charge ou revenu fixe inconnu.' });
+      }
+      if (b.account_id == null || b.account_id === '') return;
+      compte = Number(b.account_id);
+    } else return;
     if (compte != null && refuseCompte(reply, compte, niveau as 1 | 2)) return reply;
   });
 
   // ---------------------------------------------------------------- Référentiels
-  app.get('/api/meta', async () => ({
+  app.get('/api/meta', async (req) => ({
     accounts: withTitulaires(db.prepare('SELECT id, nom, nature, type, groupe_360, actif, icone, passage, visibilite FROM account ORDER BY nature, nom').all() as { id: number }[]),
     cards: db.prepare('SELECT id, nom, last4, account_id, date_fin, porteur_id FROM card WHERE acces(account_id) >= 1 ORDER BY date_fin IS NOT NULL, nom').all(),
     categories: db.prepare('SELECT id, parent_id, nom, couleur, icone FROM category ORDER BY nom').all(),
@@ -163,12 +208,12 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     personnes: personneRefs(db),
     anomalies: anomaliesVisibles().filter((a) => a.tone !== 'success').length,
     /** Opérations marquées « à vérifier » à la main. */
-    marquees: db.prepare('SELECT COUNT(*) FROM "transaction" WHERE a_verifier = 1').pluck().get(),
+    marquees: db.prepare('SELECT COUNT(*) FROM "transaction" WHERE a_verifier = 1 AND acces(account_id) = 2').pluck().get(),
     charges: db.prepare('SELECT id, nom, actif, sens FROM recurring WHERE account_id IS NULL OR acces(account_id) >= 1 ORDER BY nom COLLATE NOCASE').all(),
     /** Organisation du foyer : « commun » (tout en commun) ou « separe » (chacun ses comptes). */
     organisation: (db.prepare("SELECT value FROM setting WHERE key = 'organisation_foyer'").pluck().get() as string | undefined) ?? 'commun',
     /** Date et heure (UTC) du dernier import non annulé, pour le rappel dans la navigation. */
-    dernierImport: (db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE statut = 'imported'").pluck().get() as string | null) ?? null,
+    dernierImport: importsVisibles(req).filter((b) => b.statut === 'imported').reduce<string | null>((m, b) => (m == null || b.importe_le > m ? b.importe_le : m), null),
   }));
 
   // ---------------------------------------------------------------- Accueil
@@ -216,6 +261,21 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       return reply.code(400).send({ error: (e as Error).message });
     }
   });
+  /**
+   * Changement de titulaires : un membre qui gère le foyer les règle librement ; un titulaire peut en ajouter
+   * ou se retirer, pas retirer un autre titulaire ; les autres membres n'y touchent pas (sinon il suffirait de se
+   * déclarer titulaire pour rendre privé ou supprimer le compte d'un autre).
+   */
+  const refuseTitulaires = (req: any, id: number, demandes: unknown): string | null => {
+    if (estGestion(req)) return null;
+    const avant = titulairesDe(id);
+    const apres = new Set(Array.isArray(demandes) ? demandes.map(Number) : []);
+    if (avant.length === apres.size && avant.every((p) => apres.has(p))) return null;
+    if (!estTitulaire(req, id)) return 'Seuls les titulaires du compte, ou un membre qui gère le foyer, changent ses titulaires.';
+    const moi = req.utilisateur.personne_id as number;
+    if (avant.some((p) => p !== moi && !apres.has(p))) return 'Seul un membre qui gère le foyer retire un autre titulaire du compte.';
+    return null;
+  };
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/accounts/:id', async (req, reply) => {
     const id = Number(req.params.id);
     if (refuseCompte(reply, id, 2)) return;
@@ -223,7 +283,11 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
     if ('visibilite' in v) {
       if (!VISIBILITES.includes(v.visibilite as Visibilite)) return reply.code(400).send({ error: 'Visibilité inconnue.' });
-      if (!peutRegler(req, id)) return reply.code(403).send({ error: 'Seuls les titulaires du compte règlent sa visibilité.' });
+      if (!peutRegler(req, id)) return reply.code(403).send({ error: 'Seuls les titulaires du compte, ou un membre qui gère le foyer, règlent sa visibilité.' });
+    }
+    if ('titulaires' in req.body) {
+      const err = refuseTitulaires(req, id, req.body.titulaires);
+      if (err) return reply.code(403).send({ error: err });
     }
     try {
       db.transaction(() => {
@@ -243,9 +307,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   // Suppression : réservée à qui voit tout le compte et gère le foyer, ou en est titulaire.
   const refuseSuppression = (req: any, reply: any, id: number) => {
     if (refuseCompte(reply, id, 2)) return reply;
-    const t = titulairesByAccount(db).get(id) ?? [];
-    const titulaire = req.utilisateur?.personne_id != null && t.includes(req.utilisateur.personne_id);
-    if (!req.utilisateur?.gestion && !titulaire) return reply.code(403).send({ error: 'Seuls les membres qui gèrent le foyer, ou les titulaires du compte, peuvent le supprimer.' });
+    if (!estGestion(req) && !estTitulaire(req, id)) return reply.code(403).send({ error: 'Seuls les membres qui gèrent le foyer, ou les titulaires du compte, peuvent le supprimer.' });
     return null;
   };
   app.get<{ Params: { id: string } }>('/api/accounts/:id/suppression', async (req, reply) => {
@@ -253,9 +315,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (refuseCompte(reply, id, 2)) return;
     const impact = impactSuppression(db, id);
     if (!impact) return reply.code(404).send({ error: 'Compte introuvable.' });
-    const t = titulairesByAccount(db).get(id) ?? [];
-    const autorise = !!req.utilisateur?.gestion || (req.utilisateur?.personne_id != null && t.includes(req.utilisateur.personne_id));
-    return { ...impact, autorise };
+    return { ...impact, autorise: estGestion(req) || estTitulaire(req, id) };
   });
   app.delete<{ Params: { id: string }; Querystring: { ignorer_qonto?: string } }>('/api/accounts/:id', async (req, reply) => {
     const id = Number(req.params.id);
@@ -390,16 +450,19 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
 
   // ---------------------------------------------------------------- Personnes du foyer
-  app.get('/api/personnes', async () => listPersonnes(db));
+  app.get('/api/personnes', async () => listPersonnes(db, { visibles: true }));
   app.post<{ Body: { nom?: string } }>('/api/personnes', async (req, reply) => {
+    if (refuseHorsGestion(req, reply)) return;
     const r = createPersonne(db, req.body?.nom);
     return typeof r === 'number' ? { id: r } : reply.code(400).send(r);
   });
   app.patch<{ Params: { id: string }; Body: { nom?: string } }>('/api/personnes/:id', async (req, reply) => {
+    if (refuseHorsGestion(req, reply)) return;
     const r = renamePersonne(db, Number(req.params.id), req.body?.nom);
     return 'error' in r ? reply.code(400).send(r) : r;
   });
   app.delete<{ Params: { id: string } }>('/api/personnes/:id', async (req, reply) => {
+    if (refuseHorsGestion(req, reply)) return;
     const r = deletePersonne(db, Number(req.params.id));
     return 'error' in r ? reply.code(400).send(r) : r;
   });
@@ -434,16 +497,19 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
   // Comptes Qonto laissés de côté par la synchronisation (compte supprimé de Budgeto, compte sans intérêt).
   app.post<{ Body: { iban?: string } }>('/api/qonto/ignores', async (req, reply) => {
+    if (refuseHorsGestion(req, reply)) return;
     const iban = String(req.body?.iban ?? '').trim();
     if (!iban) return reply.code(400).send({ error: 'IBAN obligatoire.' });
     setQontoIgnore(db, iban, true);
     return { ok: true, ignores: qontoIgnores(db) };
   });
-  app.delete<{ Params: { iban: string } }>('/api/qonto/ignores/:iban', async (req) => {
+  app.delete<{ Params: { iban: string } }>('/api/qonto/ignores/:iban', async (req, reply) => {
+    if (refuseHorsGestion(req, reply)) return;
     setQontoIgnore(db, req.params.iban, false);
     return { ok: true, ignores: qontoIgnores(db) };
   });
   app.put<{ Body: { login?: string; secret?: string } }>('/api/qonto', async (req, reply) => {
+    if (refuseHorsGestion(req, reply)) return;
     const login = String(req.body?.login ?? '').trim();
     const secret = String(req.body?.secret ?? '').trim();
     if (!login || !secret) return reply.code(400).send({ error: 'Identifiant et clé secrète obligatoires.' });
@@ -456,7 +522,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       return qontoFail(reply, e);
     }
   });
-  app.delete('/api/qonto', async () => {
+  app.delete('/api/qonto', async (req, reply) => {
+    if (refuseHorsGestion(req, reply)) return;
     saveQontoCredentials(db, null);
     return { ok: true };
   });
@@ -476,16 +543,13 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       return qontoFail(reply, e);
     }
   });
-  app.get('/api/imports', async () =>
-    db
-      .prepare(
-        `SELECT b.*, p.nom AS importe_par FROM import_batch b LEFT JOIN utilisateur u ON u.id = b.utilisateur_id LEFT JOIN personne p ON p.id = u.personne_id
-         ORDER BY b.importe_le DESC, b.id DESC`,
-      )
-      .all(),
-  );
-  app.post<{ Params: { id: string } }>('/api/imports/:id/cancel', async (req) => {
-    cancelImport(db, Number(req.params.id));
+  app.get('/api/imports', async (req) => importsVisibles(req).map(({ comptes, ...b }) => ({ ...b, annulable: peutAnnuler(req, b, comptes) })));
+  app.post<{ Params: { id: string } }>('/api/imports/:id/cancel', async (req, reply) => {
+    const b = importsVisibles(req).find((x) => x.id === Number(req.params.id));
+    if (!b) return reply.code(404).send({ error: 'Import introuvable.' });
+    if (!peutAnnuler(req, b, b.comptes))
+      return reply.code(403).send({ error: 'Seuls la personne qui a importé, les titulaires des comptes concernés ou un membre qui gère le foyer annulent cet import.' });
+    if (b.statut === 'imported') cancelImport(db, b.id);
     return { ok: true };
   });
 
@@ -718,6 +782,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   });
   app.get('/api/budget/reglages', async () => ({ seuil: seuilAchatPonctuel(db) }));
   app.put<{ Body: { seuil?: number | string } }>('/api/budget/reglages', async (req, reply) => {
+    if (refuseHorsGestion(req, reply)) return;
     const seuil = typeof req.body?.seuil === 'number' ? req.body.seuil : cents(req.body?.seuil);
     if (seuil == null || seuil < 100) return reply.code(400).send({ error: 'Seuil d’achat ponctuel : 1 € au moins.' });
     setSeuilAchatPonctuel(db, seuil);

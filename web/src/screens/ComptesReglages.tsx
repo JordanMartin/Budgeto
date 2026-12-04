@@ -106,7 +106,9 @@ export function ComptesReglages({ accounts, meta, onEditAccount, onChange, versi
   );
 }
 
-export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: { account: Partial<Account>; meta: Meta | null; onClose: () => void; onSaved: () => void; moiPersonne?: number | null }) {
+export function AccountDialog({
+  account, meta, onClose, onSaved, moiPersonne, gestion = false,
+}: { account: Partial<Account>; meta: Meta | null; onClose: () => void; onSaved: () => void; moiPersonne?: number | null; gestion?: boolean }) {
   const [a, setA] = useState(account);
   const { error, run } = useSave(onSaved);
   const set = (k: keyof Account, v: unknown) => setA((x) => ({ ...x, [k]: v }));
@@ -115,9 +117,12 @@ export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: 
   const passage = !!a.passage;
   const foyer = foyerOf(meta);
   const titulaires = a.titulaires ?? [];
-  // Visibilité : réglée par les titulaires (par tous tant que le compte n'en a pas), utile dès deux personnes.
+  // Titulaires et visibilité : réglés par les titulaires actuels ou par un membre qui gère le foyer (le serveur le vérifie aussi).
+  // Un titulaire peut ajouter quelqu'un ou se retirer, pas retirer un autre titulaire.
   const initiaux = account.titulaires ?? [];
-  const peutRegler = !initiaux.length || (moiPersonne != null && initiaux.includes(moiPersonne));
+  const titulaire = moiPersonne != null && initiaux.includes(moiPersonne);
+  const peutRegler = isNew || gestion || titulaire;
+  const titulaireVerrouille = (id: number) => !peutRegler || (!isNew && !gestion && id !== moiPersonne && initiaux.includes(id));
   const defautVisibilite = meta?.organisation === 'separe' ? 'totaux' : 'tout';
   const visibilite = a.visibilite ?? (isNew ? defautVisibilite : 'tout');
   // Porteurs des cartes de ce compte (compte importé) : modifiables ici.
@@ -208,7 +213,20 @@ export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: 
             </div>
           ) : null}
         </div>
-        <TitulairesField foyer={foyer} value={titulaires} onChange={(v) => set('titulaires', v)} passage={passage} />
+        <TitulairesField
+          foyer={foyer}
+          value={titulaires}
+          onChange={(v) => set('titulaires', v)}
+          passage={passage}
+          verrouille={titulaireVerrouille}
+          note={
+            !peutRegler
+              ? 'Seuls les titulaires du compte, ou un membre qui gère le foyer, changent ses titulaires.'
+              : !isNew && !gestion && initiaux.length > 1
+                ? 'Vous pouvez ajouter un titulaire ou vous retirer ; retirer un autre titulaire revient à un membre qui gère le foyer.'
+                : undefined
+          }
+        />
         {!passage && foyer.length > 1 ? (
           <div className="stack" style={{ gap: 6 }}>
             <span className="bd-field-label">Ce que voient les autres membres du foyer</span>
@@ -228,7 +246,7 @@ export function AccountDialog({ account, meta, onClose, onSaved, moiPersonne }: 
                 ? titulaires.length > 1
                   ? 'Les titulaires voient toujours tout ; ce réglage vaut pour les autres membres.'
                   : 'Les titulaires du compte le voient toujours en entier.'
-                : 'Seuls les titulaires du compte règlent sa visibilité.'}
+                : 'Seuls les titulaires du compte, ou un membre qui gère le foyer, règlent sa visibilité.'}
             </span>
           </div>
         ) : null}
@@ -351,7 +369,9 @@ function SuppressionCompte({ id, nom, onCancel, onClose, onDeleted }: { id: numb
 }
 
 /** Titulaires d'un compte : pastilles cochables. Plusieurs titulaires = compte joint. */
-export function TitulairesField({ foyer, value, onChange, passage }: { foyer: PersonneRef[]; value: number[]; onChange: (v: number[]) => void; passage?: boolean }) {
+export function TitulairesField({
+  foyer, value, onChange, passage, verrouille, note,
+}: { foyer: PersonneRef[]; value: number[]; onChange: (v: number[]) => void; passage?: boolean; verrouille?: (id: number) => boolean; note?: string }) {
   if (!foyer.length)
     return <span className="caption">Ajoutez les personnes du foyer dans Configuration pour indiquer les titulaires de ce compte.</span>;
   const hint = passage
@@ -366,13 +386,19 @@ export function TitulairesField({ foyer, value, onChange, passage }: { foyer: Pe
       <span className="bd-field-label">Titulaires</span>
       <div className="person-pick" role="group" aria-label="Titulaires">
         {foyer.map((p, i) => (
-          <label key={p.id} className={value.includes(p.id) ? 'on' : undefined}>
-            <input type="checkbox" checked={value.includes(p.id)} onChange={() => onChange(value.includes(p.id) ? value.filter((x) => x !== p.id) : [...value, p.id])} />
+          <label key={p.id} className={value.includes(p.id) ? 'on' : undefined} aria-disabled={verrouille?.(p.id) || undefined}>
+            <input
+              type="checkbox"
+              checked={value.includes(p.id)}
+              disabled={verrouille?.(p.id)}
+              onChange={() => onChange(value.includes(p.id) ? value.filter((x) => x !== p.id) : [...value, p.id])}
+            />
             <PersonTag name={p.nom} index={i} />
           </label>
         ))}
       </div>
       <span className="caption">{hint}</span>
+      {note ? <span className="caption">{note}</span> : null}
     </div>
   );
 }
