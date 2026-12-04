@@ -175,7 +175,7 @@ export function TransactionDrawer({
         <div className="drawer-body">
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <Amount cents={tx.montant} size="lg" variant={tx.type === 'transfert_interne' || tx.type === 'reglement_carte' ? 'neutral' : 'transaction'} />
-            <TypeBadge type={tx.type} />
+            <TypeBadge type={tx.type} counted={!!tx.comptee} cents={tx.montant} />
           </div>
           <dl className="dl">
             <dt>Date budgétaire</dt>

@@ -184,7 +184,19 @@ const TYPES: Partial<Record<TxType, [string, 'neutral' | 'brand']>> = {
   transfert_interne: ['Interne', 'neutral'],
   reglement_carte: ['Règlement carte', 'neutral'],
 };
-export function TypeBadge({ type }: { type: TxType }) {
+/**
+ * Type d'une opération neutre. Un transfert dont l'autre compte est hors de la sélection (ou invisible) compte comme
+ * revenu ou dépense : il est marqué « Apport » ou « Versement » plutôt qu'« Interne ».
+ */
+export function TypeBadge({ type, counted, cents }: { type: TxType; counted?: boolean; cents?: number }) {
+  if (counted && type === 'transfert_interne') {
+    const apport = (cents ?? 0) > 0;
+    return (
+      <span title={`Transfert ${apport ? 'depuis' : 'vers'} un compte hors de la sélection : compté comme ${apport ? 'revenu' : 'dépense'}`}>
+        <Badge tone="brand">{apport ? 'Apport' : 'Versement'}</Badge>
+      </span>
+    );
+  }
   const t = TYPES[type];
   if (!t) return null;
   return <Badge tone={t[1]}>{t[0]}</Badge>;
@@ -328,7 +340,7 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
                         À vérifier
                       </span>
                     ) : null}
-                    <TypeBadge type={r.type} />
+                    <TypeBadge type={r.type} counted={r.counted} cents={r.cents} />
                   </span>
                   {r.raw && show('brut') ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
                   {cardInLabel && r.card ? <span className="bd-tx-sub">{r.card}</span> : null}

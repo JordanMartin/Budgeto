@@ -177,7 +177,8 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     sens: f.sens,
     categories: f.categories,
     exact: f.exact && f.categories.length ? '1' : '',
-    types: f.verifier && f.types.join() === DEFAULT_TYPES.join() ? Object.keys(TYPE_LABELS) : f.types,
+    // Types par défaut : rien d'envoyé, le serveur garde les opérations comptées (dont un transfert qui sort du périmètre).
+    types: f.types.join() !== DEFAULT_TYPES.join() ? f.types : f.verifier ? Object.keys(TYPE_LABELS) : [],
     personnes: f.personnes,
     verifier: f.verifier ? '1' : '',
     sources: f.sources,
