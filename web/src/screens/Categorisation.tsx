@@ -11,6 +11,7 @@ import { useApi } from '../hooks';
 import { Modal, OptionalLinks } from '../Modal';
 import { FoldContext, FoldPanel, type FoldState } from './BudgetFold';
 import { SimpleTable, useSave } from './Tables';
+import { TriPanel, type Tri } from './Tri';
 import { CorrespondancesSummary, CorrespondancesTable, type Correspondances } from './Correspondances';
 
 type Op = 'contient' | 'commence' | 'egal';
@@ -24,20 +25,8 @@ interface Rule {
   actions: { categoryId: number };
   transactions: number;
 }
-interface LabelGroup {
-  libelle_brut: string;
-  nb: number;
-  total: number;
-  motif: string;
-  derniere: string;
-  category_id?: number | null;
-  categorie_nom?: string | null;
-  categorie_parent_nom?: string | null;
-  categorie_couleur?: string | null;
-}
 interface Overview {
   compteurs: Record<string, number>;
-  sansCategorie: LabelGroup[];
 }
 
 const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction' };
@@ -55,6 +44,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
     if (voir) document.getElementById(voir)?.scrollIntoView({ block: 'start' });
   }, [voir]);
   const overview = useApi<Overview>('/api/categorisation');
+  const tri = useApi<Tri>('/api/categorisation/tri');
   const rules = useApi<Rule[]>('/api/rules');
   const categories = useApi<Category[]>('/api/categories');
   const correspondances = useApi<Correspondances>('/api/correspondances');
@@ -77,6 +67,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
 
   const refresh = () => {
     overview.reload();
+    tri.reload();
     rules.reload();
     categories.reload();
     correspondances.reload();
@@ -129,21 +120,13 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
       <FoldPanel
         id="sans-categorie"
         icon="dashed"
-        title="Libellés sans catégorie"
-        subtitle="Les plus fréquents d'abord. Choisir une catégorie crée une règle."
-        detailLabel="Voir les libellés"
-        foldable={!!overview.data?.sansCategorie.length}
-        summary={<SansCategorieSummary groups={overview.data?.sansCategorie ?? []} />}
+        title="Opérations sans catégorie"
+        subtitle="Regroupées par libellé, les plus fréquents d'abord. Choisir une catégorie crée une règle, qui vaut aussi pour l'historique."
+        detailLabel="Trier"
+        foldable={!!(tri.data?.groupes.length || tri.data?.ignores.length)}
+        summary={<SansCategorieSummary tri={tri.data} />}
       >
-        {overview.data?.sansCategorie.length ? (
-          <div className="scroll-panel">
-            <LabelTable groups={overview.data.sansCategorie} meta={meta} action="Créer la règle" onDone={refresh} />
-          </div>
-        ) : (
-          <div className="empty">
-            <p>Toutes les transactions ont une catégorie.</p>
-          </div>
-        )}
+        <TriPanel meta={meta} onChanged={refresh} />
       </FoldPanel>
 
       <FoldPanel
@@ -508,72 +491,6 @@ function RuleSummary({ rule, meta }: { rule: Pick<Rule, 'conditions' | 'nom'>; m
 }
 
 /** Libellés groupés : choisir une catégorie et un motif, puis créer la règle. */
-function LabelTable({ groups, meta, action, onDone }: { groups: LabelGroup[]; meta: ScreenProps['meta']; action: string; onDone: () => void }) {
-  return (
-    <div className="bd-table-wrap">
-      <table className="bd-table simple-table label-table">
-        <thead>
-          <tr>
-            <th>Libellé brut</th>
-            <th className="bd-num">Opérations</th>
-            <th>Motif de la règle</th>
-            <th>Catégorie</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {groups.map((g) => (
-            <LabelRow key={`${g.libelle_brut}-${g.category_id ?? ''}`} g={g} meta={meta} action={action} onDone={onDone} />
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function LabelRow({ g, meta, action, onDone }: { g: LabelGroup; meta: ScreenProps['meta']; action: string; onDone: () => void }) {
-  const [category, setCategory] = useState(g.category_id ? String(g.category_id) : '');
-  const [motif, setMotif] = useState(g.motif);
-  const [error, setError] = useState<string | null>(null);
-  const save = async () => {
-    setError(null);
-    try {
-      await api('/api/rules', { body: { conditions: { libelle: { op: 'contient', valeur: motif } }, actions: { categoryId: Number(category) } } });
-      onDone();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-  return (
-    <tr>
-      <td>
-        <span className="stack" style={{ gap: 2 }}>
-          <span className="raw">{g.libelle_brut}</span>
-          <span className="caption">Dernière le {formatDate(g.derniere)}</span>
-        </span>
-      </td>
-      <td className="bd-num">
-        <span className="stack" style={{ gap: 2, alignItems: 'flex-end' }}>
-          <span>{g.nb}</span>
-          <Amount cents={g.total} />
-        </span>
-      </td>
-      <td>
-        <input className="bd-input raw-input" aria-label="Motif de la règle" value={motif} onChange={(e) => setMotif(e.target.value)} />
-        {error ? <span className="error-text caption">{error}</span> : null}
-      </td>
-      <td>
-        <CategoryPicker meta={meta} aria-label="Catégorie" emptyLabel={null} placeholder="Choisir…" value={category} onChange={setCategory} />
-      </td>
-      <td className="bd-num">
-        <Button size="sm" variant="secondary" disabled={!category || !motif.trim()} onClick={save}>
-          {action}
-        </Button>
-      </td>
-    </tr>
-  );
-}
-
 type RuleOption = 'sens' | 'montant' | 'compte' | 'priorite' | 'nom';
 const RULE_OPTIONS: { key: RuleOption; label: string }[] = [
   { key: 'sens', label: 'Sens' },
@@ -694,14 +611,17 @@ function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; me
   );
 }
 
-/** Vue repliée des libellés sans catégorie : combien, et les plus fréquents. */
-function SansCategorieSummary({ groups }: { groups: LabelGroup[] }) {
-  const n = groups.reduce((s, g) => s + g.nb, 0);
+/** Vue repliée du tri : combien de libellés et d'opérations restent, et les plus fréquents. */
+function SansCategorieSummary({ tri }: { tri: Tri | null }) {
+  const g = tri?.groupes ?? [];
+  const n = g.reduce((s, x) => s + x.nb, 0);
+  const sugg = g.filter((x) => x.suggestion).length;
   return (
     <p className="fold-line">
       <span className="fold-line-text">
-        {groups.length} libellé{groups.length > 1 ? 's' : ''} · {n} transaction{n > 1 ? 's' : ''}
-        {groups.length ? ` · les plus fréquents : ${groups.slice(0, 3).map((g) => g.libelle_brut).join(', ')}` : ''}
+        {g.length} libellé{g.length > 1 ? 's' : ''} · {n} opération{n > 1 ? 's' : ''}
+        {sugg ? ` · ${sugg} suggestion${sugg > 1 ? 's' : ''} à valider` : ''}
+        {g.length ? ` · les plus fréquents : ${g.slice(0, 3).map((x) => x.motif).join(', ')}` : ''}
       </span>
     </p>
   );
