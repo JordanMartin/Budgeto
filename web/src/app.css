@@ -265,7 +265,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
 .dash-legend-pace { width: 2px; height: 12px; border-radius: 1px; background: var(--ink); }
 
 .dash-cats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.dash-cat { display: grid; grid-template-columns: minmax(96px, 9rem) minmax(0, 1fr) 6.5rem 5.5rem; gap: var(--space-3); align-items: center; width: 100%; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: var(--radius-sm); }
+.dash-cat { display: grid; grid-template-columns: minmax(120px, 11rem) minmax(0, 1fr) 6.5rem 5.5rem; gap: var(--space-3); align-items: center; width: 100%; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: var(--radius-sm); }
 button.dash-cat { cursor: pointer; }
 button.dash-cat:hover .dash-cat-name { color: var(--brand); }
 .dash-cat-name { font-size: 13px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -302,6 +302,8 @@ button.dash-cat:hover .dash-cat-name { color: var(--brand); }
 @media (max-width: 1080px) {
   .dash-grid { display: flex; flex-direction: column; gap: var(--space-4); }
   .dash-col { display: contents; }
+  /* Les panneaux, éléments flex de la grille, ne s’élargissent pas au-delà de l’écran pour loger leur contenu. */
+  .dash-col > * { min-width: 0; }
   .dash-o1 { order: 1; } .dash-o2 { order: 2; } .dash-o3 { order: 3; } .dash-o4 { order: 4; } .dash-o5 { order: 5; } .dash-o6 { order: 6; }
 }
 @media (max-width: 720px) {
@@ -630,6 +632,10 @@ button.an-mb-col:focus-visible { outline: 2px solid var(--focus); outline-offset
   .an-presets li { flex: 1 1 45%; }
   .an-recap-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .an-tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  /* Tuiles étroites : le nom du poste garde sa ligne entière, la part et le zoom passent dessous à droite. */
+  .an-tile-head { flex-wrap: wrap; row-gap: 2px; }
+  .an-tile-title { flex: 1 0 auto; max-width: 100%; }
+  .an-tile-head > .caption, .an-tile-head-right { margin-left: auto; }
   .an-search { width: 100%; }
 }
 .an-note { margin: calc(-1 * var(--space-3)) 0 0; }
@@ -679,8 +685,8 @@ button.an-mb-col:focus-visible { outline: 2px solid var(--focus); outline-offset
 .tx-lead-text { min-width: 0; display: flex; flex-direction: column; }
 .tx-cat-cell .bd-cat .cat-ico-xs { display: none; }
 .an-tile-title { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
-.dash-cat-name { display: inline-flex; align-items: center; gap: 8px; }
-.dash-cat { grid-template-columns: minmax(120px, 11rem) minmax(0, 1fr) 6.5rem 5.5rem; }
+.dash-cat-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.dash-cat-name > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* ---------------------------------------------------------------- Navigation latérale */
 .bd-nav-entry { display: flex; flex-direction: column; gap: 2px; }
 .bd-nav-section { padding: var(--space-4) 10px 4px; font: 600 11px/16px var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }

@@ -73,7 +73,10 @@ select.bd-input { appearance: none; padding-right: 32px; background-image: linea
 .bd-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); min-height: 52px; }
 .bd-panel-title { margin: 0; font: 600 16px/24px var(--font-sans); }
 .bd-panel-sub { margin: 0; font-size: 12px; line-height: 16px; color: var(--ink-muted); }
-.bd-panel-actions { display: flex; gap: var(--space-2); align-items: center; }
+.bd-panel-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); align-items: center; margin-left: auto; }
+/* Titre et actions passent sur deux lignes quand la place manque, plutôt que d'écraser le titre mot par mot. */
+.bd-panel-head { flex-wrap: wrap; row-gap: var(--space-2); }
+.bd-panel-head > div:first-child { flex: 1 1 14rem; min-width: 0; }
 .bd-panel-body { padding: var(--space-4); }
 .bd-panel-flush { padding: 0; }
 

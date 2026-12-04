@@ -185,7 +185,7 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
                       const autres = c.id == null && c.nom !== 'Sans catégorie';
                       const label = (
                         <>
-                          <span className={'dash-cat-name' + (autres ? ' muted' : '')}><CategoryIcon size="sm" id={c.id} name={c.id == null ? null : c.nom} color={c.couleur} />{c.nom}</span>
+                          <span className={'dash-cat-name' + (autres ? ' muted' : '')}><CategoryIcon size="sm" id={c.id} name={c.id == null ? null : c.nom} color={c.couleur} /><span>{c.nom}</span></span>
                           <span className="dash-cat-track">
                             <span className={'dash-cat-fill' + (autres ? ' is-other' : '')} style={{ width: `${Math.max(1, (c.total / max) * 100)}%` }} />
                           </span>
