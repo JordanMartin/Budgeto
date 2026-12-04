@@ -77,9 +77,9 @@ describe('personnes du foyer', () => {
     expect(row(lie)).toMatchObject({ type: 'transfert_interne' });
     expect(row(externe)).toMatchObject({ type: 'normal' });
     expect(row(manuelle)).toEqual({ type: 'normal', type_manuel: 1, p: 'Camille', pm: 1 });
-    // La règle de contribution devient un compte non suivi de Sam.
-    const ns = db.prepare('SELECT id, nom, motif_libelle, non_suivi, actif FROM account WHERE non_suivi = 1').all() as any[];
-    expect(ns).toEqual([{ id: expect.any(Number), nom: 'Compte de Sam', motif_libelle: 'VIR DEPUIS CCP', non_suivi: 1, actif: 0 }]);
+    // La règle de contribution devient un compte non suivi de Sam (compte de passage depuis la migration 019, visible).
+    const ns = db.prepare('SELECT id, nom, motif_libelle, passage, actif FROM account WHERE passage = 1').all() as any[];
+    expect(ns).toEqual([{ id: expect.any(Number), nom: 'Compte de Sam', motif_libelle: 'VIR DEPUIS CCP', passage: 1, actif: 1 }]);
     expect(titulaires(ns[0].id)).toEqual(['Sam']);
     expect(db.prepare("SELECT COUNT(*) FROM sqlite_master WHERE name = 'contribution_rule'").pluck().get()).toBe(0);
     // Totaux inchangés : le virement suivi reste neutre, les deux autres entrées restent des revenus.
@@ -151,8 +151,8 @@ describe('API personnes', () => {
     const sam = (await post('/api/personnes', { nom: 'Sam' })).json().id;
     expect((await post('/api/accounts', { nature: 'imported', nom: 'Perso', titulaires: [alex] })).statusCode).toBe(200);
     const joint = (await post('/api/accounts', { nature: 'imported', nom: 'Joint', titulaires: [alex, sam] })).json().id;
-    expect((await post('/api/accounts', { nature: 'imported', nom: 'Proche', non_suivi: true })).statusCode).toBe(400);
-    expect((await post('/api/accounts', { nature: 'external', nom: 'Compte de Sam', non_suivi: true, motif_libelle: 'VIR CCP', titulaires: [sam] })).statusCode).toBe(200);
+    expect((await post('/api/accounts', { nature: 'imported', nom: 'Proche', passage: true })).statusCode).toBe(400);
+    expect((await post('/api/accounts', { nature: 'external', nom: 'Compte de Sam', passage: true, motif_libelle: 'VIR CCP', titulaires: [sam] })).statusCode).toBe(200);
     expect((await post('/api/cards', { account_id: joint, numero_masque: '4810********6465', porteur_id: 99 })).statusCode).toBe(400);
     expect((await post('/api/cards', { account_id: joint, numero_masque: '4810********6465', porteur_id: sam })).statusCode).toBe(200);
     const charge = await post('/api/recurring', { nom: 'EDF', libelle_valeur: 'EDF', repartition: { Alex: 50, Camille: 50 } });
@@ -161,8 +161,9 @@ describe('API personnes', () => {
     const meta = (await app.inject({ method: 'GET', url: '/api/meta', cookies })).json();
     expect(meta.personnes).toEqual([{ id: alex, nom: 'Alex' }, { id: sam, nom: 'Sam' }]);
     expect(meta.accounts.find((a: any) => a.id === joint).titulaires).toEqual([alex, sam]);
-    // Un compte non suivi n'entre pas dans le patrimoine.
+    // Un compte de passage apparaît dans les comptes, sans solde : il n'entre pas dans le patrimoine.
     const overview = (await app.inject({ method: 'GET', url: '/api/overview', cookies })).json();
-    expect(JSON.stringify(overview)).not.toContain('Compte de Sam');
+    const passage = overview.groupes.flatMap((g: any) => g.comptes).find((c: any) => c.nom === 'Compte de Sam');
+    expect(passage).toMatchObject({ passage: true, solde: 0, date: null, motif: 'VIR CCP' });
   });
 });

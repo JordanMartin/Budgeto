@@ -7,15 +7,32 @@ import { ftsQuery } from './queries.js';
  *
  * Conventions :
  *  - neutre : règlement carte, transfert interne (entre comptes suivis, ou vers un placement) ;
- *    jamais compté comme dépense ni revenu ;
+ *    jamais compté comme dépense ni revenu, sauf à la frontière du périmètre (voir `horsPerimetreSql`) ;
  *  - dépense : ligne non neutre au débit, ou opération carte (un avoir carte réduit la dépense
  *    de sa catégorie au lieu de compter comme revenu) ;
- *  - revenu : ligne non neutre au crédit, hors opérations carte (salaire, intérêts, virement d'un compte non suivi…).
+ *  - revenu : ligne non neutre au crédit, hors opérations carte (salaire, intérêts, virement d'un compte de passage…).
  */
 
-export const NEUTRAL_SQL = `(l.type IN ('transfert_interne', 'reglement_carte'))`;
-export const DEPENSE_SQL = `(NOT ${NEUTRAL_SQL} AND (l.montant < 0 OR l.card_id IS NOT NULL))`;
-export const REVENU_SQL = `(NOT ${NEUTRAL_SQL} AND l.montant > 0 AND l.card_id IS NULL)`;
+/**
+ * Frontière du périmètre regardé : seul ce qui entre dans le périmètre ou en sort compte. Un transfert entre deux
+ * comptes courants importés (colonne `frontiere` de la vue) est neutre quand ses deux côtés sont dans le périmètre,
+ * et devient revenu ou dépense quand l'autre côté en sort : compte privé que l'utilisateur ne voit pas, ou compte
+ * non retenu par un filtre de comptes (le compte joint seul : les virements des comptes perso sont ses revenus).
+ * Ainsi un salaire reçu sur un compte perso puis versé au joint ne compte jamais deux fois dans un même périmètre.
+ * Les mouvements d'épargne (livrets, placements) restent neutres.
+ */
+export function horsPerimetreSql(accounts?: number[]): string {
+  const ids = (accounts ?? []).map(Number).filter(Number.isInteger);
+  return `(l.frontiere = 1 AND (acces(l.contrepartie_id) = 0${ids.length ? ` OR l.contrepartie_id NOT IN (${ids.join(',')})` : ''}))`;
+}
+export const neutreSql = (accounts?: number[]) => `(l.type IN ('transfert_interne', 'reglement_carte') AND NOT ${horsPerimetreSql(accounts)})`;
+export const depenseSql = (accounts?: number[]) => `(NOT ${neutreSql(accounts)} AND (l.montant < 0 OR l.card_id IS NOT NULL))`;
+export const revenuSql = (accounts?: number[]) => `(NOT ${neutreSql(accounts)} AND l.montant > 0 AND l.card_id IS NULL)`;
+
+/** Périmètre par défaut : tous les comptes que l'utilisateur voit (vue Foyer). */
+export const NEUTRAL_SQL = neutreSql();
+export const DEPENSE_SQL = depenseSql();
+export const REVENU_SQL = revenuSql();
 
 /** « 2026-11 » → dernier jour du mois. */
 export function monthEnd(ym: string): string {
@@ -52,6 +69,11 @@ export interface StatsQuery {
   /** Fin : AAAA-MM (dernier jour du mois) ou AAAA-MM-JJ. */
   to: string;
   accounts?: number[];
+  /**
+   * Comptes du périmètre pour la frontière (voir `horsPerimetreSql`) : par défaut les comptes retenus (`accounts`) ;
+   * null : tous les comptes visibles, même quand `accounts` ne garde que certaines lignes.
+   */
+  perimetre?: number[] | null;
   /** Catégories retenues (une catégorie de niveau 1 inclut ses sous-catégories). Le classement est alors par sous-catégorie. */
   categories?: number[];
   /** Ancien paramètre : équivaut à categories = [parent]. */
@@ -94,6 +116,9 @@ export interface CategorySerie {
 }
 
 export function stats(db: DB, q: StatsQuery) {
+  const perimetre = q.perimetre === undefined ? q.accounts : (q.perimetre ?? undefined);
+  const DEPENSE = depenseSql(perimetre);
+  const REVENU = revenuSql(perimetre);
   const du = q.from.length === 7 ? `${q.from}-01` : q.from;
   const au = q.to.length === 7 ? monthEnd(q.to) : q.to;
   const jours = daysBetween(du, au);
@@ -128,8 +153,8 @@ export function stats(db: DB, q: StatsQuery) {
   for (const r of db
     .prepare(
       `SELECT substr(l.date_budget, 1, ${keyLen}) AS m,
-        COALESCE(-SUM(CASE WHEN ${DEPENSE_SQL} THEN l.montant END), 0) AS depenses,
-        COALESCE(SUM(CASE WHEN ${REVENU_SQL} THEN l.montant END), 0) AS revenus
+        COALESCE(-SUM(CASE WHEN ${DEPENSE} THEN l.montant END), 0) AS depenses,
+        COALESCE(SUM(CASE WHEN ${REVENU} THEN l.montant END), 0) AS revenus
        ${base} GROUP BY m`,
     )
     .all(...params) as { m: string; depenses: number; revenus: number }[]) {
@@ -140,7 +165,7 @@ export function stats(db: DB, q: StatsQuery) {
   // Dépenses rattachées à une charge fixe active (V3) : la part peu pilotable des dépenses.
   const fixes = db
     .prepare(
-      `SELECT COALESCE(-SUM(l.montant), 0) ${base} AND ${DEPENSE_SQL}
+      `SELECT COALESCE(-SUM(l.montant), 0) ${base} AND ${DEPENSE}
         AND EXISTS (SELECT 1 FROM "transaction" tr JOIN recurring r ON r.id = tr.recurring_id WHERE tr.id = l.transaction_id AND r.actif = 1)`,
     )
     .pluck()
@@ -180,7 +205,8 @@ export function stats(db: DB, q: StatsQuery) {
     // Le sens suit le montant de la ligne de sortie (négatif) ; une ligne « rachat » vers un externe est positive.
     const amount = -r.montant;
     if (r.ext) {
-      if (!outSaving) totaux[i].epargne += amount;
+      // Placement externe : épargne si l'argent part d'un compte courant (et y revient pour un rachat).
+      if (!outSaving && inSaving) totaux[i].epargne += amount;
     } else if (!outSaving && inSaving) totaux[i].epargne += Math.abs(amount);
     else if (outSaving && !inSaving) totaux[i].epargne -= Math.abs(amount);
   }
@@ -190,7 +216,7 @@ export function stats(db: DB, q: StatsQuery) {
   const groupExpr = detail ? 'l.category_id' : 'COALESCE(c.parent_id, l.category_id)';
   const byCat = (kind: string) => {
     const series = new Map<number | null, CategorySerie>();
-    const sign = kind === DEPENSE_SQL ? -1 : 1;
+    const sign = kind === DEPENSE ? -1 : 1;
     for (const r of db
       .prepare(
         `SELECT ${groupExpr} AS cat, substr(l.date_budget, 1, ${keyLen}) AS m, SUM(l.montant) AS s
@@ -228,8 +254,8 @@ export function stats(db: DB, q: StatsQuery) {
   for (const r of db
     .prepare(
       `SELECT l.personne_id AS p, substr(l.date_budget, 1, ${keyLen}) AS m,
-        COALESCE(-SUM(CASE WHEN ${DEPENSE_SQL} THEN l.montant END), 0) AS d,
-        COALESCE(SUM(CASE WHEN ${REVENU_SQL} THEN l.montant END), 0) AS r
+        COALESCE(-SUM(CASE WHEN ${DEPENSE} THEN l.montant END), 0) AS d,
+        COALESCE(SUM(CASE WHEN ${REVENU} THEN l.montant END), 0) AS r
        ${base} GROUP BY p, m`,
     )
     .all(...params) as { p: number | null; m: string; d: number; r: number }[]) {
@@ -256,8 +282,8 @@ export function stats(db: DB, q: StatsQuery) {
     mois,
     totaux,
     total: { depenses: sum('depenses'), revenus: sum('revenus'), epargne: sum('epargne'), fixes },
-    depenses: byCat(DEPENSE_SQL),
-    revenus: byCat(REVENU_SQL),
+    depenses: byCat(DEPENSE),
+    revenus: byCat(REVENU),
     personnes: [...parPersonne.values()].sort((a, b) => rang(a.id) - rang(b.id)),
   };
 }
@@ -313,6 +339,8 @@ export function alimentation(db: DB, from: string, to: string, accounts?: number
  * ces virements deviennent « versé au commun » et « reçu du commun » en vue Moi. Les dépenses communes
  * sont les opérations sans personne des comptes partagés dont elle est titulaire.
  * Un compte sans titulaire renseigné n'est d'aucun côté : ses virements restent neutres.
+ * Un compte privé que la personne ne voit pas n'en fait pas partie : la frontière du périmètre (voir `horsPerimetreSql`)
+ * compte déjà ces virements en dépense ou en revenu.
  */
 export interface FrontiereMoi {
   verse: number;
@@ -345,11 +373,12 @@ export function frontiereMoi(db: DB, personneId: number, from: string, to: strin
       WHERE ${mine}.id IS NOT NULL AND ${mine}.type = 'transfert_interne' AND ${mine}.date_budget BETWEEN ? AND ?
         AND ${mine}.account_id IN (SELECT value FROM json_each(?))
         AND ${autreCompte} NOT IN (SELECT value FROM json_each(?))
+        AND acces(${autreCompte}) >= 1
         AND EXISTS (SELECT 1 FROM account_titulaire x WHERE x.account_id = ${autreCompte})`;
   };
   const ids = JSON.stringify(siens);
   const verse = db.prepare(sql('out')).pluck().get(du, au, ids, ids) as number;
   const recu = db.prepare(sql('in')).pluck().get(du, au, ids, ids) as number;
-  const depensesCommunes = partages.length ? stats(db, { from: du, to: au, accounts: partages, personnes: [null] }).total.depenses : 0;
+  const depensesCommunes = partages.length ? stats(db, { from: du, to: au, accounts: partages, perimetre: null, personnes: [null] }).total.depenses : 0;
   return { verse, recu, depensesCommunes, partages };
 }

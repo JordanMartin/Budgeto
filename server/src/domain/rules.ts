@@ -199,21 +199,23 @@ export function previewRule(db: DB, c: RuleConditions) {
 
 /**
  * Recalcule la catégorie de toutes les transactions dont la catégorie n'a pas été choisie à la main
- * (idempotent). Les transactions découpées gardent leurs parts ; leur catégorie propre est recalculée
+ * (idempotent) : règle, sinon catégorie du compte de passage reconnu dans le libellé, sinon catégorie d'import. Les transactions découpées gardent leurs parts ; leur catégorie propre est recalculée
  * mais ne sert plus aux statistiques.
  */
-export function categorize(db: DB): { rule: number; import: number; aucune: number } {
-  const counts = { rule: 0, import: 0, aucune: 0 };
+export function categorize(db: DB): { rule: number; compte: number; import: number; aucune: number } {
+  const counts = { rule: 0, compte: 0, import: 0, aucune: 0 };
   db.transaction(() => {
     const rules = listRules(db).filter((r) => r.actif);
     const txs = db
       .prepare(
-        `SELECT id, libelle_brut, montant, account_id, categorie_import_id, category_id, category_source, rule_id
+        `SELECT id, libelle_brut, montant, account_id, categorie_import_id, category_id, category_source, rule_id,
+           (SELECT a.categorie_id FROM account a WHERE a.id = contrepartie_id AND a.passage = 1) AS categorie_compte
          FROM "transaction" WHERE category_source IS NULL OR category_source <> 'manual'`,
       )
       .all() as (RuleTarget & {
       id: number;
       categorie_import_id: number | null;
+      categorie_compte: number | null;
       category_id: number | null;
       category_source: string | null;
       rule_id: number | null;
@@ -223,6 +225,7 @@ export function categorize(db: DB): { rule: number; import: number; aucune: numb
       let next: [number | null, string | null, number | null];
       const rule = rules.find((r) => ruleMatches(r.conditions, t));
       if (rule) next = [rule.actions.categoryId, 'rule', rule.id];
+      else if (t.categorie_compte != null) next = [t.categorie_compte, 'compte', null];
       else if (t.categorie_import_id != null) next = [t.categorie_import_id, 'import', null];
       else next = [null, null, null];
       counts[(next[1] ?? 'aucune') as keyof typeof counts]++;

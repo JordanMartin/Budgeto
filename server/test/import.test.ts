@@ -240,7 +240,7 @@ describe('transferts et personnes', () => {
 
   it('un virement venant d’un compte non suivi est un revenu rattaché à son titulaire', () => {
     const { db } = setup();
-    createAccount(db, { nom: 'Compte de Sam', nature: 'external', motif: 'VIR Virement depuis CCP', titulaires: ['Sam'], nonSuivi: true });
+    createAccount(db, { nom: 'Compte de Sam', nature: 'external', motif: 'VIR Virement depuis CCP', titulaires: ['Sam'], passage: true });
     commitImport(db, [{ name: 'joint.csv', content: csvBrut([{ op: '2026-11-28', lib: 'VIR Virement depuis CCP', amount: 90000, num: JOINT, compte: 'BoursoBank (joint)', solde: 0 }]) }]);
     expect(types(db)[0]).toMatchObject({ type: 'normal', p: 'Sam' });
     expect(listTransactions(db, {}).totaux.revenus).toBe(90000);

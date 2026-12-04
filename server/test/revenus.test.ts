@@ -40,7 +40,7 @@ function setup() {
   const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
   const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', titulaires: ['Alex', 'Sam'] });
   createCard(db, perso, '4810********9211', 'immediate');
-  createAccount(db, { nom: 'Compte de Sam', nature: 'external', motif: 'VIR Virement depuis CCP', titulaires: ['Sam'], nonSuivi: true });
+  createAccount(db, { nom: 'Compte de Sam', nature: 'external', motif: 'VIR Virement depuis CCP', titulaires: ['Sam'], passage: true });
   const l = lignes();
   commitImport(db, [
     { name: 'perso.csv', content: csvBrut(l.perso) },

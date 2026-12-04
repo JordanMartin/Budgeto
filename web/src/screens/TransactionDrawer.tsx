@@ -10,6 +10,7 @@ const SOURCES: Record<string, string> = {
   manual: 'choisie à la main',
   rule: 'posée par une règle',
   import: 'reprise du fichier importé',
+  compte: 'celle du compte de passage',
 };
 interface Part {
   montant: string; // saisie en euros, sans signe

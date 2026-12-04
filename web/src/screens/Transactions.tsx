@@ -268,7 +268,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [page, pages, selected]);
 
-  const totauxSeuls = (meta?.accounts ?? []).filter((x) => x.acces === 1 && !x.non_suivi).length;
+  const totauxSeuls = (meta?.accounts ?? []).filter((x) => x.acces === 1 && !x.passage).length;
   return (
     <main className="main">
       <header className="page-head">

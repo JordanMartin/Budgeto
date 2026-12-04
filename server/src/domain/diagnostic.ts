@@ -67,7 +67,7 @@ export function buildDiagnostic(db: DB, opts: DiagnosticOptions = {}) {
     type: a.type,
     groupe_360: a.groupe_360,
     titulaires: db.prepare('SELECT personne_id FROM account_titulaire WHERE account_id = ?').pluck().all(a.id),
-    non_suivi: a.non_suivi,
+    passage: a.passage,
     numero: last4(a.numero),
     iban: last4(a.iban),
     motif_libelle: a.motif_libelle,

@@ -31,7 +31,7 @@ import {
   createPersonne, deletePersonne, findPersonne, listPersonnes, personneExists, personneRefs, renamePersonne, setTitulaires, titulairesByAccount,
 } from './domain/personnes.js';
 
-const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'groupe_360', 'actif', 'icone', 'non_suivi', 'visibilite'] as const;
+const ACCOUNT_FIELDS = ['nature', 'type', 'nom', 'institution', 'numero', 'libelle_compte', 'iban', 'motif_libelle', 'groupe_360', 'actif', 'icone', 'passage', 'categorie_id', 'visibilite'] as const;
 const CARD_FIELDS = ['account_id', 'nom', 'motif_reglement', 'date_fin', 'porteur_id'] as const;
 const CATEGORY_FIELDS = ['parent_id', 'nom', 'couleur', 'icone'] as const;
 
@@ -156,7 +156,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
 
   // ---------------------------------------------------------------- Référentiels
   app.get('/api/meta', async () => ({
-    accounts: withTitulaires(db.prepare('SELECT id, nom, nature, type, groupe_360, actif, icone, non_suivi, visibilite FROM account ORDER BY nature, nom').all() as { id: number }[]),
+    accounts: withTitulaires(db.prepare('SELECT id, nom, nature, type, groupe_360, actif, icone, passage, visibilite FROM account ORDER BY nature, nom').all() as { id: number }[]),
     cards: db.prepare('SELECT id, nom, last4, account_id, date_fin, porteur_id FROM card WHERE acces(account_id) >= 1 ORDER BY date_fin IS NOT NULL, nom').all(),
     categories: db.prepare('SELECT id, parent_id, nom, couleur, icone FROM category ORDER BY nom').all(),
     /** Personnes du foyer, dans l'ordre de la configuration. */
@@ -181,19 +181,21 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   // ---------------------------------------------------------------- Comptes
   app.get('/api/accounts', async () => withTitulaires(db.prepare('SELECT * FROM account ORDER BY nature, nom').all() as { id: number }[]));
   // Titulaires : liste d'identifiants de personnes (plusieurs = compte joint, aucun = non renseigné).
-  // Compte non suivi : compte externe sans solde ni patrimoine, seulement reconnu dans les libellés de virement.
+  // Compte de passage : compte externe sans solde ni patrimoine, reconnu dans les libellés de virement ;
+  // ce qu'on y verse est une dépense (catégorie par défaut `categorie_id`).
   const accountValues = (body: Record<string, unknown>) => {
     const v = pick(body, ACCOUNT_FIELDS);
-    if ('non_suivi' in v) {
-      v.non_suivi = v.non_suivi ? 1 : 0;
-      if (v.non_suivi) v.actif = 0;
+    if ('passage' in v) v.passage = v.passage ? 1 : 0;
+    if ('categorie_id' in v && v.categorie_id != null) {
+      const c = Number(v.categorie_id);
+      v.categorie_id = Number.isInteger(c) && db.prepare('SELECT 1 FROM category WHERE id = ?').get(c) ? c : null;
     }
     return v;
   };
   app.post<{ Body: Record<string, unknown> }>('/api/accounts', async (req, reply) => {
     const v = accountValues(req.body);
     if (!v.nom || !v.nature) return reply.code(400).send({ error: 'Nom et nature obligatoires.' });
-    if (v.non_suivi && v.nature !== 'external') return reply.code(400).send({ error: 'Seul un compte externe peut être non suivi.' });
+    if (v.passage && v.nature !== 'external') return reply.code(400).send({ error: 'Seul un compte externe peut être un compte de passage.' });
     if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
     if ('visibilite' in v && !VISIBILITES.includes(v.visibilite as Visibilite)) return reply.code(400).send({ error: 'Visibilité inconnue.' });
     // Foyer « chacun ses comptes » : un nouveau compte ne partage que ses totaux, sauf choix contraire.
@@ -208,6 +210,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
         return id;
       })();
       reconcile(db);
+      categorize(db);
       return { id };
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
@@ -234,6 +237,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       return reply.code(400).send({ error: (e as Error).message });
     }
     reconcile(db);
+    categorize(db);
     return { ok: true };
   });
   // Suppression : réservée à qui voit tout le compte et gère le foyer, ou en est titulaire.
