@@ -172,7 +172,7 @@ export function groupIconKey(group: string): IconKey {
   return GROUP_ICONS[group] ?? 'wallet';
 }
 
-/** Icône d'un compte : choisie, sinon d'après son nom, sinon celle de son groupe de la vue 360. */
+/** Icône d'un compte : choisie, sinon d'après son nom, sinon celle de son rangement dans le patrimoine. */
 export function accountIconKey(ref: { id?: number | null; name?: string | null; group?: string | null; type?: string | null; titulaires?: number[] | null; icone?: string | null }): IconKey {
   const a = ref.id != null ? accounts.get(ref.id) : undefined;
   const chosen = ref.icone ?? a?.icone;

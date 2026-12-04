@@ -105,7 +105,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             title={d.montant == null ? `Aucun relevé pour ${d.compte}` : `Relevé ${de(d.compte)} daté de plus de 3 mois`}
             action={<Button size="sm" onClick={() => setReleve({ id: d.accountId, nom: d.compte })}>Saisir un relevé</Button>}
           >
-            {d.montant == null ? 'Saisissez son solde pour qu’il compte dans la vue 360.' : `Dernier relevé le ${formatDate(a.date)} : ${formatCents(d.montant)}.`}
+            {d.montant == null ? 'Saisissez son solde pour qu’il compte dans le patrimoine.' : `Dernier relevé le ${formatDate(a.date)} : ${formatCents(d.montant)}.`}
           </Alert>
         );
       case 'charge_absente':

@@ -81,7 +81,7 @@ export interface Projet {
   cloture: string | null;
 }
 
-export type ProjetStatut = 'a_l_heure' | 'en_retard' | 'atteint' | 'utilise' | 'a_reconstituer' | 'reconstitue' | 'a_venir' | 'cloture';
+export type ProjetStatut = 'a_l_heure' | 'en_retard' | 'en_cours' | 'atteint' | 'utilise' | 'a_reconstituer' | 'reconstitue' | 'a_venir' | 'cloture';
 
 export interface ProjetInput {
   nom?: string;
@@ -184,7 +184,12 @@ export function etatProjet(db: DB, p: Projet, mois: string) {
   else if (mois < p.mois_debut) statut = 'a_venir';
   else if (depense > 0) statut = 'utilise';
   else if (misDeCote >= p.montant) statut = 'atteint';
+  // Sans date visée, pas de retard possible : le projet avance à son rythme (voir `pretDans`).
+  else if (!p.mois_cible) statut = 'en_cours';
   else statut = projete >= p.montant ? 'a_l_heure' : 'en_retard';
+  // Sans date visée : nombre de mois avant d'être prêt au rythme prévu (null : prêt, utilisé, ou aucune part prévue).
+  const reste = p.montant - misDeCote;
+  const pretDans = p.type === 'projet' && !p.mois_cible && depense === 0 && reste > 0 && p.part > 0 ? Math.ceil(reste / p.part) : null;
   return {
     ...p,
     partMois,
@@ -192,7 +197,8 @@ export function etatProjet(db: DB, p: Projet, mois: string) {
     depense,
     solde,
     /** Ce qui manquerait à la date visée au rythme prévu (0 si le projet sera prêt). */
-    manque: p.type === 'projet' && depense === 0 ? Math.max(0, p.montant - projete) : 0,
+    manque: p.type === 'projet' && p.mois_cible && depense === 0 ? Math.max(0, p.montant - projete) : 0,
+    pretDans,
     statut,
     achats: achats.map((a) => ({ id: a.acces >= 2 ? a.id : null, date: a.date, montant: a.montant, libelle: a.acces >= 2 ? a.libelle : null })),
   };
@@ -464,9 +470,16 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
   const moisListe = monthsBetween(`${annee}-01`, `${annee}-12`);
   const projets = listProjets(db, personne);
   let nbEnAttente = 0;
+  // Premier mois avec des opérations dans le périmètre : avant lui, l'année n'a pas de données (et rien n'est compté).
+  const premier = (
+    db.prepare(`SELECT MIN(t.date_budget) FROM "transaction" t WHERE acces(t.account_id) >= 1${perimetreSqlDe(db, personne, 't')}`).pluck().get() as string | null
+  )?.slice(0, 7) ?? refMois;
 
   const mois = moisListe.map((m) => {
     const prevu = m > refMois;
+    /** vide : avant les premières données ; en_cours : le mois de la date de référence, réel mais partiel. */
+    const etat: 'vide' | 'reel' | 'en_cours' | 'prevu' = prevu ? 'prevu' : m < premier ? 'vide' : m === refMois ? 'en_cours' : 'reel';
+    if (etat === 'vide') return { mois: m, prevu, etat, revenus: 0, fixes: 0, courant: 0, achats: 0, commun: 0, epargne: 0, solde: 0 };
     if (prevu) {
       const b = monthBalance(db, m, ref, moi);
       const achats = projets.filter((x) => x.type === 'projet' && x.mois_cible === m && !(x.cloture && x.cloture < m)).filter((x) => etatProjet(db, x, refMois).depense === 0);
@@ -477,7 +490,7 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
         ? recurringOverview(db, m, ref, 'debit').charges.filter((c) => c.enCours && c.echeance).reduce((s, c) => s + partTheorique(c, c.montant_attendu ?? c.dernierMontant ?? 0, p), 0)
         : 0;
       const epargne = objectifEpargne(db, m, personne);
-      return { mois: m, prevu, revenus, fixes: b.depenses.charges, courant: b.depenses.enveloppes, achats: achatsTotal, commun, epargne, solde: revenus - b.depenses.total - achatsTotal - commun };
+      return { mois: m, prevu, etat, revenus, fixes: b.depenses.charges, courant: b.depenses.enveloppes, achats: achatsTotal, commun, epargne, solde: revenus - b.depenses.total - achatsTotal - commun };
     }
     const s = stats(db, { from: m, to: m, ...statsPerimetre(p) }).total;
     const charges = recurringOverview(db, m, ref, 'debit');
@@ -492,7 +505,7 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
       const f = frontiereMoi(db, p.personne, m, m);
       commun = f.verse - f.recu;
     }
-    return { mois: m, prevu, revenus: s.revenus, fixes, courant, achats, commun, epargne: s.epargne, solde: s.revenus - s.depenses - commun };
+    return { mois: m, prevu, etat, revenus: s.revenus, fixes, courant, achats, commun, epargne: s.epargne, solde: s.revenus - s.depenses - commun };
   });
 
   // Projets dans le temps : ceux qui touchent l'année.
@@ -515,11 +528,14 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
     budget: l.budget,
     mois: moisListe.map((m, i) => {
       const x = parMois[i]?.lignes.find((y) => y.categoryId === l.categoryId);
-      return { mois: m, budget: x?.budget ?? 0, depense: x?.depense ?? 0, reel: !!parMois[i] };
+      // Mois réel : écoulé et après les premières données (avant, l'enveloppe n'a rien à montrer).
+      return { mois: m, budget: x?.budget ?? 0, depense: x?.depense ?? 0, reel: !!parMois[i] && m >= premier };
     }),
   }));
 
-  const reels = mois.filter((m) => !m.prevu);
+  // Mois réels qui ont des données (le mois en cours, partiel, compris) et mois terminés.
+  const reels = mois.filter((m) => m.etat === 'reel' || m.etat === 'en_cours');
+  const termines = mois.filter((m) => m.etat === 'reel');
   const sum = (k: 'revenus' | 'fixes' | 'courant' | 'achats' | 'commun' | 'epargne' | 'solde', liste = mois) => liste.reduce((s, m) => s + m[k], 0);
   return {
     annee,
@@ -532,11 +548,11 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
       achats: sum('achats'),
       commun: sum('commun'),
       solde: sum('solde'),
-      /** Épargne réelle des mois passés, face à l'objectif de ces mêmes mois. */
+      /** Épargne réelle des mois écoulés qui ont des données (mois en cours compris), face à l'objectif de ces mêmes mois. */
       epargne: sum('epargne', reels),
       objectifEpargne: reels.reduce((s, m) => s + objectifEpargne(db, m.mois, personne), 0),
-      /** Objectif d'épargne sur toute l'année. */
-      objectifEpargneAnnee: moisListe.reduce((s, m) => s + objectifEpargne(db, m, personne), 0),
+      /** Objectif d'épargne sur les mois de l'année qui ont (ou auront) des données. */
+      objectifEpargneAnnee: mois.filter((m) => m.etat !== 'vide').reduce((s, m) => s + objectifEpargne(db, m.mois, personne), 0),
       nbAchats: (
         db
           .prepare(
@@ -545,7 +561,10 @@ export function pilotageAnnee(db: DB, annee: number, ref = today(), moi?: number
           .pluck()
           .get(`${annee}-01-01`, `${annee}-12-31`) as number
       ) + nbEnAttente,
+      /** Mois réels avec des données (mois en cours compris), mois terminés, et premier mois avec des données. */
       moisReels: reels.length,
+      moisTermines: termines.length,
+      premierMois: premier,
     },
     projets: timeline,
     enveloppes,

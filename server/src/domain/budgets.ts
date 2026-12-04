@@ -14,8 +14,10 @@ import { addMonths, DEPENSE_SQL, monthEnd } from './stats.js';
  *
  * Un achat ponctuel payé par un projet ou par l'épargne ne compte pas non plus (voir pilotage.ts).
  *
- * Portée : les enveloppes du foyer (personne 0) comptent toutes les dépenses visibles ; celles d'une personne
- * (vue Moi) ne comptent que les dépenses de son périmètre (ses comptes, voir perimetre.ts). Chaque vue a ses propres enveloppes.
+ * Portée : les enveloppes du foyer (personne 0) comptent les dépenses des comptes que tout le foyer voit (visibilité
+ * « tout » ou « totaux ») : un achat sur un compte privé ne consomme pas d'enveloppe du foyer, et chaque membre voit
+ * donc les mêmes enveloppes. Celles d'une personne (vue Moi) ne comptent que les dépenses de son périmètre (ses
+ * comptes, privés compris, voir perimetre.ts). Chaque vue a ses propres enveloppes.
  */
 
 /** Exclut les lignes dont l'opération est rattachée à une charge fixe active (alias de ligne_budget : l). */
@@ -52,8 +54,11 @@ export function activeBudgets(db: DB, mois: string, personne = 0) {
     .all(personne, mois) as { category_id: number; montant: number; mois_debut: string }[];
 }
 
-/** Filtre sur le périmètre d'une ligne de budget (alias l) : aucun pour le foyer, celui de la vue Moi sinon. */
-const personneDe = (db: DB, personne: number) => perimetreSqlDe(db, personne, 'l');
+/** Exclut les lignes des comptes privés (alias l) : ils ne comptent pas dans les enveloppes du foyer. */
+export const HORS_PRIVES_SQL = `l.account_id NOT IN (SELECT id FROM account WHERE visibilite = 'prive')`;
+
+/** Filtre sur le périmètre d'une ligne de budget (alias l) : comptes non privés pour le foyer, celui de la vue Moi sinon. */
+const personneDe = (db: DB, personne: number) => (personne ? perimetreSqlDe(db, personne, 'l') : ` AND ${HORS_PRIVES_SQL}`);
 
 /** Dépense d'une catégorie (et de ses sous-catégories) entre deux mois inclus. */
 function spentStmt(db: DB, personne: number) {

@@ -40,6 +40,8 @@ export interface Moi {
   vue: 'moi' | 'foyer';
   /** Personnes sans connexion, quand l'utilisateur n'a pas encore choisi la sienne. */
   libres: { id: number; nom: string }[];
+  /** Comptes dont la personne est seule titulaire : le périmètre de la vue Moi (vide : foyer « tout en commun »). */
+  comptes?: number[];
 }
 
 export interface Meta {
@@ -47,7 +49,7 @@ export interface Meta {
     id: number; nom: string; nature: 'imported' | 'external'; type: string; groupe_360: string; actif: number; icone: string | null;
     /** Titulaires (identifiants de personnes) : plusieurs = compte joint. */
     titulaires: number[];
-    /** Compte non suivi : compte d'un proche, reconnu seulement dans les libellés de virement. */
+    /** Compte de passage : compte externe sans relevé (prêt, compte d'un proche), reconnu dans les libellés de virement. */
     passage: number;
     /** Ce que voient les membres non titulaires : tout, totaux ou prive. */
     visibilite: 'tout' | 'totaux' | 'prive';

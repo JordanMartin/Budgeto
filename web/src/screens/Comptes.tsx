@@ -95,7 +95,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
     await api(`/api/placements/${id}/positions`, { method: 'DELETE' });
     savedPositions(null);
   };
-  const modifier = (id: number): RowMenuItem => ({ label: 'Modifier le compte', icon: 'pencil', hint: 'Nom, type, propriétaire, groupe de la vue 360', onClick: () => edit(id) });
+  const modifier = (id: number): RowMenuItem => ({ label: 'Modifier le compte', icon: 'pencil', hint: 'Nom, type, propriétaire, rangement dans le patrimoine', onClick: () => edit(id) });
   const menuOf = (c: (typeof groups)[number]['comptes'][number]): RowMenuItem[] =>
     c.positions != null
       ? [
@@ -226,7 +226,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
                   title={`${coursAnciens} actif${coursAnciens > 1 ? 's' : ''} sans cours récent`}
                   action={<Button size="sm" onClick={() => setVue({ kind: 'cours' })}>Mettre à jour les cours</Button>}
                 >
-                  Un cours de plus de 31 jours, ou absent, fausse la vue 360. Un actif sans cours compte pour 0 €.
+                  Un cours de plus de 31 jours, ou absent, fausse le patrimoine. Un actif sans cours compte pour 0 €.
                 </Alert>
               ) : null}
               {stale.filter((c) => c.positions == null).map((c) => (
@@ -236,7 +236,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
                   title={`Relevé ${c.nom.match(/^[AEIOUÉ]/i) ? 'de l’' : 'du '}${c.nom} daté de plus de 3 mois`}
                   action={<Button size="sm" onClick={() => setReleve(c.id)}>Saisir un relevé</Button>}
                 >
-                  {c.date ? `Dernier relevé le ${formatDate(c.date)}. ` : 'Aucun relevé saisi. '}Saisissez le solde actuel pour garder la vue 360 juste.
+                  {c.date ? `Dernier relevé le ${formatDate(c.date)}. ` : 'Aucun relevé saisi. '}Saisissez le solde actuel pour garder le patrimoine juste.
                 </Alert>
               ))}
             </div>

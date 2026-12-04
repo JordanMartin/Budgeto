@@ -46,7 +46,7 @@ export const NEW_EXTERNAL: Partial<Account> = { nature: 'external', type: 'pea',
 
 /**
  * Bas de l'écran Comptes : les cartes (porteur, mode de débit historisé, date de fin) et les comptes masqués
- * de la vue 360. Les comptes eux-mêmes se modifient depuis leur ligne, en haut de l'écran.
+ * du patrimoine. Les comptes eux-mêmes se modifient depuis leur ligne, en haut de l'écran.
  */
 export function ComptesReglages({ accounts, meta, onEditAccount, onChange, version }: { accounts: Account[]; meta: Meta | null; onEditAccount: (a: Partial<Account>) => void; onChange: () => void; version: number }) {
   const cards = useApi<Card[]>(`/api/cards?v=${version}`);
@@ -87,7 +87,7 @@ export function ComptesReglages({ accounts, meta, onEditAccount, onChange, versi
       </Panel>
 
       {hidden.length ? (
-        <Panel title="Comptes masqués" subtitle="Absents de la vue 360. Les transactions des comptes importés restent comptées." flush>
+        <Panel title="Comptes masqués" subtitle="Absents du patrimoine. Les transactions des comptes importés restent comptées." flush>
           <SimpleTable
             head={['Compte', 'Type', 'Titulaires', '']}
             empty=""
@@ -183,7 +183,7 @@ export function AccountDialog({
           {passage ? null : (
             <>
               <SelectField label="Type" value={a.type ?? 'courant'} onChange={(e) => set('type', e.target.value)} options={external ? TYPES.filter((t) => t.value !== 'courant') : TYPES.slice(0, 2)} />
-              <SelectField label="Groupe de la vue 360" value={a.groupe_360 ?? 'courant'} onChange={(e) => set('groupe_360', e.target.value)} options={GROUPS} />
+              <SelectField label="Rangement dans le patrimoine" hint="Disponible, épargne ou placements : regroupe les soldes sur l’écran Comptes et dans le patrimoine." value={a.groupe_360 ?? 'courant'} onChange={(e) => set('groupe_360', e.target.value)} options={GROUPS} />
             </>
           )}
           {external ? <Field label="Établissement" value={a.institution ?? ''} onChange={(e) => set('institution', e.target.value)} hint={passage ? 'Facultatif' : undefined} /> : null}
@@ -277,7 +277,7 @@ export function AccountDialog({
         {!isNew && !passage ? (
           <label className="row">
             <input type="checkbox" checked={(a.actif ?? 1) === 1} onChange={(e) => set('actif', e.target.checked ? 1 : 0)} />
-            Afficher dans la vue 360
+            Compter dans le patrimoine
           </label>
         ) : null}
         {error ? <Alert tone="danger" title="Compte non enregistré">{error}</Alert> : null}

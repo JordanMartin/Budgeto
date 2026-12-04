@@ -107,7 +107,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); width:
 .dialog > .bd-panel { border: 0; }
 .dialog-scrim { position: fixed; inset: 0; background: rgba(15, 17, 21, 0.36); z-index: 50; }
 
-/* Répartition de la vue 360 */
+/* Répartition du patrimoine */
 .split-bar { display: flex; height: 12px; border-radius: 4px; overflow: hidden; gap: 2px; background: var(--surface-sunken); }
 .legend { display: flex; flex-wrap: wrap; gap: var(--space-5); font-size: 13px; line-height: 16px; color: var(--ink-muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -912,6 +912,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .flux-name.is-src { font-weight: 400; }
 .flux-sub { font-size: 12px; fill: var(--ink-muted); }
 .flux-sub.is-attendu { fill: var(--credit); }
+.flux-lead { stroke: var(--ink-muted); stroke-width: 1; fill: none; opacity: 0.6; }
 .flux text { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 
 .pots { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-5); }
@@ -1034,3 +1035,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .rav-legend.is-inline li span { flex: none; }
 .todo-list li.todo-sub { display: block; padding: 0 0 var(--space-2); border-top: 0; }
 .todo-list li.todo-sub .dash-list { padding: 0; }
+/* Vue Année : mois sans données (avant le premier import) et mois en cours. */
+.cols-vide-zone { fill: none; stroke: var(--line); stroke-dasharray: 3 4; }
+.cols-vide .cols-tick { opacity: 0.55; }
+.cols-tick.is-en-cours { font-weight: 600; fill: var(--ink); }
