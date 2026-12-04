@@ -1110,7 +1110,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .tri-filtres .bd-input { width: auto; }
 .tri-q { flex: 1 1 220px; min-width: 180px; }
 .tri-montant { display: inline-flex; align-items: center; gap: 6px; }
-.tri-montant .bd-input { width: 96px; }
+.tri-montant .bd-input { width: 128px; }
 .tri-restreindre { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
 .tri-restreindre input { margin-top: 3px; }
 .tri-actions { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
@@ -1125,7 +1125,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .tri-edit:hover, .tri-edit:focus-visible { color: var(--ink); }
 .tri-ex { display: block; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tri-minmax { white-space: nowrap; }
-.tri-table .catpick-trigger { min-width: 220px; }
+.tri-table .catpick-trigger { min-width: 190px; max-width: 280px; }
 .tri-sugg { color: var(--brand); }
 .tri-boutons { white-space: nowrap; }
 .tri-boutons .bd-btn + .bd-btn { margin-left: 4px; }
