@@ -9,18 +9,21 @@ import {
   HandCoins, HeartPulse, House, Landmark, Laptop, Lightbulb, type LucideIcon, Music, PawPrint, Pill, Plane, Receipt, Repeat, Scissors, Shirt, ShieldCheck, ShoppingBag,
   ShoppingCart, Smartphone, Sparkles, Stethoscope, TrainFront, TrendingUp, UtensilsCrossed, Wifi, Wrench, Zap, PiggyBank, Tag, Wallet, Hammer, Sofa, Droplets,
   Flame, Bike, CandlestickChart, CircleParking, Ticket, Palette, Beer, Pizza, Croissant, Apple, Glasses, Smile, Users, Building2, FileText, Percent, Gem, Trees, Tent, Package,
+  KeyRound, Building, SprayCan, Soup, CarTaxiFront, Tv, Cloud, Hospital, ShieldPlus, Lamp, Dices, BedDouble, HandHeart, Gavel, Undo2, Store, Sunset, HeartHandshake, BadgeEuro,
+  BriefcaseBusiness, Printer, Megaphone, Scale, Luggage, Truck,
 } from 'lucide-react';
 import type { Meta } from './api';
 
 export const ICON_SET = {
-  house: House, sofa: Sofa, hammer: Hammer, wrench: Wrench, lightbulb: Lightbulb, zap: Zap, flame: Flame, droplets: Droplets, wifi: Wifi, smartphone: Smartphone,
-  cart: ShoppingCart, apple: Apple, croissant: Croissant, utensils: UtensilsCrossed, pizza: Pizza, coffee: Coffee, beer: Beer,
-  car: Car, fuel: Fuel, train: TrainFront, bus: Bus, bike: Bike, parking: CircleParking, plane: Plane,
-  bag: ShoppingBag, shirt: Shirt, laptop: Laptop, gift: Gift, gem: Gem, package: Package, scissors: Scissors, sparkles: Sparkles,
-  health: HeartPulse, stethoscope: Stethoscope, pill: Pill, glasses: Glasses, smile: Smile, dumbbell: Dumbbell,
-  gamepad: Gamepad2, film: Clapperboard, music: Music, ticket: Ticket, palette: Palette, book: BookOpen, tent: Tent, trees: Trees,
-  baby: Baby, school: GraduationCap, paw: PawPrint, users: Users,
-  repeat: Repeat, receipt: Receipt, file: FileText, shield: ShieldCheck, landmark: Landmark, building: Building2, percent: Percent,
+  house: House, key: KeyRound, immeuble: Building, sofa: Sofa, lamp: Lamp, hammer: Hammer, wrench: Wrench, spray: SprayCan, lightbulb: Lightbulb, zap: Zap, flame: Flame, droplets: Droplets, wifi: Wifi, smartphone: Smartphone, tv: Tv, cloud: Cloud,
+  cart: ShoppingCart, apple: Apple, croissant: Croissant, soup: Soup, utensils: UtensilsCrossed, pizza: Pizza, coffee: Coffee, beer: Beer,
+  car: Car, fuel: Fuel, train: TrainFront, bus: Bus, taxi: CarTaxiFront, bike: Bike, parking: CircleParking, plane: Plane, bed: BedDouble, luggage: Luggage,
+  bag: ShoppingBag, shirt: Shirt, laptop: Laptop, gift: Gift, gem: Gem, package: Package, scissors: Scissors, sparkles: Sparkles, store: Store, undo: Undo2,
+  health: HeartPulse, stethoscope: Stethoscope, pill: Pill, glasses: Glasses, smile: Smile, hospital: Hospital, 'shield-plus': ShieldPlus, dumbbell: Dumbbell,
+  gamepad: Gamepad2, dices: Dices, film: Clapperboard, music: Music, ticket: Ticket, palette: Palette, book: BookOpen, tent: Tent, trees: Trees,
+  baby: Baby, school: GraduationCap, paw: PawPrint, users: Users, 'hand-heart': HandHeart, handshake: HeartHandshake, sunset: Sunset,
+  repeat: Repeat, receipt: Receipt, file: FileText, shield: ShieldCheck, landmark: Landmark, building: Building2, percent: Percent, gavel: Gavel, euro: BadgeEuro,
+  'briefcase-pro': BriefcaseBusiness, printer: Printer, megaphone: Megaphone, scale: Scale, truck: Truck,
   banknote: Banknote, briefcase: Briefcase, coins: HandCoins, piggy: PiggyBank, trending: TrendingUp, candlestick: CandlestickChart, transfer: ArrowLeftRight, card: CreditCard, wallet: Wallet,
   tag: Tag, none: CircleDashed,
 } satisfies Record<string, LucideIcon>;
@@ -29,14 +32,15 @@ const isKey = (k: unknown): k is IconKey => typeof k === 'string' && k in ICON_S
 
 /** Groupes du sélecteur d'icônes. */
 export const ICON_GROUPS: { label: string; icons: IconKey[] }[] = [
-  { label: 'Maison', icons: ['house', 'sofa', 'hammer', 'wrench', 'lightbulb', 'zap', 'flame', 'droplets', 'wifi', 'smartphone'] },
-  { label: 'Alimentation', icons: ['cart', 'apple', 'croissant', 'utensils', 'pizza', 'coffee', 'beer'] },
-  { label: 'Transports', icons: ['car', 'fuel', 'train', 'bus', 'bike', 'parking', 'plane'] },
-  { label: 'Achats', icons: ['bag', 'shirt', 'laptop', 'gift', 'gem', 'package', 'scissors', 'sparkles'] },
-  { label: 'Santé', icons: ['health', 'stethoscope', 'pill', 'glasses', 'smile', 'dumbbell'] },
-  { label: 'Loisirs', icons: ['gamepad', 'film', 'music', 'ticket', 'palette', 'book', 'tent', 'trees'] },
-  { label: 'Famille', icons: ['baby', 'school', 'paw', 'users'] },
-  { label: 'Finances', icons: ['repeat', 'receipt', 'file', 'shield', 'landmark', 'building', 'percent', 'banknote', 'briefcase', 'coins', 'piggy', 'trending', 'candlestick', 'transfer', 'card', 'wallet', 'tag'] },
+  { label: 'Maison', icons: ['house', 'key', 'immeuble', 'sofa', 'lamp', 'hammer', 'wrench', 'spray', 'lightbulb', 'zap', 'flame', 'droplets', 'wifi', 'smartphone', 'tv', 'cloud'] },
+  { label: 'Alimentation', icons: ['cart', 'apple', 'croissant', 'soup', 'utensils', 'pizza', 'coffee', 'beer'] },
+  { label: 'Transports', icons: ['car', 'fuel', 'train', 'bus', 'taxi', 'bike', 'parking', 'plane', 'bed', 'luggage'] },
+  { label: 'Achats', icons: ['bag', 'shirt', 'laptop', 'gift', 'gem', 'package', 'scissors', 'sparkles', 'store', 'undo'] },
+  { label: 'Santé', icons: ['health', 'stethoscope', 'pill', 'glasses', 'smile', 'hospital', 'shield-plus', 'dumbbell'] },
+  { label: 'Loisirs', icons: ['gamepad', 'dices', 'film', 'music', 'ticket', 'palette', 'book', 'tent', 'trees'] },
+  { label: 'Famille', icons: ['baby', 'school', 'paw', 'users', 'hand-heart', 'handshake', 'sunset'] },
+  { label: 'Pro', icons: ['briefcase-pro', 'printer', 'megaphone', 'scale', 'truck'] },
+  { label: 'Finances', icons: ['repeat', 'receipt', 'file', 'shield', 'landmark', 'building', 'percent', 'gavel', 'euro', 'banknote', 'briefcase', 'coins', 'piggy', 'trending', 'candlestick', 'transfer', 'card', 'wallet', 'tag'] },
 ];
 
 /** Mots-clés génériques (français) → icône proposée par défaut ; l'utilisateur peut toujours changer. */
@@ -223,5 +227,8 @@ export const ICON_LABELS: Partial<Record<IconKey, string>> = {
   gamepad: 'jeux', film: 'cinéma, streaming', music: 'musique', ticket: 'sorties', palette: 'loisirs créatifs', book: 'livres', tent: 'camping', trees: 'nature',
   baby: 'enfants', school: 'études', paw: 'animaux', users: 'famille, commun',
   repeat: 'abonnement', receipt: 'facture', file: 'document', shield: 'assurance', landmark: 'impôts, banque', building: 'immobilier', percent: 'frais, intérêts',
+  key: 'loyer, clé', immeuble: 'immeuble, bureaux', lamp: 'déco', spray: 'ménage', tv: 'télévision, streaming', cloud: 'logiciels, cloud', soup: 'cantine', taxi: 'taxi', bed: 'hôtel', luggage: 'déplacement',
+  store: 'boutique, vente', undo: 'retour, avoir', hospital: 'hôpital', 'shield-plus': 'mutuelle', dices: 'jeux, paris', 'hand-heart': 'dons', handshake: 'pension', sunset: 'retraite',
+  'briefcase-pro': 'activité pro', printer: 'fournitures', megaphone: 'marketing', scale: 'juridique', truck: 'livraison, logistique', gavel: 'amendes', euro: 'revenus',
   banknote: 'espèces', briefcase: 'salaire', coins: 'dons, cotisations', piggy: 'épargne', trending: 'placements', candlestick: 'bourse', transfer: 'virement', card: 'carte', wallet: 'compte', tag: 'étiquette', none: 'aucune',
 };

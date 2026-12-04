@@ -9,7 +9,7 @@ import { foyerOf } from '../personnes';
 const SOURCES: Record<string, string> = {
   manual: 'choisie à la main',
   rule: 'posée par une règle',
-  import: 'reprise du fichier importé',
+  import: 'reprise de la banque',
   compte: 'celle du compte de passage',
 };
 interface Part {
@@ -219,6 +219,12 @@ export function TransactionDrawer({
                 onChange={setCategory}
                 hint={tx.category_source ? `Actuellement ${SOURCES[tx.category_source]}.` : undefined}
               />
+              {tx.categorie_code ? (
+                <p className="corr-note">
+                  Catégorie de la banque : <span className="raw raw-ink">{tx.categorie_code}</span> ·{' '}
+                  <a href="#/categories?voir=correspondances" className="link-btn">Modifier la correspondance</a>
+                </p>
+              ) : null}
               {categoryChanged && category ? (
                 <div className="rule-box">
                   <label className="row">

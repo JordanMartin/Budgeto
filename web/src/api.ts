@@ -90,6 +90,9 @@ export interface Tx {
   categorie_parent_couleur: string | null;
   /** Catégorie proposée par le fichier importé, traduite en catégorie de l'application. */
   categorie_import_id: number | null;
+  /** Catégorie donnée par la banque (code brut) et sa source, traduites par les correspondances d'import. */
+  categorie_code?: string | null;
+  categorie_source?: string | null;
   type: 'normal' | 'transfert_interne' | 'reglement_carte';
   sous_type: string | null;
   /** Personne de l'opération (porteur de la carte, titulaire…), null = partagée. */

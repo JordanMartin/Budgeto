@@ -217,10 +217,12 @@ function suggestion(ctx: Contexte, source: string, code: string): number | null 
     const id = ctx.cles.get(cle) ?? ctx.cles.get(cle.split('.')[0]);
     if (id != null) return id;
   }
-  const mots = new Set(norm(code).split(' ').filter((w) => w.length >= 4));
+  // Mots vagues (divers, autres…) : pas de rapprochement sur eux.
+  const VAGUES = new Set(['divers', 'diverses', 'autre', 'autres', 'general', 'generale', 'quotidienne', 'courant', 'courante']);
+  const mots = new Set(norm(code).split(' ').filter((w) => w.length >= 4 && !VAGUES.has(w)));
   let best: { id: number; score: number } | null = null;
   for (const c of ctx.cats) {
-    const score = c.n.split(' ').filter((w) => w.length >= 4 && [...mots].some((m) => m.startsWith(w.slice(0, 5)) || w.startsWith(m.slice(0, 5)))).length;
+    const score = c.n.split(' ').filter((w) => w.length >= 4 && !VAGUES.has(w) && [...mots].some((m) => m.startsWith(w.slice(0, 5)) || w.startsWith(m.slice(0, 5)))).length;
     // À score égal, une sous-catégorie (plus précise) l'emporte.
     if (score && (!best || score > best.score || (score === best.score && c.parent_id != null))) best = { id: c.id, score };
   }

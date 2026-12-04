@@ -76,7 +76,7 @@ describe('correspondances des catégories d’import', () => {
     expect(first).toMatchObject({ code: 'Divers › Autres', etat: 'a_associer', operations: 2, choisie: false });
     expect(rest.find((l) => l.code === 'Loisirs › Restaurants')).toMatchObject({ etat: 'defaut', categoryId: cle('loisirs.restaurants') });
     expect(rest.find((l) => l.code === 'Épargne › Livrets')).toMatchObject({ etat: 'ignoree' });
-    void first.suggestion;
+    expect(first.suggestion).toBeNull();
   });
 
   it('applique un choix aux opérations déjà importées, puis le rétablit', () => {
