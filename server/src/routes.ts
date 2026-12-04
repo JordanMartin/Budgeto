@@ -27,6 +27,7 @@ import {
 import { dashboard } from './domain/dashboard.js';
 import { acces, VISIBILITES, voitOperation, type Visibilite } from './acces.js';
 import { categorisationOverview } from './domain/categorisation.js';
+import { CategoryError, categoryUsage, deleteCategory, mergeCategory } from './domain/categories.js';
 import {
   createPersonne, deletePersonne, findPersonne, listPersonnes, personneExists, personneRefs, renamePersonne, setTitulaires, titulairesByAccount,
 } from './domain/personnes.js';
@@ -387,6 +388,20 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (invalidIcone(v)) return reply.code(400).send(ICONE_ERROR);
     update(db, 'category', Number(req.params.id), v);
     return { ok: true };
+  });
+  // Suppression et fusion : touchent les opérations de tout le foyer, réservées aux membres qui le gèrent.
+  app.get<{ Params: { id: string } }>('/api/categories/:id/usage', async (req) => categoryUsage(db, Number(req.params.id)));
+  app.delete<{ Params: { id: string }; Querystring: { vers?: string } }>('/api/categories/:id', async (req, reply) => {
+    if (!req.utilisateur?.gestion) return reply.code(403).send({ error: 'Seuls les membres qui gèrent le foyer peuvent supprimer ou fusionner une catégorie.' });
+    try {
+      const vers = Number(req.query.vers);
+      if (req.query.vers) mergeCategory(db, Number(req.params.id), vers);
+      else deleteCategory(db, Number(req.params.id));
+    } catch (e) {
+      if (e instanceof CategoryError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+    return { ok: true, ...categorize(db) };
   });
 
   // ---------------------------------------------------------------- Personnes du foyer
