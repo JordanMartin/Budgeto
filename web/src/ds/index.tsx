@@ -259,6 +259,8 @@ export interface TransactionRow {
   flagged?: boolean;
   /** Transfert compté comme revenu ou dépense : son autre côté sort du périmètre regardé (affiché comme une opération). */
   counted?: boolean;
+  /** Autre compte (colonne « Autre compte ») : nom, ou masqué (compte non partagé) ; absent = opération avec l'extérieur. */
+  other?: { name: string | null; hidden?: boolean } | null;
 }
 const TYPE_AVATAR: Partial<Record<TxType, LucideIcon>> = { transfert_interne: ArrowLeftRight, reglement_carte: CreditCard };
 function TxAvatar({ row }: { row: TransactionRow }) {
@@ -268,7 +270,7 @@ function TxAvatar({ row }: { row: TransactionRow }) {
 }
 const NEUTRAL_TYPES: Partial<Record<TxType, 1>> = { transfert_interne: 1, reglement_carte: 1 };
 
-export type TxColumn = 'date' | 'libelle' | 'brut' | 'categorie' | 'personne' | 'compte' | 'carte' | 'montant';
+export type TxColumn = 'date' | 'libelle' | 'brut' | 'categorie' | 'personne' | 'compte' | 'autre' | 'carte' | 'montant';
 export const TX_COLUMNS: { key: TxColumn; label: string; required?: boolean; sortable?: boolean }[] = [
   { key: 'date', label: 'Date', sortable: true },
   { key: 'libelle', label: 'Libellé', required: true, sortable: true },
@@ -276,10 +278,11 @@ export const TX_COLUMNS: { key: TxColumn; label: string; required?: boolean; sor
   { key: 'categorie', label: 'Catégorie', sortable: true },
   { key: 'personne', label: 'Personne' },
   { key: 'compte', label: 'Compte', sortable: true },
+  { key: 'autre', label: 'Autre compte' },
   { key: 'carte', label: 'Carte' },
   { key: 'montant', label: 'Montant', required: true, sortable: true },
 ];
-export const DEFAULT_TX_COLUMNS: TxColumn[] = ['date', 'libelle', 'brut', 'categorie', 'personne', 'compte', 'montant'];
+export const DEFAULT_TX_COLUMNS: TxColumn[] = ['date', 'libelle', 'brut', 'categorie', 'personne', 'compte', 'autre', 'montant'];
 export type TxSortKey = 'date' | 'libelle' | 'categorie' | 'compte' | 'montant';
 
 export interface TransactionTableProps {
@@ -371,6 +374,21 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
                 </td>
               ),
               personne: <td key="personne"><PersonTag name={r.person} index={r.personIndex} /></td>,
+              autre: (
+                <td key="autre" className="tx-other">
+                  {r.other?.name ? (
+                    <span className="tx-other-name" title={r.cents < 0 ? `Vers ${r.other.name}` : `Depuis ${r.other.name}`}>
+                      <span className="tx-other-dir" aria-hidden="true">{r.cents < 0 ? '→' : '←'}</span>
+                      <span className="bd-sr">{r.cents < 0 ? 'Vers ' : 'Depuis '}</span>
+                      {r.other.name}
+                    </span>
+                  ) : r.other?.hidden ? (
+                    <span className="bd-tx-sub">Compte non partagé</span>
+                  ) : (
+                    <span className="bd-tx-sub">—</span>
+                  )}
+                </td>
+              ),
               carte: <td key="carte">{r.card ? r.card.replace(/^Carte (?=…)/, '') : <span className="bd-tx-sub">—</span>}</td>,
               montant: (
                 <td key="montant" className="bd-num">

@@ -113,4 +113,14 @@ export interface Tx {
   recurring_id: number | null;
   recurring_manuel: number;
   charge_nom: string | null;
+  /** Autre compte de l'opération (l'autre côté d'un virement, un compte externe), null si aucun ou masqué. */
+  contrepartie_id: number | null;
+  contrepartie_nom: string | null;
+  contrepartie_nature: 'imported' | 'external' | null;
+  contrepartie_passage: number | null;
+  contrepartie_groupe: string | null;
+  /** 1 quand l'autre compte est un compte que l'utilisateur ne voit pas (compte privé d'un autre membre). */
+  contrepartie_masquee: number;
+  /** Autre compte choisi à la main : null = automatique, 0 = aucun, -1 = compte non visible. */
+  contrepartie_manuelle: number | null;
 }
