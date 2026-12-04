@@ -14,8 +14,14 @@ import { euros, Flux, moisCourt, POTS, useWidth, type ProjetStatut } from './Pil
 export interface PilotageAnnee {
   annee: number;
   part: boolean;
-  mois: { mois: string; prevu: boolean; revenus: number; fixes: number; courant: number; achats: number; net: number }[];
-  total: { revenus: number; fixes: number; courant: number; achats: number; net: number; objectifEpargne: number; nbAchats: number; moisReels: number };
+  /** epargne : virements réels vers l'épargne (objectif pour les mois prévus) ; commun : versé au commun (vue Moi) ; solde : revenus − dépenses − commun. */
+  mois: { mois: string; prevu: boolean; revenus: number; fixes: number; courant: number; achats: number; commun: number; epargne: number; solde: number }[];
+  total: {
+    revenus: number; fixes: number; courant: number; achats: number; commun: number; solde: number;
+    /** Épargne réelle des mois écoulés, face à l'objectif de ces mois. */
+    epargne: number; objectifEpargne: number; objectifEpargneAnnee: number;
+    nbAchats: number; moisReels: number;
+  };
   projets: {
     id: number; nom: string; icone: string | null; type: 'projet' | 'etalement'; montant: number; mois_debut: string; mois_cible: string | null;
     statut: ProjetStatut; misDeCote: number; solde: number; achats: { date: string; montant: number }[];
@@ -32,7 +38,9 @@ export function BudgetAnnee({ annee }: { annee: number }) {
   if (!d) return <p className="caption">Chargement…</p>;
   const t = d.total;
   const prevus = d.mois.filter((m) => m.prevu);
-  const pctObjectif = t.objectifEpargne ? Math.round((t.net / t.objectifEpargne) * 100) : null;
+  const pctObjectif = t.objectifEpargne ? Math.round((t.epargne / t.objectifEpargne) * 100) : null;
+  // Épargne de l'année : réelle pour les mois écoulés, l'objectif pour les mois à venir.
+  const epargneAnnee = Math.max(0, d.mois.reduce((s, m) => s + m.epargne, 0));
   return (
     <>
       <div className="stats">
@@ -40,14 +48,20 @@ export function BudgetAnnee({ annee }: { annee: number }) {
         <Stat label="Dépenses courantes" icon="spend" value={<span className="bd-amount bd-amount-lg">{euros(t.fixes + t.courant)}</span>} hint={`${euros(t.fixes)} de charges fixes`} />
         <Stat label="Achats ponctuels" icon="layers" value={<span className="bd-amount bd-amount-lg">{euros(t.achats)}</span>} hint={t.nbAchats ? `${t.nbAchats} ${t.nbAchats > 1 ? 'achats cette année' : 'achat cette année'}` : 'aucun achat cette année'} />
         <Stat
-          label="Mis de côté"
+          label="Épargne"
           icon="budget"
-          value={<span className={'bd-amount bd-amount-lg' + (t.net < 0 ? ' is-neg' : ' is-brand')}>{euros(t.net)}</span>}
-          hint={t.objectifEpargne ? `objectif ${euros(t.objectifEpargne)} · ${pctObjectif} %` : 'épargne et projets'}
+          value={<span className="bd-amount bd-amount-lg is-brand">{euros(t.epargne)}</span>}
+          hint={t.objectifEpargne ? `sur ${euros(t.objectifEpargne)} visés · ${pctObjectif} %` : 'virements vers livrets et placements'}
+        />
+        <Stat
+          label="Solde de l’année"
+          icon="scale"
+          value={<span className={'bd-amount bd-amount-lg' + (t.solde < 0 ? ' is-neg' : '')}>{euros(t.solde)}</span>}
+          hint={d.part ? 'revenus − dépenses − versé au commun' : 'revenus − dépenses, épargne comprise'}
         />
       </div>
 
-      <Panel title="Mois par mois" icon="chart" subtitle="Barres : ce qui sort · trait vert : revenus · pastille : mis de côté (épargne et projets)" actions={<Legende />}>
+      <Panel title="Mois par mois" icon="chart" subtitle={`Barres : ce qui sort · trait vert : revenus · pastille : solde du mois (revenus − dépenses${d.part ? ' − versé au commun' : ''})`} actions={<Legende commun={d.part} />}>
         <Colonnes mois={d.mois} />
       </Panel>
 
@@ -64,9 +78,11 @@ export function BudgetAnnee({ annee }: { annee: number }) {
               sources={[{ nom: 'Revenus', montant: t.revenus }]}
               pots={[
                 { nom: POTS.charges.label, montant: t.fixes, color: POTS.charges.color },
+                ...(d.part ? [{ nom: POTS.commun.label, montant: t.commun, color: POTS.commun.color }] : []),
                 { nom: 'Courant', montant: t.courant, color: POTS.enveloppes.color },
                 { nom: 'Achats ponctuels', montant: t.achats, color: POTS.projets.color },
-                { nom: 'Mis de côté', montant: Math.max(0, t.net), color: POTS.epargne.color },
+                { nom: POTS.epargne.label, montant: epargneAnnee, color: POTS.epargne.color },
+                { nom: 'Solde restant', montant: Math.max(0, t.solde - epargneAnnee), color: POTS.libre.color },
               ]}
             />
           ) : (
@@ -80,12 +96,17 @@ export function BudgetAnnee({ annee }: { annee: number }) {
   );
 }
 
-function Legende() {
+function Legende({ commun }: { commun: boolean }) {
   return (
     <span className="legend">
       <span>
         <i className="swatch-sq" style={{ background: POTS.charges.color }} /> Charges fixes
       </span>
+      {commun ? (
+        <span>
+          <i className="swatch-sq" style={{ background: POTS.commun.color }} /> Versé au commun
+        </span>
+      ) : null}
       <span>
         <i className="swatch-sq" style={{ background: POTS.enveloppes.color }} /> Courant
       </span>
@@ -102,7 +123,7 @@ function Colonnes({ mois }: { mois: PilotageAnnee['mois'] }) {
   const L = 48;
   const top = 34;
   const bot = 50;
-  const max = Math.max(1, ...mois.map((m) => Math.max(m.revenus, m.fixes + m.courant + m.achats))) * 1.08;
+  const max = Math.max(1, ...mois.map((m) => Math.max(m.revenus, m.fixes + m.commun + m.courant + m.achats))) * 1.08;
   const pas = max > 800000 ? 200000 : max > 400000 ? 100000 : 50000;
   const y = (v: number) => top + (H - top - bot) * (1 - v / max);
   const cw = (W - L) / 12;
@@ -115,7 +136,7 @@ function Colonnes({ mois }: { mois: PilotageAnnee['mois'] }) {
   // Mois marquants : le plus gros achat ponctuel de l'année, s'il y en a.
   const top1 = [...mois].sort((a, b) => b.achats - a.achats)[0];
   return (
-    <div ref={ref} className="cols" style={{ height: H }} role="img" aria-label={mois.map((m) => `${moisCourt(m.mois)} : revenus ${formatCents(m.revenus)}, sorties ${formatCents(m.fixes + m.courant + m.achats)}`).join(' ; ')}>
+    <div ref={ref} className="cols" style={{ height: H }} role="img" aria-label={mois.map((m) => `${moisCourt(m.mois)} : revenus ${formatCents(m.revenus)}, sorties ${formatCents(m.fixes + m.commun + m.courant + m.achats)}`).join(' ; ')}>
       {W > 0 ? (
         <svg width={W} height={H}>
           {ticks.map((v) => (
@@ -129,6 +150,7 @@ function Colonnes({ mois }: { mois: PilotageAnnee['mois'] }) {
             let b = 0;
             const segs = [
               [m.fixes, POTS.charges.color],
+              [m.commun, POTS.commun.color],
               [m.courant, POTS.enveloppes.color],
               [m.achats, POTS.projets.color],
             ] as const;
@@ -145,14 +167,14 @@ function Colonnes({ mois }: { mois: PilotageAnnee['mois'] }) {
                 </text>
                 {m.revenus || m.fixes || m.courant ? (
                   <g>
-                    <rect x={x + bw / 2 - 27} y={H - bot + 24} width={54} height={18} rx={9} className={m.net >= 0 ? 'cols-chip is-pos' : 'cols-chip is-neg'} />
-                    <text x={x + bw / 2} y={H - bot + 37} textAnchor="middle" className={m.net >= 0 ? 'cols-chip-t is-pos' : 'cols-chip-t is-neg'}>
-                      {(m.net >= 0 ? '+' : '−') + Math.abs(Math.round(m.net / 100)).toLocaleString('fr-FR')}
+                    <rect x={x + bw / 2 - 27} y={H - bot + 24} width={54} height={18} rx={9} className={m.solde >= 0 ? 'cols-chip is-pos' : 'cols-chip is-neg'} />
+                    <text x={x + bw / 2} y={H - bot + 37} textAnchor="middle" className={m.solde >= 0 ? 'cols-chip-t is-pos' : 'cols-chip-t is-neg'}>
+                      {(m.solde >= 0 ? '+' : '−') + Math.abs(Math.round(m.solde / 100)).toLocaleString('fr-FR')}
                     </text>
                   </g>
                 ) : null}
                 {m === top1 && m.achats > 0 ? (
-                  <text x={x + bw / 2} y={y(m.fixes + m.courant + m.achats) - 8} textAnchor="middle" className="cols-note">
+                  <text x={x + bw / 2} y={y(m.fixes + m.commun + m.courant + m.achats) - 8} textAnchor="middle" className="cols-note">
                     {euros(m.achats)} d’achats
                   </text>
                 ) : null}

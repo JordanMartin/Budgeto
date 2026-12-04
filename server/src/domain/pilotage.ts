@@ -431,6 +431,10 @@ export function pilotageMois(db: DB, mois: string, ref = today(), moi?: number) 
       libre: { prevu: librePrevu, reste: libreReste, horsBudget, depassements: enveloppes.depassement },
     },
     resteAVivre: { montant: resteAVivre, depense: courantes, enveloppes: enveloppes.reste, libre: resteAVivre - enveloppes.reste, fin: resteFin, avancement: ecoules / jours },
+    /** Enveloppes du mois, les plus consommées d'abord. */
+    enveloppes: [...budgets.lignes]
+      .sort((x, y) => y.depense / (y.budget || 1) - x.depense / (x.budget || 1))
+      .map((l) => ({ categoryId: l.categoryId, nom: l.nom, couleur: l.couleur, budget: l.budget, depense: l.depense, reste: l.reste })),
     projets,
     aVenir,
     projetsPrets,

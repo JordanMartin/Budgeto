@@ -7,7 +7,7 @@ import { navigate } from '../App';
 import { Alert, Badge, Button, Icon, Panel, Segmented, Stat } from '../ds';
 import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi } from '../hooks';
-import { BalanceView, type MonthBalance } from './Balance';
+import { AchatModal, ATraiterListe, euros, nbATraiter, POTS, type AchatPonctuel, type PilotageMois } from './Pilotage';
 import { TransactionDrawer } from './TransactionDrawer';
 
 type Tone = 'neutral' | 'brand' | 'credit' | 'warning' | 'danger';
@@ -16,27 +16,20 @@ interface Dashboard {
   mois: string;
   ref: string;
   vue: 'moi' | 'foyer';
-  /** Vue Moi : virements avec le commun et dépenses communes du mois. */
-  commun: { verse: number; recu: number; depensesCommunes: number; partages: number[] } | null;
+  /** Vue Moi : virements avec le commun, dépenses communes, ce que la personne a payé sur les comptes partagés. */
+  commun: { verse: number; recu: number; depensesCommunes: number; partages: number[]; parMoi: number; partTheorique: number; parComptes: boolean } | null;
   moisParDefaut: boolean;
   rythme: number;
   derniereOperation: string | null;
   dernierImport: string | null;
-  totaux: { depenses: number; revenus: number; epargne: number; depensesMoyenne3: number; personnes: { id: number | null; nom: string; depenses: number; revenus: number }[] };
+  totaux: {
+    depenses: number; revenus: number; epargne: number; solde: number; objectifEpargne: number; depensesMoyenne3: number;
+    personnes: { id: number | null; nom: string; depenses: number; revenus: number }[];
+  };
   categories: { id: number | null; nom: string; couleur: string | null; total: number; moyenne3: number | null }[];
-  budgets: {
-    total: { budget: number; depense: number; reste: number };
-    lignes: { categoryId: number; nom: string; parent: string | null; budget: number; depense: number; reste: number }[];
-  };
-  charges: {
-    total: { attendu: number; paye: number; aVenir: number; alertes: number };
-    nombre: number;
-    payees: number;
-    echeances: { id: number; nom: string; prevue: string; statut: string; montant: number }[];
-    personnes: { personne: string | null; mois: number }[];
-  };
-  balance: MonthBalance;
-  aVerifier: { total: number; operations: Tx[] };
+  /** Pilotage du mois : le même calcul que l'écran Budget. */
+  budget: PilotageMois;
+  aTraiter: PilotageMois['aTraiter'] & { aVerifier: { total: number; operations: Tx[] } };
   patrimoine: {
     date: string; total: number; groupes: { groupe: 'courant' | 'epargne' | 'placement'; total: number }[]; enCours: number; variation: number | null; depuis: string;
     /** Vue Moi : comptes partagés, hors du total. */
@@ -56,14 +49,6 @@ const lastDay = (m: string) => {
 };
 const daysAgo = (iso: string, ref: string) => Math.round((Date.parse(ref) - Date.parse(iso.slice(0, 10))) / 86400000);
 
-const STATUTS: Record<string, { label: string; tone: Tone }> = {
-  payee: { label: 'Payée', tone: 'credit' },
-  montant_different: { label: 'Montant changé', tone: 'warning' },
-  absente: { label: 'Absente', tone: 'warning' },
-  a_venir: { label: 'À venir', tone: 'neutral' },
-  non_importee: { label: 'Pas encore importée', tone: 'neutral' },
-  externe: { label: 'Non suivie', tone: 'neutral' },
-};
 const GROUPES = { courant: 'Disponible', epargne: 'Épargne', placement: 'Placements' } as const;
 
 function PanelLink({ label, onClick }: { label: string; onClick: () => void }) {
@@ -86,20 +71,20 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
   const [mois, setMois] = useState<string | null>(params.get('mois'));
   useUrlState('accueil', { mois });
   const [ouverte, setOuverte] = useState<Tx | null>(null);
+  const [achat, setAchat] = useState<AchatPonctuel | null>(null);
   const { data, error, reload } = useApi<Dashboard>(`/api/dashboard${mois ? `?mois=${mois}` : ''}`);
   const shown = data?.mois ?? mois;
   const go = (n: number) => shown && setMois(shift(shown, n));
 
   const t = data?.totaux;
   const c = data?.commun ?? null;
-  // Vue Moi : ce qui est versé au commun sort de « mes » finances, ce qui en revient y entre.
-  const solde = t ? t.revenus - t.depenses - (c ? c.verse - c.recu : 0) : 0;
   const prenom = data?.vue === 'moi' ? moi?.personne : null;
   // Revenus détaillés par personne quand ils viennent de plusieurs personnes.
   const parPersonne = (t?.personnes ?? []).filter((p) => p.id != null && p.revenus > 0);
   const pace = Math.round((data?.rythme ?? 0) * 100);
-  const prevu = data ? data.charges.total.attendu + data.budgets.total.budget : 0;
   const enCours = data ? data.rythme > 0 && data.rythme < 1 : false;
+  const autres = { aVerifier: data?.aTraiter.aVerifier.total ?? 0, anomalies: meta?.anomalies ?? 0 };
+  const nbTodo = data ? nbATraiter(data.budget, autres) : 0;
   const fraicheur = data?.derniereOperation
     ? `Données importées jusqu’au ${formatDate(data.derniereOperation)}` +
       (() => {
@@ -128,7 +113,7 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
         <div className="page-head-text">
           <h1 className="page-title">{prenom ? `Accueil · ${prenom}` : 'Accueil'}</h1>
           <p className="page-sub">
-            {fraicheur} · {prenom ? 'vos opérations ; les virements vers les comptes partagés comptent comme « versé au commun »' : 'règlements carte et transferts internes exclus des totaux'}
+            {fraicheur} · {prenom ? (c?.parComptes ? 'vos comptes ; ce que vous versez aux comptes partagés compte comme « versé au commun »' : 'vos opérations') : 'règlements carte et transferts internes exclus des totaux'}
           </p>
         </div>
         <div className="page-actions">
@@ -164,173 +149,26 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
               variant="transaction"
               hint={!c && parPersonne.length > 1 ? 'dont ' + parPersonne.map((p) => `${formatCents(p.revenus)} de ${p.nom}`).join(', ') : undefined}
             />
-            {c ? (
+            {c?.parComptes ? (
               <Stat
                 icon="users"
                 label="Versé au commun"
                 value={<span className="bd-amount bd-amount-lg">{formatCents(c.verse - c.recu)}</span>}
-                hint={c.recu ? `${formatCents(c.verse)} versés, ${formatCents(c.recu)} reçus` : c.partages.length ? 'vers les comptes partagés' : 'aucun compte partagé'}
+                hint={c.partTheorique ? `votre part des charges communes : ${formatCents(c.partTheorique)}` : c.recu ? `${formatCents(c.verse)} versés, ${formatCents(c.recu)} reçus` : c.partages.length ? 'vers les comptes partagés' : 'aucun compte partagé'}
               />
             ) : null}
-            <Stat icon="scale" label={c ? 'Reste' : 'Solde du mois'} cents={solde} variant="transaction" hint={c ? 'revenus − dépenses − versé au commun' : 'revenus − dépenses'} />
-            {c ? null : (
-              <Stat icon="budget" label="Épargne du mois" value={<span className="bd-amount bd-amount-lg">{formatCents(t!.epargne)}</span>} hint="vers livrets et placements" />
-            )}
+            <Stat icon="scale" label="Solde du mois" cents={t!.solde} variant="transaction" hint={c?.parComptes ? 'revenus − dépenses − versé au commun' : 'revenus − dépenses'} />
+            <Stat
+              icon="budget"
+              label="Épargne du mois"
+              value={<span className="bd-amount bd-amount-lg">{formatCents(t!.epargne)}</span>}
+              hint={t!.objectifEpargne ? `sur ${formatCents(t!.objectifEpargne)} visés` : 'vers livrets et placements'}
+            />
           </section>
 
           <div className="dash-grid">
             <div className="dash-col dash-col-main">
-              <Panel
-                className="dash-o2"
-                icon="budget"
-                title={`Budget de ${formatMonth(data.mois).split(' ')[0]}`}
-                subtitle={
-                  prevu ? `${formatCents(data.charges.total.paye + data.budgets.total.depense)} dépensés sur ${formatCents(prevu)} prévus` : undefined
-                }
-                flush
-                actions={<PanelLink label="Tout le budget" onClick={() => navigate('budget', { mois: data.mois })} />}
-              >
-                {prevu || data.balance.revenus.nombre ? (
-                  <>
-                    <div className="dash-block">
-                      <div className="dash-block-head">
-                        <h3 className="dash-block-title">Revenus et dépenses prévues</h3>
-                        {data.balance.revenus.nombre ? (
-                          <span className="caption">
-                            {formatCents(data.balance.revenus.recu)} reçus sur {formatCents(data.balance.revenus.attendu)}
-                          </span>
-                        ) : null}
-                      </div>
-                      <BalanceView compact data={data.balance} onAddRevenu={() => navigate('budget', { mois: data.mois, voir: 'revenus-fixes' })} />
-                    </div>
-
-                    <div className="dash-block">
-                      <div className="dash-block-head">
-                        <h3 className="dash-block-title">Charges fixes</h3>
-                        {data.charges.nombre ? (
-                          <span className="caption">
-                            {data.charges.payees} sur {data.charges.nombre} payées
-                            {prenom ? ` · votre part ${formatCents(data.charges.personnes.find((p) => p.personne?.toLowerCase() === prenom.toLowerCase())?.mois ?? 0)}` : ''}
-                          </span>
-                        ) : null}
-                      </div>
-                      {data.charges.nombre ? (
-                        <>
-                          <div className="dash-charges-sum">
-                            <span>
-                              <b className="bd-amount">{formatCents(data.charges.total.paye)}</b>{' '}
-                              <span className="muted">payés sur {formatCents(data.charges.total.attendu)}</span>
-                            </span>
-                          </div>
-                          <div className="dash-bar">
-                            <span className="dash-bar-fill is-paid" style={{ width: `${data.charges.total.attendu ? Math.min(100, (data.charges.total.paye / data.charges.total.attendu) * 100) : 0}%` }} />
-                          </div>
-                          <ul className="dash-list dash-dues">
-                            {data.charges.echeances.slice(0, 3).map((e) => {
-                              const st = STATUTS[e.statut] ?? { label: e.statut, tone: 'neutral' as Tone };
-                              return (
-                                <li key={e.id} className="dash-due">
-                                  <span className="caption dash-date">{formatDate(e.prevue, true)}</span>
-                                  <span className="dash-due-name">{e.nom}</span>
-                                  <Badge tone={st.tone}>{st.label}</Badge>
-                                  <span className="bd-amount">{formatCents(e.montant)}</span>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                          {data.charges.echeances.length > 3 ? (
-                            <button type="button" className="link-btn caption" onClick={() => navigate('budget', { mois: data.mois, voir: 'charges-fixes' })}>
-                              {data.charges.echeances.length - 3} autre{data.charges.echeances.length - 3 > 1 ? 's' : ''} échéance{data.charges.echeances.length - 3 > 1 ? 's' : ''}
-                            </button>
-                          ) : null}
-                        </>
-                      ) : (
-                        <span className="muted">Aucune charge fixe attendue ce mois.</span>
-                      )}
-                    </div>
-
-                    <div className="dash-block">
-                      <div className="dash-block-head">
-                        <h3 className="dash-block-title">Enveloppes</h3>
-                        {data.budgets.lignes.length ? (
-                          <span className="caption">
-                            {formatCents(data.budgets.total.depense)} sur {formatCents(data.budgets.total.budget)}
-                          </span>
-                        ) : null}
-                      </div>
-                      {data.budgets.lignes.length ? (
-                        <div className="dash-budgets">
-                          {data.budgets.lignes.map((l) => {
-                            const pct = l.budget ? (l.depense / l.budget) * 100 : 0;
-                            const over = l.depense > l.budget;
-                            const ahead = !over && enCours && pct > pace + 2;
-                            return (
-                              <div key={l.categoryId} className="dash-budget">
-                                <div className="dash-budget-head">
-                                  <span className="dash-budget-name">
-                                    {l.nom}
-                                    {over ? (
-                                      <Badge tone="warning">Dépassé de {formatCents(l.depense - l.budget)}</Badge>
-                                    ) : ahead ? (
-                                      <Badge tone="warning">Au-dessus du rythme</Badge>
-                                    ) : enCours ? (
-                                      <Badge tone="credit">Dans le rythme</Badge>
-                                    ) : null}
-                                  </span>
-                                  <span className="bd-amount">
-                                    <b>{formatCents(l.depense)}</b> <span className="muted">sur {formatCents(l.budget)}</span>
-                                  </span>
-                                </div>
-                                <div className="dash-bar" role="meter" aria-valuemin={0} aria-valuemax={l.budget} aria-valuenow={l.depense} aria-label={l.nom}>
-                                  <span className={'dash-bar-fill' + (over ? ' is-over' : '')} style={{ width: `${Math.min(100, Math.max(l.depense > 0 ? 1 : 0, pct))}%` }} />
-                                  {enCours ? <span className="dash-bar-pace" style={{ left: `${pace}%` }} /> : null}
-                                </div>
-                                <span className="caption">
-                                  {Math.round(pct)} % consommé · {over ? 'au-delà de l’enveloppe' : `reste ${formatCents(l.reste)}`}
-                                </span>
-                              </div>
-                            );
-                          })}
-                          {enCours ? (
-                            <p className="caption dash-legend">
-                              <span className="dash-legend-pace" aria-hidden="true" />
-                              Rythme du mois : {pace} % du mois écoulé
-                            </p>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <div className="row">
-                          <span className="muted">Aucune enveloppe sur ce mois.</span>
-                          <Button size="sm" onClick={() => navigate('budget', { mois: data.mois, voir: 'enveloppes' })}>
-                            Poser une enveloppe
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-
-                    {data.charges.personnes.length > 1 || data.charges.personnes[0]?.personne ? (
-                      <div className="dash-foot">
-                        <span>Ce que chacun paie (charges fixes)</span>
-                        <span>
-                          {data.charges.personnes.map((p, i) => (
-                            <span key={p.personne ?? '-'}>
-                              {i ? ' · ' : ''}
-                              {p.personne ?? 'Non réparti'} <b className="bd-amount">{formatCents(p.mois)}</b>
-                            </span>
-                          ))}
-                        </span>
-                      </div>
-                    ) : null}
-                  </>
-                ) : (
-                  <div className="dash-empty row">
-                    <span className="muted">Ni revenu fixe, ni charge fixe, ni enveloppe sur ce mois.</span>
-                    <Button size="sm" onClick={() => navigate('budget', { mois: data.mois })}>
-                      Préparer le budget
-                    </Button>
-                  </div>
-                )}
-              </Panel>
+              <BudgetPanel data={data} enCours={enCours} pace={pace} />
 
               <Panel
                 className="dash-o4"
@@ -338,7 +176,7 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
                 title={c ? 'Où part mon argent' : 'Où part l’argent'}
                 subtitle={
                   c
-                    ? `Vos dépenses par catégorie, écart à la moyenne des 3 mois précédents${c.depensesCommunes ? ` · dépenses communes à part : ${formatCents(c.depensesCommunes)}` : ''}`
+                    ? `Vos dépenses par catégorie, écart à la moyenne des 3 mois précédents${c.parComptes && c.depensesCommunes + c.parMoi ? ` · les comptes partagés à part : ${formatCents(c.depensesCommunes + c.parMoi)}` : ''}`
                     : 'Dépenses du mois par catégorie, écart à la moyenne des 3 mois précédents'
                 }
                 actions={<PanelLink label="Voir l’analyse" onClick={() => navigate('analyse')} />}
@@ -384,38 +222,39 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
             </div>
 
             <div className="dash-col dash-col-side">
-              <Panel
-                className="dash-o1"
-                icon="todo"
-                title="À traiter"
-                subtitle={data.aVerifier.total ? `${data.aVerifier.total} transaction${data.aVerifier.total > 1 ? 's' : ''} à vérifier` : 'Rien en attente'}
-                flush
-                actions={data.aVerifier.total > data.aVerifier.operations.length ? <PanelLink label="Tout voir" onClick={() => navigate('transactions', { verifier: '1', accounts: 'tous' })} /> : undefined}
-              >
-                {data.aVerifier.operations.length ? (
-                  <ul className="dash-list">
-                    {data.aVerifier.operations.map((o) => {
-                      const cat = o.categorie_nom ? (o.categorie_parent_nom ? `${o.categorie_parent_nom} › ${o.categorie_nom}` : o.categorie_nom) : 'Sans catégorie';
-                      const where = o.carte_nom || (o.carte_last4 ? `Carte … ${o.carte_last4}` : o.compte_nom);
-                      return (
-                        <li key={o.id}>
-                          <button type="button" className="dash-op dash-op-btn" title="Ouvrir la transaction" onClick={() => setOuverte(o)}>
-                            <span className="caption dash-date">{formatDate(o.date_budget, true)}</span>
-                            <span className="dash-op-text">
-                              <b>{o.libelle_perso ?? o.libelle_suggere ?? o.libelle_brut}</b>
-                              <span className="caption">
-                                {cat} · {where}
-                              </span>
-                            </span>
-                            <span className={'bd-amount' + (o.montant > 0 ? ' bd-amount-credit' : '')}>{formatCents(o.montant, { signed: true })}</span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p className="muted dash-empty">Aucune transaction marquée « à vérifier ».</p>
-                )}
+              <Panel className="dash-o1" icon="todo" title="À traiter" subtitle={nbTodo ? `${nbTodo} élément${nbTodo > 1 ? 's' : ''}` : 'Rien en attente'} flush>
+                <ATraiterListe
+                  data={data.budget}
+                  autres={{
+                    ...autres,
+                    operations: data.aTraiter.aVerifier.operations.length ? (
+                      <ul className="dash-list">
+                        {data.aTraiter.aVerifier.operations.map((o) => {
+                          const cat = o.categorie_nom ? (o.categorie_parent_nom ? `${o.categorie_parent_nom} › ${o.categorie_nom}` : o.categorie_nom) : 'Sans catégorie';
+                          const where = o.carte_nom || (o.carte_last4 ? `Carte … ${o.carte_last4}` : o.compte_nom);
+                          return (
+                            <li key={o.id}>
+                              <button type="button" className="dash-op dash-op-btn" title="Ouvrir la transaction" onClick={() => setOuverte(o)}>
+                                <span className="caption dash-date">{formatDate(o.date_budget, true)}</span>
+                                <span className="dash-op-text">
+                                  <b>{o.libelle_perso ?? o.libelle_suggere ?? o.libelle_brut}</b>
+                                  <span className="caption">
+                                    {cat} · {where}
+                                  </span>
+                                </span>
+                                <span className={'bd-amount' + (o.montant > 0 ? ' bd-amount-credit' : '')}>{formatCents(o.montant, { signed: true })}</span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : undefined,
+                  }}
+                  onAchat={setAchat}
+                  onVoir={(voir) => navigate('budget', { mois: data.mois, voir })}
+                  onVerifier={() => navigate('transactions', { verifier: '1', accounts: 'tous' })}
+                  onAnomalies={() => navigate('anomalies')}
+                />
               </Panel>
 
               <Panel className="dash-o5" icon="landmark" title={c ? 'Mon patrimoine' : 'Patrimoine'} subtitle={c ? `Vos comptes au ${formatDate(data.patrimoine.date)}` : `Vue 360 au ${formatDate(data.patrimoine.date)}`} actions={<PanelLink label="Comptes" onClick={() => navigate('comptes')} />}>
@@ -466,6 +305,12 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
                           <span className="bd-amount muted">{formatCents(c.depensesCommunes)}</span>
                         </div>
                       ) : null}
+                      {c?.parMoi ? (
+                        <div className="dash-wealth-foot">
+                          <span className="muted">Payé par vous sur les comptes partagés</span>
+                          <span className="bd-amount muted">{formatCents(c.parMoi)}</span>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                   {data.patrimoine.enCours ? (
@@ -506,6 +351,7 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
         </>
       ) : null}
 
+      {achat && data ? <AchatModal achat={achat} data={data.budget} onClose={() => setAchat(null)} onSaved={() => (setAchat(null), reload())} /> : null}
       {ouverte ? (
         <TransactionDrawer
           tx={ouverte}
@@ -523,5 +369,152 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
         />
       ) : null}
     </main>
+  );
+}
+
+/**
+ * Budget du mois sur l'Accueil : un résumé de l'écran Budget (même calcul) : reste à vivre, niveau des pots et
+ * enveloppes les plus consommées.
+ */
+function BudgetPanel({ data, enCours, pace }: { data: Dashboard; enCours: boolean; pace: number }) {
+  const b = data.budget;
+  const rav = b.resteAVivre;
+  const { pots } = b;
+  const nomMois = formatMonth(data.mois).split(' ')[0];
+  const vide = !b.revenus.total && !pots.charges.prevu && !pots.enveloppes.prevu;
+  const parts = [
+    { key: 'depense', label: 'Déjà dépensé', value: rav.depense, cls: 'is-depense' },
+    { key: 'env', label: 'Encore dans les enveloppes', value: rav.enveloppes, cls: 'is-env' },
+    { key: 'libre', label: 'Libre', value: Math.max(0, rav.libre), cls: 'is-libre' },
+  ];
+  const tot = parts.reduce((s, p) => s + p.value, 0) || 1;
+  const net = pots.commun ? pots.commun.verse - pots.commun.recu : 0;
+  const lignes = [
+    { key: 'charges', ...POTS.charges, texte: pots.charges.prevu ? `${euros(pots.charges.paye)} payés sur ${euros(pots.charges.prevu)}` : 'aucune', fait: pots.charges.paye, sur: pots.charges.prevu },
+    ...(pots.commun ? [{ key: 'commun', ...POTS.commun, texte: `${euros(net)} versés${pots.commun.partTheorique ? ` · votre part des charges communes ${euros(pots.commun.partTheorique)}` : ''}`, fait: net, sur: pots.commun.prevu }] : []),
+    { key: 'enveloppes', ...POTS.enveloppes, texte: pots.enveloppes.prevu ? `${euros(pots.enveloppes.depense)} dépensés sur ${euros(pots.enveloppes.prevu)}` : 'aucune', fait: pots.enveloppes.depense, sur: pots.enveloppes.prevu },
+    ...(pots.projets.part ? [{ key: 'projets', ...POTS.projets, texte: `${euros(pots.projets.part)} réservés ce mois · ${euros(pots.projets.solde)} de côté`, fait: pots.projets.part, sur: pots.projets.part }] : []),
+    {
+      key: 'epargne',
+      ...POTS.epargne,
+      texte: pots.epargne.objectif ? `${euros(Math.max(0, pots.epargne.realise))} épargnés sur ${euros(pots.epargne.objectif)} visés` : pots.epargne.realise ? `${euros(pots.epargne.realise)} épargnés` : 'pas d’objectif',
+      fait: Math.max(0, pots.epargne.realise),
+      sur: pots.epargne.objectif || Math.max(0, pots.epargne.realise),
+    },
+  ];
+  return (
+    <Panel
+      className="dash-o2"
+      icon="budget"
+      title={`Budget de ${nomMois}`}
+      subtitle={b.revenus.total ? `${euros(b.revenus.total)} de revenus${b.revenus.total - b.revenus.recu > 0 ? `, dont ${euros(b.revenus.total - b.revenus.recu)} encore attendus` : ''}` : undefined}
+      flush
+      actions={<PanelLink label="Tout le budget" onClick={() => navigate('budget', { mois: data.mois })} />}
+    >
+      {vide ? (
+        <div className="dash-empty row">
+          <span className="muted">Ni revenu fixe, ni charge fixe, ni enveloppe sur ce mois.</span>
+          <Button size="sm" onClick={() => navigate('budget', { mois: data.mois })}>
+            Préparer le budget
+          </Button>
+        </div>
+      ) : (
+        <>
+          <div className="dash-block dash-rav">
+            <div className="dash-block-head">
+              <h3 className="dash-block-title">Reste à vivre</h3>
+              <span className="caption">après charges fixes, {pots.commun ? 'versé au commun, ' : ''}projets{pots.epargne.prevu ? ' et épargne' : ''}</span>
+            </div>
+            <div className={'rav-amount bd-amount' + (rav.montant < 0 ? ' is-neg' : '')}>{euros(rav.montant)}</div>
+            <div className="rav-bar" role="img" aria-label={parts.map((p) => `${p.label} ${formatCents(p.value)}`).join(', ')}>
+              {parts.map((p) => (p.value > 0 ? <span key={p.key} className={'rav-seg ' + p.cls} style={{ flexGrow: p.value / tot }} /> : null))}
+              {enCours ? <span className="rav-pace" style={{ left: `${rav.avancement * 100}%` }} title="Part du mois écoulée" /> : null}
+            </div>
+            <ul className="rav-legend is-inline">
+              {parts.map((p) => (
+                <li key={p.key}>
+                  <i className={'rav-swatch ' + p.cls} aria-hidden="true" />
+                  <span>{p.label}</span>
+                  <b className="bd-amount">{euros(p.value)}</b>
+                </li>
+              ))}
+            </ul>
+            {enCours ? (
+              <p className={'caption' + (rav.fin < 0 ? ' is-warn-text' : '')}>
+                Au rythme actuel, {rav.fin >= 0 ? `il resterait environ ${euros(rav.fin)}` : `il manquerait environ ${euros(-rav.fin)}`} fin {nomMois}.
+              </p>
+            ) : null}
+          </div>
+
+          <div className="dash-block">
+            <div className="dash-block-head">
+              <h3 className="dash-block-title">Pots</h3>
+            </div>
+            <div className="dash-budgets">
+              {lignes.map((l) => (
+                <div key={l.key} className="dash-budget">
+                  <div className="dash-budget-head">
+                    <span className="dash-budget-name">{l.label}</span>
+                    <span className="caption">{l.texte}</span>
+                  </div>
+                  <div className="dash-bar" role="meter" aria-valuemin={0} aria-valuemax={l.sur} aria-valuenow={l.fait} aria-label={l.label}>
+                    <span className="dash-bar-fill" style={{ width: `${l.sur > 0 ? Math.min(100, (l.fait / l.sur) * 100) : 0}%`, background: l.color }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="dash-block">
+            <div className="dash-block-head">
+              <h3 className="dash-block-title">Enveloppes</h3>
+              {b.enveloppes.length ? (
+                <span className="caption">
+                  {formatCents(pots.enveloppes.depense)} sur {formatCents(pots.enveloppes.prevu)}
+                </span>
+              ) : null}
+            </div>
+            {b.enveloppes.length ? (
+              <div className="dash-budgets">
+                {b.enveloppes.slice(0, 4).map((l) => {
+                  const pct = l.budget ? (l.depense / l.budget) * 100 : 0;
+                  const over = l.depense > l.budget;
+                  const ahead = !over && enCours && pct > pace + 2;
+                  return (
+                    <div key={l.categoryId} className="dash-budget">
+                      <div className="dash-budget-head">
+                        <span className="dash-budget-name">
+                          {l.nom}
+                          {over ? <Badge tone="warning">Dépassé de {formatCents(l.depense - l.budget)}</Badge> : ahead ? <Badge tone="warning">Au-dessus du rythme</Badge> : null}
+                        </span>
+                        <span className="bd-amount">
+                          <b>{formatCents(l.depense)}</b> <span className="muted">sur {formatCents(l.budget)}</span>
+                        </span>
+                      </div>
+                      <div className="dash-bar" role="meter" aria-valuemin={0} aria-valuemax={l.budget} aria-valuenow={l.depense} aria-label={l.nom}>
+                        <span className={'dash-bar-fill' + (over ? ' is-over' : '')} style={{ width: `${Math.min(100, Math.max(l.depense > 0 ? 1 : 0, pct))}%` }} />
+                        {enCours ? <span className="dash-bar-pace" style={{ left: `${pace}%` }} /> : null}
+                      </div>
+                    </div>
+                  );
+                })}
+                {b.enveloppes.length > 4 ? (
+                  <button type="button" className="link-btn caption" onClick={() => navigate('budget', { mois: data.mois, voir: 'enveloppes' })}>
+                    {b.enveloppes.length - 4} autre{b.enveloppes.length - 4 > 1 ? 's' : ''} enveloppe{b.enveloppes.length - 4 > 1 ? 's' : ''}
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <div className="row">
+                <span className="muted">Aucune enveloppe sur ce mois.</span>
+                <Button size="sm" onClick={() => navigate('budget', { mois: data.mois, voir: 'enveloppes' })}>
+                  Poser une enveloppe
+                </Button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </Panel>
   );
 }
