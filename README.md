@@ -1,10 +1,10 @@
 # Budgeto
 
-Application de budget pour un foyer : import des relevés bancaires, transactions catégorisées, analyse des dépenses et revenus, pilotage du mois (charges fixes, enveloppes, projets, épargne). Plusieurs membres, chacun avec sa connexion par passkey. Aucune donnée propre à un foyer n'est en dur : une installation neuve démarre sans personne, sans compte, sans catégorie ni règle.
+Application de budget pour un foyer : import des relevés bancaires, transactions catégorisées, analyse des dépenses et revenus, pilotage du mois (charges fixes, enveloppes, projets, épargne). Plusieurs membres, chacun avec sa connexion par passkey. Aucune donnée propre à un foyer n'est en dur : une installation neuve démarre sans personne, sans compte ni règle, avec des catégories par défaut que le foyer renomme, fusionne ou supprime à sa guise.
 
 ## Fonctionnement
 
-**Import.** L'écran Import liste les sources du foyer et un catalogue pour en ajouter : connexion bancaire par Enable Banking (agrégateur DSP2, la plupart des banques européennes), synchronisation Qonto par API, exports CSV Boursorama (variantes « comptes courants » et « livrets »). Connecter ou retirer une source est réservé aux membres qui gèrent le foyer ; tout membre synchronise. L'aperçu signale les comptes et cartes inconnus, à configurer avant d'importer ; chaque import est tracé et annulable, les doublons sont écartés par empreinte. Une fois importées, les opérations ne dépendent plus de la banque : la catégorie proposée par le fichier devient une catégorie ordinaire de l'application, et les catégories techniques de la banque (règlement du débit différé, crédit carte, virements reçus ou émis, mouvements internes) ne sont pas reprises.
+**Import.** L'écran Import liste les sources du foyer et un catalogue pour en ajouter : connexion bancaire par Enable Banking (agrégateur DSP2, la plupart des banques européennes), synchronisation Qonto par API, exports CSV Boursorama (variantes « comptes courants » et « livrets »). Connecter ou retirer une source est réservé aux membres qui gèrent le foyer ; tout membre synchronise. L'aperçu signale les comptes et cartes inconnus, à configurer avant d'importer ; chaque import est tracé et annulable, les doublons sont écartés par empreinte. Une fois importées, les opérations ne dépendent plus de la banque : la catégorie donnée par la source (texte Bourso, code Qonto, code commerçant MCC transmis par Enable Banking) est traduite par une table de correspondances par source, livrée pré-remplie vers les catégories par défaut et corrigeable dans Catégories › Correspondances d'import ; un code jamais vu reste « à associer », avec une suggestion. Les catégories techniques de la banque (règlement du débit différé, crédit carte, virements reçus ou émis, mouvements internes, épargne) ne sont pas reprises.
 
 **Rapprochements.** Débit différé (les achats carte comptent à leur date d'achat, la ligne de règlement est rapprochée), transferts entre comptes appariés, contrôle des soldes. Les écarts remontent dans Anomalies.
 
@@ -12,7 +12,7 @@ Application de budget pour un foyer : import des relevés bancaires, transaction
 
 **Frontière du foyer.** Un virement entre deux comptes du périmètre regardé est neutre ; ce qui en sort ou y entre (compte privé d'un autre membre, compte externe) est une dépense ou un revenu. Deux sortes de comptes externes : placement (PEA, assurance-vie… : solde saisi à la main, compte dans le patrimoine) et compte de passage (un compte qui sert à payer, comme un prêt : ce qu'on y verse est une dépense, avec une catégorie par défaut). Les placements peuvent être suivis par positions (quantités et cours saisis).
 
-**Catégories.** Deux niveaux, avec icône et couleur. Les règles (libellé, sens, montant, compte) passent d'abord, puis la catégorie du compte de passage, puis celle reprise de l'import ; une correction à la main peut devenir une règle. Une catégorie se supprime (ses opérations reprennent leur catégorie automatique, les règles et enveloppes qui la citent sont supprimées) ou se fusionne dans une autre (opérations, règles, enveloppes, charges fixes et sous-catégories passent sur la cible). Une opération peut être découpée en plusieurs catégories.
+**Catégories.** Deux niveaux, avec icône et couleur. Les règles (libellé, sens, montant, compte) passent d'abord, puis la catégorie du compte de passage, puis celle de la correspondance d'import ; une correction à la main peut devenir une règle. Une catégorie se supprime (ses opérations reprennent leur catégorie automatique, les règles et enveloppes qui la citent sont supprimées) ou se fusionne dans une autre (opérations, règles, enveloppes, charges fixes et sous-catégories passent sur la cible). Une opération peut être découpée en plusieurs catégories.
 
 **Analyse.** Dépenses et revenus par mois et par catégorie, par personne, épargne, flux du foyer, avec un panneau de détail par mois ou par poste.
 
@@ -26,7 +26,7 @@ Application de budget pour un foyer : import des relevés bancaires, transaction
 2. Configuration → Foyer : ajouter chaque personne ; Configuration → Membres : inviter les autres.
 3. Importer les relevés (ou connecter sa banque, Qonto) : chaque compte inconnu demande ses titulaires et sa visibilité, chaque carte son porteur.
 4. Comptes : déclarer les comptes externes (placements, comptes de passage).
-5. Catégories : supprimer ou fusionner les catégories reprises de l'import qui ne servent pas, créer des règles pour les libellés sans catégorie.
+5. Catégories : associer les catégories de banque « à associer », ajuster les catégories par défaut, créer des règles pour les libellés sans catégorie.
 6. Budget : valider les charges et revenus fixes détectés, poser les enveloppes, les projets et l'objectif d'épargne.
 
 ## Démarrer en local
@@ -60,6 +60,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
   - `src/domain/importer.ts` : aperçu, import tracé et annulable, empreintes de dédoublonnage.
   - `src/domain/matching.ts`, `src/domain/reconcile.ts` : rapprochement des règlements carte, appariement des transferts, contrôle des soldes, recalcul idempotent des types d'opération.
   - `src/domain/rules.ts`, `src/domain/categories.ts`, `src/domain/categorisation.ts` : règles et recalcul des catégories (`categorize`), création, suppression et fusion des catégories, vue d'ensemble.
+  - `src/domain/categories-defaut.ts` : catégories installées dans une base neuve (clés stables) ; `src/domain/correspondances.ts` : correspondances des catégories d'import par source (associations livrées, dictionnaire de libellés, choix de l'utilisateur) ; `src/domain/mcc.ts` : codes commerçant.
   - `src/domain/personnes.ts` : personne de chaque opération (porteur de carte, titulaire du compte).
   - `src/domain/recurring.ts` : charges et revenus fixes (rattachement par motif, échéances, alertes, détection, répartition).
   - `src/domain/stats.ts`, `src/domain/budgets.ts`, `src/domain/pilotage.ts`, `src/domain/dashboard.ts` : analyse, enveloppes, pilotage du mois et de l'année, accueil. Ils lisent la vue SQL `ligne_budget` (une ligne par opération, ou par part, avec la frontière du foyer).
