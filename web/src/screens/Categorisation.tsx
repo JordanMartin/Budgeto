@@ -48,7 +48,7 @@ const COLORS = Array.from({ length: 8 }, (_, i) => ({ value: `var(--chart-${i + 
  * Écran Catégories : suggestions à vérifier, puis les listes longues (libellés sans catégorie,
  * règles de catégorisation, catégories de base) repliées par défaut.
  */
-export function Categories({ meta, refreshMeta, params }: ScreenProps) {
+export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
   const voir = params.get('voir');
   useEffect(() => {
     if (voir) document.getElementById(voir)?.scrollIntoView({ block: 'start' });
@@ -252,7 +252,14 @@ export function Categories({ meta, refreshMeta, params }: ScreenProps) {
         />
       </FoldPanel>
       {editCategory ? (
-        <CategoryDialog category={editCategory} parents={parents.filter((p) => p.id !== editCategory.id)} onClose={() => setEditCategory(null)} onSaved={() => (setEditCategory(null), refresh())} />
+        <CategoryDialog
+          category={editCategory}
+          parents={parents.filter((p) => p.id !== editCategory.id)}
+          meta={meta}
+          gestion={!!moi?.gestion}
+          onClose={() => setEditCategory(null)}
+          onSaved={() => (setEditCategory(null), refresh())}
+        />
       ) : null}
       </FoldContext.Provider>
     </main>
@@ -320,10 +327,14 @@ function IconColorPicker({ nom, parent, icone, couleur, parentCouleur, onIcon, o
   );
 }
 
-function CategoryDialog({ category, parents, onClose, onSaved }: { category: Partial<Category>; parents: Category[]; onClose: () => void; onSaved: () => void }) {
+function CategoryDialog({ category, parents, meta, gestion, onClose, onSaved }: {
+  category: Partial<Category>; parents: Category[]; meta: ScreenProps['meta']; gestion: boolean; onClose: () => void; onSaved: () => void;
+}) {
   const [c, setC] = useState(category);
   const { error, run } = useSave(onSaved);
+  const [retrait, setRetrait] = useState(false);
   const isNew = !c.id;
+  if (retrait && category.id) return <RetraitCategorie category={category as Category} meta={meta} gestion={gestion} onCancel={() => setRetrait(false)} onClose={onClose} onDone={onSaved} />;
   const save = () =>
     run(() => {
       const body = { nom: c.nom, parent_id: c.parent_id || null, couleur: c.couleur || null, icone: c.icone || null };
@@ -347,10 +358,107 @@ function CategoryDialog({ category, parents, onClose, onSaved }: { category: Par
         />
         {error ? <Alert tone="danger" title="Catégorie non enregistrée">{error}</Alert> : null}
         <div className="row row-end">
+          {isNew ? null : (
+            <Button variant="quiet" icon="trash" onClick={() => setRetrait(true)} className="row-start-btn">Supprimer ou fusionner…</Button>
+          )}
           <Button variant="quiet" onClick={onClose}>Annuler</Button>
           <Button variant="primary" type="submit" disabled={!c.nom?.trim()}>{isNew ? 'Ajouter la catégorie' : 'Enregistrer la catégorie'}</Button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+interface Usage { operations: number; parts: number; regles: number; charges: number; enveloppes: number; comptes: number; sousCategories: number }
+const nb = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
+
+/**
+ * Supprimer une catégorie, ou la fusionner dans une autre : ce qu'elle porte (opérations, règles,
+ * enveloppes, charges fixes) passe sur la cible ou repart en catégorie automatique.
+ */
+function RetraitCategorie({ category, meta, gestion, onCancel, onClose, onDone }: {
+  category: Category; meta: ScreenProps['meta']; gestion: boolean; onCancel: () => void; onClose: () => void; onDone: () => void;
+}) {
+  const usage = useApi<Usage>(`/api/categories/${category.id}/usage`);
+  const u = usage.data;
+  const [mode, setMode] = useState<'fusion' | 'suppression'>('fusion');
+  const [cible, setCible] = useState('');
+  const { error, run } = useSave(onDone);
+  const cibleLabel = cible ? categoryLabel(meta, Number(cible)) : null;
+  const invalide = cible !== '' && (Number(cible) === category.id || meta?.categories.find((x) => x.id === Number(cible))?.parent_id === category.id);
+  const porte = u
+    ? [
+        u.operations ? nb(u.operations, 'opération', 'opérations') : null,
+        u.parts ? nb(u.parts, 'part d’opération découpée', 'parts d’opérations découpées') : null,
+        u.regles ? nb(u.regles, 'règle', 'règles') : null,
+        u.enveloppes ? nb(u.enveloppes, 'enveloppe', 'enveloppes') : null,
+        u.charges ? nb(u.charges, 'charge ou revenu fixe', 'charges ou revenus fixes') : null,
+        u.comptes ? nb(u.comptes, 'compte de passage', 'comptes de passage') : null,
+        u.sousCategories ? nb(u.sousCategories, 'sous-catégorie', 'sous-catégories') : null,
+      ].filter(Boolean)
+    : [];
+  const go = () =>
+    run(() => api(`/api/categories/${category.id}${mode === 'fusion' ? `?vers=${cible}` : ''}`, { method: 'DELETE' }));
+  const bloque = !u || !gestion || (mode === 'fusion' ? !cible || invalide : u.sousCategories > 0);
+  return (
+    <Modal title={`Supprimer ou fusionner ${category.nom}`} onClose={onClose}>
+      <div className="stack">
+        {usage.error && gestion ? <Alert tone="danger" title="Impossible de préparer l’opération">{usage.error}</Alert> : null}
+        {u ? (
+          <p className="muted">
+            {porte.length ? <>Elle porte {porte.join(', ')}.</> : 'Rien ne l’utilise.'}
+          </p>
+        ) : null}
+        <div className="vis-pick" role="radiogroup" aria-label="Que faire de cette catégorie">
+          {[
+            { m: 'fusion' as const, label: 'La fusionner dans une autre', hint: 'Opérations, règles, enveloppes et charges fixes passent sur la catégorie choisie. Deux enveloppes du même mois s’additionnent.' },
+            {
+              m: 'suppression' as const,
+              label: 'La supprimer',
+              hint: u?.sousCategories
+                ? 'Impossible tant qu’elle a des sous-catégories : fusionnez-la, ou supprimez-les d’abord.'
+                : 'Ses opérations reprennent leur catégorie automatique (règle, import) ou restent sans catégorie. Les règles et enveloppes qui la citent sont supprimées.',
+            },
+          ].map((o) => (
+            <label key={o.m} className={'vis-opt' + (mode === o.m ? ' is-on' : '')}>
+              <input type="radio" name="retrait" checked={mode === o.m} onChange={() => setMode(o.m)} />
+              <span>
+                <b>{o.label}</b>
+                <span className="caption">{o.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {mode === 'fusion' ? (
+          <CategoryField
+            label="Fusionner dans"
+            meta={meta}
+            emptyLabel={null}
+            placeholder="Choisir la catégorie qui reste…"
+            value={cible}
+            onChange={setCible}
+            hint={
+              invalide
+                ? 'Choisissez une catégorie en dehors de celle-ci et de ses sous-catégories.'
+                : u?.sousCategories && cibleLabel
+                  ? cibleLabel.parent
+                    ? 'Ses sous-catégories seront fusionnées elles aussi dans cette catégorie.'
+                    : 'Ses sous-catégories passeront sous cette catégorie (réunies avec celles du même nom).'
+                  : undefined
+            }
+          />
+        ) : null}
+        {gestion ? null : (
+          <Alert tone="warning" title="Réservé aux membres qui gèrent le foyer">La catégorie sert aux opérations de tout le foyer.</Alert>
+        )}
+        {error ? <Alert tone="danger" title="Catégorie non modifiée">{error}</Alert> : null}
+        <div className="row row-end">
+          <Button variant="quiet" onClick={onCancel}>Retour</Button>
+          <Button variant="danger" icon={mode === 'fusion' ? 'merge' : 'trash'} disabled={bloque} onClick={go}>
+            {mode === 'fusion' ? (cibleLabel && !invalide ? `Fusionner dans ${cibleLabel.name}` : 'Fusionner') : 'Supprimer la catégorie'}
+          </Button>
+        </div>
+      </div>
     </Modal>
   );
 }

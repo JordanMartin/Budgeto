@@ -1,22 +1,33 @@
 # Budgeto
 
-Outil personnel de finances : import des exports CSV Boursorama, transactions filtrables, vue 360 des comptes, anomalies. Mono-utilisateur, protégé par passkey.
+Application de budget pour un foyer : import des relevés bancaires, transactions catégorisées, analyse des dépenses et revenus, pilotage du mois (charges fixes, enveloppes, projets, épargne). Plusieurs membres, chacun avec sa connexion par passkey. Aucune donnée propre à un foyer n'est en dur : une installation neuve démarre sans personne, sans compte, sans catégorie ni règle.
 
-V2 : catégorisation automatique (règles, puis catégorie reprise du fichier à l’import ; une correction devient une règle), écran Analyse (dépenses et revenus par mois, par catégorie, épargne, contributions), budgets mensuels par catégorie, découpage d'une transaction en plusieurs catégories.
+## Fonctionnement
 
-V3 : charges fixes. Chaque charge (loyer, électricité, abonnements…) est reconnue par un motif de libellé, comme une règle, puis rapprochée de ses opérations réelles échéance par échéance : payée, montant changé, à venir, pas encore importée ou absente. Les absences et changements de montant des 3 derniers mois remontent dans Anomalies. La détection propose les débits réguliers non suivis. Une répartition en % par personne montre ce que chacun paie, ce mois-ci et en moyenne mensuelle.
+**Import.** Exports CSV Boursorama (variantes « comptes courants » et « livrets ») et synchronisation Qonto par API. L'aperçu signale les comptes et cartes inconnus, à configurer avant d'importer ; chaque import est tracé et annulable, les doublons sont écartés par empreinte. Une fois importées, les opérations ne dépendent plus de la banque : la catégorie proposée par le fichier devient une catégorie ordinaire de l'application, et les catégories techniques de la banque (règlement du débit différé, crédit carte, virements reçus ou émis, mouvements internes) ne sont pas reprises.
 
-Écran Budget : les budgets par catégorie (« enveloppes ») et les charges fixes sont réunis sur un même écran, avec un total prévu du mois (charges fixes + enveloppes). Une opération rattachée à une charge fixe active ne compte pas dans les enveloppes ni dans les dépenses hors budget. Les anciens liens `#/budgets` et `#/charges` mènent à `#/budget`.
+**Rapprochements.** Débit différé (les achats carte comptent à leur date d'achat, la ligne de règlement est rapprochée), transferts entre comptes appariés, contrôle des soldes. Les écarts remontent dans Anomalies.
 
-Placements (option d’un compte, dans l’écran Comptes : « Suivre par positions ») : sur un compte de placement (PEA, compte-titres, crypto, assurance-vie), on saisit la quantité détenue de chaque titre et ses cours à la main. La vue 360 valorise ces comptes par quantité × dernier cours + liquidités, et Anomalies signale les cours absents ou de plus de 31 jours. Pas d'achats, de ventes ni de PRU : on met la quantité à jour quand elle change. Les cours sont isolés par titre (`instrument.source_cours`) pour brancher une API plus tard.
+**Foyer et membres.** Les personnes du foyer se déclarent dans Configuration. Chaque compte a ses titulaires (plusieurs = compte joint) et chaque carte son porteur : chaque opération est ainsi rattachée à une personne, ou « partagée ». Un membre se connecte avec sa passkey ; les membres qui gèrent le foyer invitent les autres. Vue **Foyer** (tous les comptes visibles) ou **Moi** (ses opérations). Les titulaires choisissent la visibilité de chaque compte pour les autres membres : tout, totaux seulement, ou privé (appliqué côté serveur).
 
-Foyer et configuration : aucune donnée propre à un foyer n'est en dur. Les personnes du foyer (prénoms ou libellés) se déclarent dans Configuration ; elles servent de propriétaires de comptes (ou « Commun » pour un compte partagé), de contributeurs et de parts dans les charges fixes. Les contributions sont explicites : la règle automatique « virement d'un compte d'une personne vers un compte commun = contribution » (désactivable, avec la liste des liens qu'elle reconnaît) et des règles par début de libellé pour les virements venant de comptes non suivis. La catégorisation (règles, catégories de base) est une section de Configuration ; `#/categorisation` y mène. Les comptes et cartes (propriétaire, mode de débit, date de fin, comptes externes) se règlent sur l'écran Comptes. Une installation neuve démarre sans personne ni règle.
+**Frontière du foyer.** Un virement entre deux comptes du périmètre regardé est neutre ; ce qui en sort ou y entre (compte privé d'un autre membre, compte externe) est une dépense ou un revenu. Deux sortes de comptes externes : placement (PEA, assurance-vie… : solde saisi à la main, compte dans le patrimoine) et compte de passage (un compte qui sert à payer, comme un prêt : ce qu'on y verse est une dépense, avec une catégorie par défaut). Les placements peuvent être suivis par positions (quantités et cours saisis).
+
+**Catégories.** Deux niveaux, avec icône et couleur. Les règles (libellé, sens, montant, compte) passent d'abord, puis la catégorie du compte de passage, puis celle reprise de l'import ; une correction à la main peut devenir une règle. Une catégorie se supprime (ses opérations reprennent leur catégorie automatique, les règles et enveloppes qui la citent sont supprimées) ou se fusionne dans une autre (opérations, règles, enveloppes, charges fixes et sous-catégories passent sur la cible). Une opération peut être découpée en plusieurs catégories.
+
+**Analyse.** Dépenses et revenus par mois et par catégorie, par personne, épargne, flux du foyer, avec un panneau de détail par mois ou par poste.
+
+**Budget.** Pilotage du mois en pots : revenus fixes, charges fixes, enveloppes par catégorie, projets (montant visé, date facultative, part mise de côté chaque mois), épargne. Charges et revenus fixes sont reconnus par un motif de libellé et suivis échéance par échéance (payée, montant changé, à venir, absente), avec une répartition facultative entre les personnes. La détection propose les prélèvements et virements réguliers non suivis ; un paiement carte n'est proposé que s'il revient une fois par période au même montant (abonnement), pas les achats du quotidien. Un achat ponctuel au-delà d'un seuil se finance par un projet, s'étale sur quelques mois, se prend sur l'épargne ou reste dans le mois. Vue Année.
+
+**Navigation.** Recherche rapide (Ctrl K / ⌘ K) : écrans, actions, catégories, comptes, charges et revenus fixes, projets, enveloppes et opérations. Raccourcis G puis une lettre pour changer d'écran.
 
 ## Premiers pas sur une installation neuve
 
-1. Configuration → Personnes du foyer : ajouter chaque membre.
-2. Importer les exports CSV : chaque compte inconnu demande son propriétaire (une personne, ou « Commun »).
-3. Configuration → Règles de contribution : ajouter une règle par libellé pour les virements reçus d'un compte non suivi.
+1. Au premier lancement, créer sa passkey (le premier membre gère le foyer) et garder les codes de récupération.
+2. Configuration → Foyer : ajouter chaque personne ; Configuration → Membres : inviter les autres.
+3. Importer les relevés (ou connecter Qonto) : chaque compte inconnu demande ses titulaires et sa visibilité, chaque carte son porteur.
+4. Comptes : déclarer les comptes externes (placements, comptes de passage).
+5. Catégories : supprimer ou fusionner les catégories reprises de l'import qui ne servent pas, créer des règles pour les libellés sans catégorie.
+6. Budget : valider les charges et revenus fixes détectés, poser les enveloppes, les projets et l'objectif d'épargne.
 
 ## Démarrer en local
 
@@ -37,24 +48,24 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 
 | Commande | Rôle |
 | --- | --- |
-| `npm test` | Tests de l'API (parseur, dédoublonnage, débit différé, transferts, soldes, authentification, règles, découpage, statistiques, budgets, charges fixes) |
+| `npm test` | Tests de l'API (import, rapprochements, authentification et membres, visibilité des comptes, règles et catégories, statistiques, budget, charges fixes, projets) |
 | `npm run typecheck` | Types de l'API et du front |
 | `npm run build` | Build du front (`web/dist`) et de l'API (`server/dist`) |
 
 ## Organisation
 
-- `server/` : API Fastify + SQLite (better-sqlite3, mode WAL, FTS5). Migrations versionnées dans `server/migrations/`, appliquées au démarrage.
-  - `src/domain/csv.ts` : parseur des deux variantes d'export Bourso (brut et livret, ou réenregistré par Excel).
+- `server/` : API Fastify + SQLite (better-sqlite3, mode WAL). Migrations versionnées dans `server/migrations/`, appliquées au démarrage.
+  - `src/domain/csv.ts`, `src/domain/qonto.ts` : lecture des exports Boursorama et synchronisation Qonto, vers des lignes d'import neutres. Seuls ces fichiers connaissent la banque.
   - `src/domain/importer.ts` : aperçu, import tracé et annulable, empreintes de dédoublonnage.
-  - `src/domain/matching.ts` : rapprochement des règlements carte, appariement des transferts, contrôle des soldes en date de valeur.
-  - `src/domain/reconcile.ts` : recalcul idempotent des types (règlement carte, transfert interne, contribution, intérêts).
-  - `src/domain/rules.ts` : règles de catégorisation et recalcul idempotent des catégories (`categorize`).
-  - `src/domain/categorisation.ts` : vue d'ensemble de la catégorisation (origines, libellés sans catégorie).
-  - `src/domain/recurring.ts` : charges fixes (V3) : rattachement des transactions par motif (recalculé par `reconcile`, sauf rattachement manuel), échéances et statuts, alertes, détection, répartition entre les personnes.
-  - `src/domain/placements.ts` : titres, quantités détenues, cours saisis, liquidités et valorisation des comptes de placement.
-  - `src/domain/stats.ts`, `src/domain/budgets.ts`, `src/domain/splits.ts` : statistiques, budgets mensuels historisés, découpage. Tous lisent la vue SQL `ligne_budget` (une ligne par transaction, ou par part).
-  - `src/auth.ts` : passkeys WebAuthn, codes de récupération, sessions. Toutes les routes métier exigent une session.
-- `web/` : React + Vite. `src/ds/` reprend le design system V1 (tokens et composants), icônes Lucide.
+  - `src/domain/matching.ts`, `src/domain/reconcile.ts` : rapprochement des règlements carte, appariement des transferts, contrôle des soldes, recalcul idempotent des types d'opération.
+  - `src/domain/rules.ts`, `src/domain/categories.ts`, `src/domain/categorisation.ts` : règles et recalcul des catégories (`categorize`), création, suppression et fusion des catégories, vue d'ensemble.
+  - `src/domain/personnes.ts` : personne de chaque opération (porteur de carte, titulaire du compte).
+  - `src/domain/recurring.ts` : charges et revenus fixes (rattachement par motif, échéances, alertes, détection, répartition).
+  - `src/domain/stats.ts`, `src/domain/budgets.ts`, `src/domain/pilotage.ts`, `src/domain/dashboard.ts` : analyse, enveloppes, pilotage du mois et de l'année, accueil. Ils lisent la vue SQL `ligne_budget` (une ligne par opération, ou par part, avec la frontière du foyer).
+  - `src/domain/placements.ts`, `src/domain/splits.ts`, `src/domain/suppression.ts` : positions des placements, découpage, suppression d'un compte.
+  - `src/acces.ts` : visibilité des comptes pour le membre connecté (fonction SQL `acces(account_id)`). Toute lecture d'opérations filtre dessus.
+  - `src/auth.ts`, `src/membres.ts` : passkeys WebAuthn, codes de récupération, sessions, invitations. Toutes les routes métier exigent une session.
+- `web/` : React + Vite. `src/ds/` reprend le design system (tokens et composants), icônes Lucide.
 
 ## Variables d'environnement (API)
 
@@ -64,6 +75,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 | `RP_ID` | nom d'hôte de `ORIGIN` | Domaine des passkeys. |
 | `DB_FILE` | `data/budgeto.db` | Fichier SQLite. |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute de l'API. |
+| `QONTO_LOGIN` / `QONTO_SECRET_KEY` | | Clé API Qonto (sinon saisie dans l'écran Import). `QONTO_API_URL` et `QONTO_STAGING_TOKEN` pour le bac à sable. |
 
 ## Déploiement (Coolify)
 
