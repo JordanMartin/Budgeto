@@ -403,7 +403,7 @@ function RetraitCategorie({ category, meta, gestion, onCancel, onClose, onDone }
   return (
     <Modal title={`Supprimer ou fusionner ${category.nom}`} onClose={onClose}>
       <div className="stack">
-        {usage.error ? <Alert tone="danger" title="Impossible de préparer l’opération">{usage.error}</Alert> : null}
+        {usage.error && gestion ? <Alert tone="danger" title="Impossible de préparer l’opération">{usage.error}</Alert> : null}
         {u ? (
           <p className="muted">
             {porte.length ? <>Elle porte {porte.join(', ')}.</> : 'Rien ne l’utilise.'}

@@ -102,6 +102,8 @@ export interface Tx {
   note: string | null;
   /** 1 si l'opération est marquée « à vérifier ». */
   a_verifier: number;
+  /** 1 quand l'opération compte comme dépense ou revenu (un transfert qui sort du périmètre compte), 0 si neutre. */
+  comptee?: number;
   compte_nom: string;
   carte_nom: string | null;
   carte_last4: string | null;

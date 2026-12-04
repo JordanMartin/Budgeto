@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUrlState } from '../history';
-import { vueMoi, type ScreenProps } from '../App';
+import { navigate, vueMoi, type ScreenProps } from '../App';
 import { Alert, Button, Icon, Segmented } from '../ds';
-import { formatMonth } from '../format';
+import { formatMonth, moisParDefaut } from '../format';
 import { useApi } from '../hooks';
 import { ym } from './Analyse';
 import { BudgetAnnee } from './BudgetAnnee';
@@ -35,7 +35,8 @@ const shift = (m: string, n: number) => {
  */
 export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
   const prenom = vueMoi(moi) != null ? moi?.personne : null;
-  const current = ym(new Date());
+  // Même mois par défaut que l'Accueil.
+  const current = moisParDefaut();
   const [mois, setMois] = useState(params.get('mois') || current);
   const [periode, setPeriode] = useState<'mois' | 'annee'>(params.get('periode') === 'annee' ? 'annee' : 'mois');
   const [annee, setAnnee] = useState(Number(params.get('annee')) || new Date().getFullYear());
@@ -107,7 +108,7 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
           <h1 className="page-title">{prenom ? `Budget · ${prenom}` : 'Budget'}</h1>
           <p className="page-sub">
             {prenom
-              ? `Vos enveloppes, projets et épargne, comptés sur vos seules dépenses. Revenus et charges fixes sont votre part, selon leur répartition.`
+              ? `Ce qui entre sur vos comptes et ce qui en sort réellement : vos charges fixes, ce que vous versez au commun, vos dépenses. Votre part des charges communes n’est qu’un repère.`
               : 'Où vous en êtes ce mois-ci : ce qui est entré, ce qui est réservé, ce qui reste à vivre.'}
           </p>
         </div>
@@ -128,7 +129,7 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
               <Button size="sm" variant="quiet" icon="next" aria-label="Mois suivant" onClick={() => setMois(shift(mois, 1))} />
               {mois !== current ? (
                 <Button size="sm" onClick={() => setMois(current)}>
-                  Ce mois-ci
+                  Mois par défaut
                 </Button>
               ) : null}
             </>
@@ -230,9 +231,18 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
           {revenus.error ? <Alert tone="danger" title="Revenus fixes indisponibles">{revenus.error}</Alert> : null}
 
           <FoldContext.Provider value={fold}>
-            {pilotage.data ? <PilotageMoisView data={pilotage.data} mois={mois} reload={reloadPilotage} onVoir={voirSection} /> : null}
+            {pilotage.data ? <PilotageMoisView
+                data={pilotage.data}
+                mois={mois}
+                reload={reloadPilotage}
+                onVoir={voirSection}
+                autres={{ aVerifier: meta?.marquees ?? 0, anomalies: meta?.anomalies ?? 0 }}
+                onVerifier={() => navigate('transactions', { verifier: '1', accounts: 'tous' })}
+                onAnomalies={() => navigate('anomalies')}
+              /> : null}
 
             <h2 className="pil-section-title">Détail du mois</h2>
+            {prenom ? <p className="caption">Revenus et charges fixes du foyer : seuls ceux de vos comptes entrent dans votre reste à vivre ; ceux des comptes partagés sont couverts par ce que vous versez au commun.</p> : null}
             <ChargesSection ref={revenusRef} sens="credit" mois={mois} data={revenus.data} reload={reloadRevenus} meta={meta} refreshMeta={refreshMeta} />
             <ChargesSection ref={chargesRef} mois={mois} data={charges.data} reload={reloadCharges} meta={meta} refreshMeta={refreshMeta} />
             <EnveloppesSection ref={enveloppesRef} mois={mois} data={budgets.data} reload={reloadBudgets} meta={meta} />

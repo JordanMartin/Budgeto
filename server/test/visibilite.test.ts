@@ -101,4 +101,105 @@ describe('visibilité des comptes', () => {
     const r = (await f.app.inject({ method: 'POST', url: '/api/accounts', cookies: f.sam.cookies, payload: { nom: 'Livret Sam', nature: 'external', titulaires: [personneId(f.db, 'Sam')] } })).json();
     expect(f.db.prepare('SELECT visibilite FROM account WHERE id = ?').pluck().get(r.id)).toBe('totaux');
   });
+
+  it('titulaires, visibilité et suppression : réservés aux titulaires et aux membres qui gèrent le foyer', async () => {
+    const f = await foyer();
+    const s = f.sam.cookies;
+    const sam = personneId(f.db, 'Sam');
+    const alexP = personneId(f.db, 'Alex');
+    const livret = createAccount(f.db, { nom: 'Livret Alex', nature: 'external', titulaires: ['Alex'] });
+    const sansTitulaire = createAccount(f.db, { nom: 'Compte commun ancien', nature: 'external' });
+    const joint = f.db.prepare("SELECT id FROM account WHERE nom = 'Joint'").pluck().get() as number;
+    const patch = (cookies: Record<string, string>, id: number, payload: Record<string, unknown>) =>
+      f.app.inject({ method: 'PATCH', url: `/api/accounts/${id}`, cookies, payload });
+    // Sam ne peut pas se déclarer titulaire du compte d'Alex, ni le rendre privé, ni le supprimer.
+    expect((await patch(s, livret, { titulaires: [sam] })).statusCode).toBe(403);
+    expect((await patch(s, livret, { titulaires: [alexP, sam] })).statusCode).toBe(403);
+    expect((await patch(s, livret, { visibilite: 'prive' })).statusCode).toBe(403);
+    expect((await f.app.inject({ method: 'DELETE', url: `/api/accounts/${livret}`, cookies: s })).statusCode).toBe(403);
+    expect((await f.app.inject({ method: 'GET', url: `/api/accounts/${livret}/suppression`, cookies: s })).json().autorise).toBe(false);
+    expect(f.db.prepare('SELECT COUNT(*) FROM account_titulaire WHERE account_id = ?').pluck().get(livret)).toBe(1);
+    // Les autres champs restent modifiables par qui voit le compte en détail.
+    expect((await patch(s, livret, { icone: 'piggy-bank', titulaires: [alexP] })).statusCode).toBe(200);
+    // Compte sans titulaire : seul un membre qui gère le foyer en désigne.
+    expect((await patch(s, sansTitulaire, { titulaires: [sam] })).statusCode).toBe(403);
+    expect((await patch(f.alex.cookies, sansTitulaire, { titulaires: [sam] })).statusCode).toBe(200);
+    // Compte joint : Sam ne retire pas Alex, mais peut s'en retirer lui-même.
+    expect((await patch(s, joint, { titulaires: [sam] })).statusCode).toBe(403);
+    expect((await patch(s, joint, { titulaires: [alexP] })).statusCode).toBe(200);
+    // Un membre qui gère le foyer règle titulaires et visibilité d'un compte qu'il voit.
+    expect((await patch(f.alex.cookies, joint, { titulaires: [alexP, sam], visibilite: 'tout' })).statusCode).toBe(200);
+  });
+
+  it('historique des imports : seulement les comptes visibles ; annulation par qui a importé, les titulaires ou la gestion', async () => {
+    const f = await foyer();
+    const s = f.sam.cookies;
+    const batch = (nom: string) => f.db.prepare('SELECT id FROM import_batch WHERE nom_fichier = ?').pluck().get(nom) as number;
+    const list = (await f.app.inject({ method: 'GET', url: '/api/imports', cookies: s })).json() as { id: number; nom_fichier: string; annulable: boolean }[];
+    expect(list.map((b) => b.nom_fichier).sort()).toEqual(['a.csv', 'c.csv', 'd.csv']);
+    expect(Object.fromEntries(list.map((b) => [b.nom_fichier, b.annulable]))).toEqual({ 'a.csv': false, 'c.csv': true, 'd.csv': true });
+    const cancel = (cookies: Record<string, string>, nom: string) => f.app.inject({ method: 'POST', url: `/api/imports/${batch(nom)}/cancel`, cookies });
+    expect((await cancel(s, 'b.csv')).statusCode).toBe(404);
+    expect((await cancel(s, 'a.csv')).statusCode).toBe(403);
+    expect(f.db.prepare('SELECT COUNT(*) FROM "transaction" WHERE import_batch_id IN (?, ?)').pluck().get(batch('a.csv'), batch('b.csv'))).toBe(3);
+    expect((await cancel(s, 'd.csv')).statusCode).toBe(200);
+    // L'import annulé reste visible (et n'est plus annulable).
+    const apres = (await f.app.inject({ method: 'GET', url: '/api/imports', cookies: s })).json() as { nom_fichier: string; annulable: boolean; statut: string }[];
+    expect(apres.find((b) => b.nom_fichier === 'd.csv')).toMatchObject({ statut: 'cancelled', annulable: false });
+    // Alex (gestion, titulaire) voit et annule tout.
+    expect((await f.app.inject({ method: 'GET', url: '/api/imports', cookies: f.alex.cookies })).json()).toHaveLength(4);
+    expect((await cancel(f.alex.cookies, 'b.csv')).statusCode).toBe(200);
+  });
+
+  it('charges fixes : pas d’écriture sur la charge d’un compte invisible, ni vers ce compte', async () => {
+    const f = await foyer();
+    const s = f.sam.cookies;
+    const secrete = f.db.prepare("SELECT id FROM recurring WHERE nom = 'CHARGE-SECRETE-K'").pluck().get() as number;
+    expect((await f.app.inject({ method: 'PATCH', url: `/api/recurring/${secrete}`, cookies: s, payload: { nom: 'x' } })).statusCode).toBe(404);
+    expect((await f.app.inject({ method: 'DELETE', url: `/api/recurring/${secrete}`, cookies: s })).statusCode).toBe(404);
+    expect(f.db.prepare('SELECT nom FROM recurring WHERE id = ?').pluck().get(secrete)).toBe('CHARGE-SECRETE-K');
+    const base = { nom: 'Sport', libelle_op: 'contient', libelle_valeur: 'SPORT' };
+    expect((await f.app.inject({ method: 'POST', url: '/api/recurring', cookies: s, payload: { ...base, account_id: f.secret } })).statusCode).toBe(404);
+    expect((await f.app.inject({ method: 'POST', url: '/api/recurring', cookies: s, payload: { ...base, account_id: f.courant } })).statusCode).toBe(403);
+    const courantSam = f.db.prepare("SELECT id FROM account WHERE nom = 'Courant Sam'").pluck().get() as number;
+    const r = await f.app.inject({ method: 'POST', url: '/api/recurring', cookies: s, payload: { ...base, account_id: courantSam } });
+    expect(r.statusCode).toBe(200);
+    expect((await f.app.inject({ method: 'PATCH', url: `/api/recurring/${r.json().id}`, cookies: s, payload: { account_id: f.secret } })).statusCode).toBe(404);
+    expect((await f.app.inject({ method: 'PATCH', url: `/api/recurring/${r.json().id}`, cookies: s, payload: { nom: 'Sport (club)' } })).statusCode).toBe(200);
+    // Alex, titulaire, la modifie.
+    expect((await f.app.inject({ method: 'PATCH', url: `/api/recurring/${secrete}`, cookies: f.alex.cookies, payload: { nom: 'CHARGE-SECRETE-K2' } })).statusCode).toBe(200);
+  });
+
+  it('personnes, seuil d’achat ponctuel et Qonto : réservés aux membres qui gèrent le foyer', async () => {
+    const f = await foyer();
+    const s = f.sam.cookies;
+    const alexP = personneId(f.db, 'Alex');
+    const refus: [string, string, Record<string, unknown>?][] = [
+      ['POST', '/api/personnes', { nom: 'Intrus' }],
+      ['PATCH', `/api/personnes/${alexP}`, { nom: 'Renommé' }],
+      ['DELETE', `/api/personnes/${alexP}`],
+      ['PUT', '/api/budget/reglages', { seuil: 1000 }],
+      ['PUT', '/api/qonto', { login: 'x', secret: 'y' }],
+      ['DELETE', '/api/qonto'],
+      ['POST', '/api/qonto/ignores', { iban: 'FR76' }],
+      ['DELETE', '/api/qonto/ignores/FR76'],
+    ];
+    for (const [method, url, payload] of refus)
+      expect((await f.app.inject({ method: method as 'POST', url, cookies: s, payload })).statusCode, `${method} ${url}`).toBe(403);
+    expect(f.db.prepare('SELECT nom FROM personne WHERE id = ?').pluck().get(alexP)).toBe('Alex');
+    expect((await f.app.inject({ method: 'POST', url: '/api/personnes', cookies: f.alex.cookies, payload: { nom: 'Léo' } })).statusCode).toBe(200);
+    expect((await f.app.inject({ method: 'PUT', url: '/api/budget/reglages', cookies: f.alex.cookies, payload: { seuil: 1000 } })).statusCode).toBe(200);
+  });
+
+  it('les compteurs ne trahissent pas un compte privé', async () => {
+    const f = await foyer();
+    f.db.prepare('UPDATE "transaction" SET a_verifier = 1 WHERE id = ?').run(f.txSecret);
+    const personnes = async (cookies: Record<string, string>) =>
+      ((await f.app.inject({ method: 'GET', url: '/api/personnes', cookies })).json() as { nom: string; usage: Record<string, number> }[]).find((p) => p.nom === 'Alex')!.usage;
+    expect(await personnes(f.sam.cookies)).toMatchObject({ comptes: 2, cartes: 0 });
+    expect(await personnes(f.alex.cookies)).toMatchObject({ comptes: 3, cartes: 1 });
+    const marquees = async (cookies: Record<string, string>) => (await f.app.inject({ method: 'GET', url: '/api/meta', cookies })).json().marquees;
+    expect(await marquees(f.sam.cookies)).toBe(0);
+    expect(await marquees(f.alex.cookies)).toBe(1);
+  });
 });

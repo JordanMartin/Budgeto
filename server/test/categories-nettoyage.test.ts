@@ -109,5 +109,6 @@ describe('supprimer et fusionner une catégorie', () => {
     expect(r.statusCode).toBe(403);
     const fusion = await app.inject({ method: 'DELETE', url: `/api/categories/${autres}?vers=${autres}`, cookies });
     expect(fusion.statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: `/api/categories/${autres}/usage`, cookies })).statusCode).toBe(403);
   });
 });

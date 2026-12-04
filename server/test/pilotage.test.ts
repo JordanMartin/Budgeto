@@ -121,21 +121,23 @@ describe('pilotage du mois', () => {
 });
 
 describe('pilotage de l’année', () => {
-  it('donne chaque mois revenus, fixes, courant, achats ponctuels et mis de côté', () => {
+  it('donne chaque mois revenus, fixes, courant, achats ponctuels et solde', () => {
     const { db, darty, noel } = setup();
     financer(db, darty, 'projet', { projetId: noel });
     const a = pilotageAnnee(db, 2026, REF);
     expect(a.mois).toHaveLength(12);
     const oct = a.mois[9];
-    expect(oct).toMatchObject({ prevu: false, revenus: 300000, fixes: 100000, courant: 0, achats: 0, net: 200000 });
+    expect(oct).toMatchObject({ prevu: false, revenus: 300000, fixes: 100000, courant: 0, achats: 0, commun: 0, solde: 200000 });
     const nov = a.mois[10];
     expect(nov).toMatchObject({ prevu: false, revenus: 300000, fixes: 100000, courant: 46000, achats: 44900 });
-    expect(nov.net).toBe(300000 - 100000 - 46000 - 44900);
+    expect(nov.solde).toBe(300000 - 100000 - 46000 - 44900);
     const dec = a.mois[11];
     // Décembre est prévu ; Noël a déjà servi, il n'est plus un achat attendu.
     expect(dec).toMatchObject({ prevu: true, revenus: 300000, fixes: 100000, courant: 50000, achats: 0 });
     expect(a.total.nbAchats).toBe(1);
-    expect(a.total.objectifEpargne).toBe(2 * 50000);
+    // Objectif face à l'épargne réelle sur les mois passés (novembre), et sur toute l'année.
+    expect(a.total.objectifEpargne).toBe(50000);
+    expect(a.total.objectifEpargneAnnee).toBe(2 * 50000);
     expect(a.projets.map((p) => p.nom)).toContain('Cadeaux de Noël');
     const alim = a.enveloppes.find((e) => e.nom === 'Alimentation')!;
     expect(alim.mois[10]).toMatchObject({ budget: 50000, depense: 40000, reel: true });

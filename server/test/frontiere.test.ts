@@ -5,8 +5,8 @@ import { commitImport } from '../src/domain/importer.js';
 import { categorize } from '../src/domain/rules.js';
 import { reconcile } from '../src/domain/reconcile.js';
 import { stats } from '../src/domain/stats.js';
-import { accounts360 } from '../src/domain/queries.js';
-import { connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
+import { accounts360, listTransactions } from '../src/domain/queries.js';
+import { connecter, createAccount, createCard, csvBrut, memoryDb } from './helpers.js';
 
 const ALEX = '00040000021';
 const SAM = '00040000022';
@@ -112,5 +112,80 @@ describe('frontière du périmètre', () => {
     reconcile(db);
     categorize(db);
     expect(db.prepare("SELECT category_id, category_source FROM \"transaction\" WHERE libelle_brut = 'VIR CERA PRET'").get()).toEqual({ category_id: autre, category_source: 'rule' });
+  });
+});
+
+/** Le foyer type, plus un achat carte et son avoir (remboursement partiel) sur le compte d'Alex. */
+function foyerAvecAvoir() {
+  const f = foyer();
+  commitImport(f.db, [
+    {
+      name: 'alex-cb.csv',
+      content: csvBrut([
+        { op: '2026-11-12', lib: 'CB SPORT', amount: -5000, num: ALEX, compte: 'Banque', solde: 0 },
+        { op: '2026-11-15', lib: 'AVOIR CB SPORT', amount: 1500, num: ALEX, compte: 'Banque', solde: 0 },
+      ]),
+    },
+  ]);
+  const carte = createCard(f.db, f.alex, '4970XXXXXXXX1234', 'immediate', 'Alex');
+  f.db.prepare("UPDATE \"transaction\" SET card_id = ? WHERE libelle_brut IN ('CB SPORT', 'AVOIR CB SPORT')").run(carte);
+  return f;
+}
+
+describe('totaux de l’écran Transactions', () => {
+  const periode = { from: '2026-11-01', to: '2026-11-30' };
+
+  it('un avoir carte réduit les dépenses au lieu de compter comme revenu, comme dans l’Analyse', () => {
+    const { db, alex } = foyerAvecAvoir();
+    const t = listTransactions(db, { ...periode, accounts: [alex] }).totaux;
+    expect(t.revenus).toBe(280000);
+    // Le virement au joint sort du périmètre (dépense) ; celui vers le PEA est de l'épargne, neutre.
+    expect(t.depenses).toBe(-(120000 + 6000 + 5000 - 1500));
+    expect(t.somme).toBe(t.revenus + t.depenses);
+    const s = stats(db, { from: '2026-11', to: '2026-11', accounts: [alex] });
+    expect([t.revenus, -t.depenses]).toEqual([s.total.revenus, s.total.depenses]);
+  });
+
+  it('mêmes totaux que l’Analyse pour chaque périmètre (foyer, joint seul, un compte perso, perso + joint)', () => {
+    const { db, alex, joint } = foyerAvecAvoir();
+    for (const accounts of [undefined, [joint], [alex], [alex, joint]]) {
+      const t = listTransactions(db, { ...periode, accounts }).totaux;
+      const s = stats(db, { from: '2026-11', to: '2026-11', accounts });
+      expect({ accounts, revenus: t.revenus, depenses: -t.depenses }).toEqual({ accounts, revenus: s.total.revenus, depenses: s.total.depenses });
+    }
+  });
+
+  it('compte joint seul : les virements des comptes perso sont listés et comptés comme revenus', () => {
+    const { db, joint } = foyer();
+    const r = listTransactions(db, { ...periode, accounts: [joint] });
+    const apports = (r.rows as { libelle_brut: string; type: string; comptee: number }[]).filter((x) => x.libelle_brut.startsWith('VIR DE'));
+    expect(apports).toHaveLength(2);
+    expect(apports.every((x) => x.type === 'transfert_interne' && x.comptee === 1)).toBe(true);
+    // Le virement vers le livret reste un mouvement neutre, masqué par défaut.
+    expect((r.rows as { libelle_brut: string }[]).some((x) => x.libelle_brut === 'VIR EPARGNE')).toBe(false);
+    // Vue Foyer : les mêmes virements sont neutres, donc masqués.
+    const foyerRows = listTransactions(db, periode).rows as { libelle_brut: string }[];
+    expect(foyerRows.some((x) => x.libelle_brut.startsWith('VIR DE') || x.libelle_brut === 'VIR VERS JOINT')).toBe(false);
+  });
+
+  it('dépenses et revenus « comptés » (liens depuis l’Analyse) : l’avoir est dans les dépenses', () => {
+    const { db, alex } = foyerAvecAvoir();
+    const dep = listTransactions(db, { ...periode, accounts: [alex], sens: 'depenses' });
+    expect((dep.rows as { libelle_brut: string }[]).map((x) => x.libelle_brut)).toContain('AVOIR CB SPORT');
+    expect(dep.totaux.revenus).toBe(0);
+    const rev = listTransactions(db, { ...periode, accounts: [alex], sens: 'revenus' });
+    expect((rev.rows as { libelle_brut: string }[]).map((x) => x.libelle_brut)).toEqual(['VIR SALAIRE ACME']);
+  });
+
+  it('compte perso privé : pour l’autre membre, son apport au joint est un revenu dans Transactions comme dans l’Analyse', async () => {
+    const { db, sam } = foyerAvecAvoir();
+    db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(sam);
+    const app = await buildApp(db, loadConfig({ ORIGIN: 'http://localhost:5173' }));
+    for (const nom of ['Alex', 'Sam']) {
+      const { cookies } = await connecter(db, app, nom);
+      const s = (await app.inject({ method: 'GET', url: '/api/stats?from=2026-11&to=2026-11', cookies })).json().total;
+      const t = (await app.inject({ method: 'GET', url: '/api/transactions?from=2026-11-01&to=2026-11-30', cookies })).json().totaux;
+      expect({ nom, revenus: t.revenus, depenses: -t.depenses }).toEqual({ nom, revenus: s.revenus, depenses: s.depenses });
+    }
   });
 });

@@ -1,4 +1,5 @@
 import type { DB } from '../db.js';
+import { perimetreSqlDe } from './perimetre.js';
 import { addMonths, DEPENSE_SQL, monthEnd } from './stats.js';
 
 /**
@@ -14,7 +15,7 @@ import { addMonths, DEPENSE_SQL, monthEnd } from './stats.js';
  * Un achat ponctuel payé par un projet ou par l'épargne ne compte pas non plus (voir pilotage.ts).
  *
  * Portée : les enveloppes du foyer (personne 0) comptent toutes les dépenses visibles ; celles d'une personne
- * (vue Moi) ne comptent que ses opérations. Chaque vue a ses propres enveloppes.
+ * (vue Moi) ne comptent que les dépenses de son périmètre (ses comptes, voir perimetre.ts). Chaque vue a ses propres enveloppes.
  */
 
 /** Exclut les lignes dont l'opération est rattachée à une charge fixe active (alias de ligne_budget : l). */
@@ -51,14 +52,14 @@ export function activeBudgets(db: DB, mois: string, personne = 0) {
     .all(personne, mois) as { category_id: number; montant: number; mois_debut: string }[];
 }
 
-/** Filtre sur la personne d'une ligne de budget (alias l) : aucune pour le foyer. */
-const personneDe = (personne: number) => (personne ? ` AND l.personne_id = ${Number(personne)}` : '');
+/** Filtre sur le périmètre d'une ligne de budget (alias l) : aucun pour le foyer, celui de la vue Moi sinon. */
+const personneDe = (db: DB, personne: number) => perimetreSqlDe(db, personne, 'l');
 
 /** Dépense d'une catégorie (et de ses sous-catégories) entre deux mois inclus. */
 function spentStmt(db: DB, personne: number) {
   return db.prepare(
     `SELECT COALESCE(-SUM(l.montant), 0) FROM ligne_budget l LEFT JOIN category c ON c.id = l.category_id
-     WHERE l.date_budget BETWEEN ? AND ? AND (l.category_id = ? OR c.parent_id = ?) AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL} AND ${HORS_FINANCES_SQL}${personneDe(personne)}`,
+     WHERE l.date_budget BETWEEN ? AND ? AND (l.category_id = ? OR c.parent_id = ?) AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL} AND ${HORS_FINANCES_SQL}${personneDe(db, personne)}`,
   ).pluck();
 }
 
@@ -102,7 +103,7 @@ export function budgetsForMonth(db: DB, mois: string, personne = 0) {
   const rows = db
     .prepare(
       `SELECT l.category_id AS id, -SUM(l.montant) AS s FROM ligne_budget l LEFT JOIN category c ON c.id = l.category_id
-       WHERE l.date_budget BETWEEN ? AND ? AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL} AND ${HORS_FINANCES_SQL}${personneDe(personne)} GROUP BY l.category_id`,
+       WHERE l.date_budget BETWEEN ? AND ? AND ${DEPENSE_SQL} AND ${HORS_CHARGES_SQL} AND ${HORS_FINANCES_SQL}${personneDe(db, personne)} GROUP BY l.category_id`,
     )
     .all(start, end) as { id: number | null; s: number }[];
   const hors = new Map<number | null, { categoryId: number | null; nom: string; couleur: string | null; depense: number }>();

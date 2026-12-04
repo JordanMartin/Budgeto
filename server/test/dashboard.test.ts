@@ -78,13 +78,13 @@ describe('tableau de bord', () => {
     expect(d.categories[1].moyenne3).toBe(Math.round((40000 + 45000) / 3));
   });
 
-  it('trie les budgets du plus consommé au moins consommé', () => {
+  it('reprend les enveloppes du budget et leurs dépassements', () => {
     const { db, cat } = setup();
     setBudget(db, cat('Alimentation'), '2026-09', 60000);
     setBudget(db, cat('Loisirs'), '2026-09', 12000);
     const d = dashboard(db, '2026-11', '2026-11-20');
-    expect(d.budgets.lignes.map((l) => l.nom)).toEqual(['Loisirs', 'Alimentation']);
-    expect(d.budgets.total.depense).toBe(51240 + 13800);
+    expect(d.budget.pots.enveloppes).toMatchObject({ prevu: 72000, depense: 51240 + 13800, depassement: 1800 });
+    expect(d.aTraiter.depassees.map((l) => l.nom)).toEqual(['Loisirs']);
     expect(d.rythme).toBeCloseTo(20 / 30);
   });
 
@@ -116,12 +116,12 @@ describe('tableau de bord', () => {
 
   it('liste les opérations à vérifier et les dernières opérations', () => {
     const { db } = setup();
-    expect(dashboard(db, '2026-11', '2026-12-03').aVerifier).toEqual({ total: 0, operations: [] });
+    expect(dashboard(db, '2026-11', '2026-12-03').aTraiter.aVerifier).toEqual({ total: 0, operations: [] });
     const id = db.prepare('SELECT id FROM "transaction" ORDER BY id LIMIT 1').pluck().get() as number;
     db.prepare('UPDATE "transaction" SET a_verifier = 1 WHERE id = ?').run(id);
     const d = dashboard(db, '2026-11', '2026-12-03');
-    expect(d.aVerifier.total).toBe(1);
-    expect((d.aVerifier.operations[0] as { id: number }).id).toBe(id);
+    expect(d.aTraiter.aVerifier.total).toBe(1);
+    expect((d.aTraiter.aVerifier.operations[0] as { id: number }).id).toBe(id);
     expect(d.operations).toHaveLength(5);
     expect((d.operations[0] as { date_op: string }).date_op).toBe('2026-11-20');
   });

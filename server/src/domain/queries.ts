@@ -3,6 +3,7 @@ import { checkBalances, pairTransfers } from './matching.js';
 import { recurringAlerts } from './recurring.js';
 import { accountPositions, listInstruments, STALE_PRICE_DAYS, trackedAccountIds } from './placements.js';
 import { titulaireNames } from './personnes.js';
+import { depenseSql, neutreSql, revenuSql, TX_COLONNES } from './stats.js';
 
 // ---------------------------------------------------------------------------
 // Transactions
@@ -18,11 +19,19 @@ export interface TxFilters {
   to?: string;
   min?: number; // centimes, sur la valeur absolue
   max?: number;
-  sens?: 'debit' | 'credit';
+  /**
+   * debit / credit : signe du montant. depenses / revenus : selon les règles de comptage de l'Analyse (un avoir carte
+   * est une dépense négative, un transfert qui sort du périmètre compte).
+   */
+  sens?: 'debit' | 'credit' | 'depenses' | 'revenus';
   categories?: number[];
   /** Catégories prises seules, sans leurs sous-catégories (le « sans sous-catégorie » d'une catégorie parente). */
   exact?: boolean;
-  types?: string[]; // par défaut : normal (règlements carte et transferts masqués)
+  /**
+   * Par défaut : les opérations comptées, comme dans l'Analyse (règlements carte et transferts internes masqués,
+   * sauf un transfert dont l'autre côté sort du périmètre : il compte comme revenu ou dépense).
+   */
+  types?: string[];
   /** Personnes (identifiants) ; null = opérations partagées, sans personne. */
   personnes?: (number | null)[];
   /** Charges fixes : transactions rattachées à l'une d'elles. */
@@ -70,6 +79,8 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
   if (f.max != null) (where.push('ABS(t.montant) <= ?'), params.push(f.max));
   if (f.sens === 'debit') where.push('t.montant < 0');
   if (f.sens === 'credit') where.push('t.montant > 0');
+  if (f.sens === 'depenses') where.push(depenseSql(f.accounts, TX_COLONNES));
+  if (f.sens === 'revenus') where.push(revenuSql(f.accounts, TX_COLONNES));
   const catParts: string[] = [];
   if (f.categories?.length) {
     // Une transaction découpée correspond si l'une de ses parts est dans la catégorie (ou ses sous-catégories).
@@ -96,7 +107,8 @@ function buildWhere(f: TxFilters): { sql: string; params: unknown[] } {
     if (f.sources.includes('aucune')) parts.push('t.category_id IS NULL');
     where.push(`(${parts.join(' OR ')})`);
   }
-  inList('t.type', f.types?.length ? f.types : ['normal']);
+  if (f.types?.length) inList('t.type', f.types);
+  else where.push(`NOT ${neutreSql(f.accounts, TX_COLONNES)}`);
   if (f.personnes?.length) {
     const ids = f.personnes.filter((p): p is number => p != null);
     const parts: string[] = [];
@@ -122,7 +134,8 @@ const FROM = `FROM "transaction" t
   LEFT JOIN card k ON k.id = t.card_id
   LEFT JOIN category c ON c.id = t.category_id
   LEFT JOIN category cp ON cp.id = c.parent_id
-  LEFT JOIN personne pe ON pe.id = t.personne_id`;
+  LEFT JOIN personne pe ON pe.id = t.personne_id
+  LEFT JOIN account ca ON ca.id = t.contrepartie_id`;
 
 export const TX_SORTS = ['date', 'libelle', 'categorie', 'compte', 'montant'] as const;
 export type TxSort = (typeof TX_SORTS)[number];
@@ -169,7 +182,7 @@ export interface TxGroupe {
 }
 
 /**
- * Opérations de la sélection regroupées par libellé affiché (un commerçant : Auchan, Amazon…), mouvements internes exclus,
+ * Opérations de la sélection regroupées par libellé affiché (un commerçant : Auchan, Amazon…), mouvements neutres exclus,
  * les plus gros montants d'abord.
  */
 export function groupTransactions(db: DB, f: TxFilters, limit = 100): { groupes: TxGroupe[]; total: number } {
@@ -178,7 +191,7 @@ export function groupTransactions(db: DB, f: TxFilters, limit = 100): { groupes:
   const all = db
     .prepare(
       `SELECT MIN(${LIBELLE_SQL}) AS libelle, COUNT(*) AS nb, SUM(${amountExpr}) AS total, MAX(t.date_op) AS derniere
-       ${FROM} ${sql} AND t.type NOT IN ('transfert_interne', 'reglement_carte')
+       ${FROM} ${sql} AND NOT ${neutreSql(f.accounts, TX_COLONNES)}
        GROUP BY ${LIBELLE_SQL} COLLATE NOCASE ORDER BY ABS(SUM(${amountExpr})) DESC, nb DESC`,
     )
     .all(...amountParams, ...params, ...amountParams) as TxGroupe[];
@@ -192,23 +205,29 @@ export function listTransactions(db: DB, f: TxFilters) {
   const pageSize = Math.min(Math.max(f.pageSize ?? 50, 1), 500);
   const page = Math.max(f.page ?? 1, 1);
 
+  // Règles de comptage de l'Analyse (stats.ts), sur le même périmètre (filtre de comptes) : un avoir carte réduit
+  // les dépenses, un transfert dont l'autre côté sort du périmètre est un revenu ou une dépense, le reste est neutre.
+  const DEPENSE = depenseSql(f.accounts, TX_COLONNES);
+  const REVENU = revenuSql(f.accounts, TX_COLONNES);
   const rows = db
     .prepare(
       `SELECT t.*,
         a.nom AS compte_nom, k.nom AS carte_nom, k.last4 AS carte_last4, pe.nom AS personne_nom,
         c.nom AS categorie_nom, c.couleur AS categorie_couleur, cp.nom AS categorie_parent_nom, cp.couleur AS categorie_parent_couleur,
         (SELECT COUNT(*) FROM transaction_split s WHERE s.transaction_id = t.id) AS nb_parts,
-        (SELECT r.nom FROM recurring r WHERE r.id = t.recurring_id) AS charge_nom
+        (SELECT r.nom FROM recurring r WHERE r.id = t.recurring_id) AS charge_nom,
+        CASE WHEN ${DEPENSE} OR ${REVENU} THEN 1 ELSE 0 END AS comptee
        ${FROM} ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
     )
     .all(...params, pageSize, (page - 1) * pageSize);
 
+  // Dépenses en négatif (somme des montants : un avoir carte les réduit), revenus en positif.
   const totals = db
     .prepare(
       `SELECT COUNT(*) AS nombre, COALESCE(SUM(${amountExpr}), 0) AS somme,
-        COALESCE(SUM(CASE WHEN t.montant < 0 THEN ${amountExpr} END), 0) AS depenses,
-        COALESCE(SUM(CASE WHEN t.montant > 0 THEN ${amountExpr} END), 0) AS revenus
-       ${FROM} ${sql} AND t.type NOT IN ('transfert_interne', 'reglement_carte')`,
+        COALESCE(SUM(CASE WHEN ${DEPENSE} THEN ${amountExpr} END), 0) AS depenses,
+        COALESCE(SUM(CASE WHEN ${REVENU} THEN ${amountExpr} END), 0) AS revenus
+       ${FROM} ${sql} AND (${DEPENSE} OR ${REVENU})`,
     )
     .get(...amountParams, ...amountParams, ...amountParams, ...params) as { nombre: number; somme: number; depenses: number; revenus: number };
   const total = db.prepare(`SELECT COUNT(*) ${FROM} ${sql}`).pluck().get(...params) as number;
