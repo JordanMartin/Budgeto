@@ -125,8 +125,22 @@ export interface FluxPot {
 }
 
 /** Diagramme de flux : les sources se rejoignent dans le total, qui se répartit entre les pots. */
+/**
+ * Centres des étiquettes d'une colonne : au plus près du milieu de leur bande, sans se chevaucher (écart minimal `pas`),
+ * dans les limites [haut, bas]. Une étiquette décalée garde un trait vers sa bande.
+ */
+export function espacerEtiquettes(ideaux: number[], pas: number, haut: number, bas: number): number[] {
+  const c = [...ideaux];
+  for (let i = 0; i < c.length; i++) c[i] = Math.max(c[i], i ? c[i - 1] + pas : haut);
+  for (let i = c.length - 1; i >= 0; i--) c[i] = Math.min(c[i], i < c.length - 1 ? c[i + 1] - pas : bas);
+  for (let i = 0; i < c.length; i++) c[i] = Math.max(c[i], i ? c[i - 1] + pas : haut);
+  return c;
+}
+
 export function Flux({ sources, pots, total, height = 300, label }: { sources: FluxSource[]; pots: FluxPot[]; total: number; height?: number; label: string }) {
   const [ref, W] = useWidth<HTMLDivElement>();
+  // Écran étroit : les noms des sources passent à droite de leur barre, sur les rubans clairs, au lieu d'être coupés à gauche.
+  const etroit = W > 0 && W < 520;
   const H = height;
   const nw = 12;
   const pts = pots.filter((p) => p.montant > 0);
@@ -135,11 +149,11 @@ export function Flux({ sources, pots, total, height = 300, label }: { sources: F
   const scaleTotal = Math.max(total, out, 1);
   const gap = 10;
   const sc = (H - 36 - gap * Math.max(0, pts.length - 1)) / scaleTotal;
-  const labelL = Math.min(130, W * 0.24);
-  const labelR = Math.min(140, W * 0.27);
+  const labelL = etroit ? 2 : Math.min(130, W * 0.24);
+  const labelR = Math.min(150, Math.max(108, W * 0.3));
   const lx = labelL;
   const rx = W - labelR - nw;
-  const mx = lx + (rx - lx) * 0.45;
+  const mx = lx + (rx - lx) * (etroit ? 0.5 : 0.45);
   const rib = (x0: number, y0: number, x1: number, y1: number, h: number) => {
     const m = (x0 + x1) / 2;
     return `M${x0} ${y0} C${m} ${y0} ${m} ${y1} ${x1} ${y1} L${x1} ${y1 + h} C${m} ${y1 + h} ${m} ${y0 + h} ${x0} ${y0 + h} Z`;
@@ -154,8 +168,20 @@ export function Flux({ sources, pots, total, height = 300, label }: { sources: F
   });
   const my = (H - total * sc) / 2;
   let mo = my;
+  // Bandes des pots, puis leurs étiquettes (nom + montant, deux lignes) espacées pour ne pas se chevaucher.
   let ry = 18;
+  const P = pts.map((p) => {
+    const h = p.montant * sc;
+    const o = { ...p, y: ry, h };
+    ry += h + gap;
+    return o;
+  });
+  const LIGNE = 31;
+  const centresP = espacerEtiquettes(P.map((p) => p.y + p.h / 2), LIGNE, 14, H - 18);
+  const centresS = espacerEtiquettes(S.map((o) => o.y + o.h / 2), LIGNE, 14, H - 18);
   let mo2 = (H - out * sc) / 2;
+  const xs = etroit ? lx + nw + 6 : lx - 8;
+  const anchorS = etroit ? 'start' : 'end';
   return (
     <div ref={ref} className="flux" style={{ height: H }} role="img" aria-label={label}>
       {W > 0 ? (
@@ -165,28 +191,28 @@ export function Flux({ sources, pots, total, height = 300, label }: { sources: F
             mo += o.h;
             return <path key={'s' + o.nom} d={d} className={'flux-rib is-in' + (o.attendu ? ' is-attendu' : '')} />;
           })}
-          {pts.map((p) => {
-            const h = p.montant * sc;
-            const d = rib(mx + nw, mo2, rx, ry, h);
-            const y = ry;
-            mo2 += h;
-            ry += h + gap;
+          {P.map((p, i) => {
+            const d = rib(mx + nw, mo2, rx, p.y, p.h);
+            mo2 += p.h;
+            const c = centresP[i];
+            const decale = Math.abs(c - (p.y + p.h / 2)) > 2;
             return (
               <g key={'p' + p.nom}>
                 <path d={d} fill={p.color} className="flux-rib" />
-                <rect x={rx} y={y} width={nw} height={Math.max(2, h)} rx={3} fill={p.color} />
-                <text x={rx + nw + 8} y={y + h / 2 - 2} className="flux-name">{p.nom}</text>
-                <text x={rx + nw + 8} y={y + h / 2 + 13} className="flux-sub">{euros(p.montant)} · {Math.round((p.montant / Math.max(1, total)) * 100)} %</text>
+                <rect x={rx} y={p.y} width={nw} height={Math.max(2, p.h)} rx={3} fill={p.color} />
+                {decale ? <path d={`M${rx + nw + 1} ${p.y + p.h / 2} L${rx + nw + 5} ${c - 6}`} className="flux-lead" /> : null}
+                <text x={rx + nw + 8} y={c - 2} className="flux-name">{p.nom}</text>
+                <text x={rx + nw + 8} y={c + 13} className="flux-sub">{euros(p.montant)} · {Math.round((p.montant / scaleTotal) * 100)} %</text>
               </g>
             );
           })}
           <rect x={mx} y={my} width={nw} height={Math.max(2, total * sc)} rx={3} className="flux-node" />
           <text x={mx + nw / 2} y={my - 6} textAnchor="middle" className="flux-name">{euros(total)}</text>
-          {S.map((o) => (
+          {S.map((o, i) => (
             <g key={'n' + o.nom}>
               <rect x={lx} y={o.y} width={nw} height={o.h} rx={2} className={'flux-node' + (o.attendu ? ' is-attendu' : '')} />
-              <text x={lx - 8} y={o.y + o.h / 2 - 2} textAnchor="end" className="flux-name is-src">{o.nom}</text>
-              <text x={lx - 8} y={o.y + o.h / 2 + 13} textAnchor="end" className={'flux-sub' + (o.attendu ? ' is-attendu' : '')}>{o.sub ?? euros(o.montant)}</text>
+              <text x={xs} y={centresS[i] - 2} textAnchor={anchorS} className="flux-name is-src">{o.nom}</text>
+              <text x={xs} y={centresS[i] + 13} textAnchor={anchorS} className={'flux-sub' + (o.attendu ? ' is-attendu' : '')}>{o.sub ?? euros(o.montant)}</text>
             </g>
           ))}
         </svg>
@@ -286,7 +312,7 @@ export function PilotageMoisView({
           <Pot label={POTS.projets.label} icon={POTS.projets.icon} color={POTS.projets.color} reste={pots.projets.solde} sur={Math.max(pots.projets.cible, pots.projets.solde)} empty={!projetsActifs.length}
             sub={projetsActifs.length ? `de côté${pots.projets.cible ? ` sur ${euros(pots.projets.cible)}` : ''} · ${euros(pots.projets.part)} ce mois` : 'aucun projet'}
             action={!projetsActifs.length ? <button type="button" className="link-btn caption" onClick={() => setProjet('new')}>Créer un projet</button> : undefined} />
-          <Pot label={POTS.epargne.label} icon={POTS.epargne.icon} color={POTS.epargne.color} reste={Math.max(0, pots.epargne.objectif - pots.epargne.realise)} sur={pots.epargne.objectif} empty={!pots.epargne.objectif && !pots.epargne.realise}
+          <Pot label={POTS.epargne.label} icon={POTS.epargne.icon} color={POTS.epargne.color} reste={Math.max(0, pots.epargne.realise)} sur={Math.max(pots.epargne.objectif, pots.epargne.realise)} empty={!pots.epargne.objectif && !pots.epargne.realise}
             sub={<EpargneSub e={pots.epargne} />}
             action={!pots.epargne.objectif ? <button type="button" className="link-btn caption" onClick={() => setEpargne(true)}>Poser un objectif</button> : undefined} />
           <Pot label={POTS.libre.label} icon={POTS.libre.icon} color={POTS.libre.color} reste={pots.libre.reste} sur={Math.max(0, pots.libre.prevu)} empty={pots.libre.prevu <= 0}
@@ -313,7 +339,9 @@ export function PilotageMoisView({
 function EpargneSub({ e }: { e: PilotageMois['pots']['epargne'] }) {
   const pris = e.prise ? ` · ${euros(e.prise)} pris pour un achat` : '';
   if (!e.objectif) return <>{e.realise ? `${euros(e.realise)} épargnés, sans objectif` : 'pas d’objectif'}{pris}</>;
-  return <>{euros(Math.max(0, e.realise))} épargnés sur {euros(e.objectif)} visés{pris}</>;
+  // Le pot Épargne se remplit avec les virements réels : vide tant que rien n'est épargné.
+  const reste = e.objectif - Math.max(0, e.realise);
+  return <>épargnés sur {euros(e.objectif)} visés{reste > 0 ? ` · encore ${euros(reste)}` : ' · objectif atteint'}{pris}</>;
 }
 
 /** Versé au commun : le réel, et la part théorique des charges communes comme repère. */
@@ -442,6 +470,7 @@ function ProjetsPanel({ projets, mois, onNew, onEdit, reload }: { projets: EtatP
   };
   return (
     <Panel
+      id="projets"
       title="Projets"
       icon="layers"
       subtitle={projets.length ? `${euros(misDeCote)} mis de côté${cible ? ` sur ${euros(cible)} visés` : ''} · ${euros(part)} réservés ce mois` : 'Mettez de côté chaque mois pour les achats ponctuels : cadeaux, vacances, équipement…'}

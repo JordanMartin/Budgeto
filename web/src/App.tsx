@@ -181,6 +181,9 @@ export function App() {
     { id: 'transactions', label: 'Transactions', icon: 'list', section: 'Suivre' },
     { id: 'analyse', label: 'Analyse', icon: 'chart' },
     { id: 'budget', label: 'Budget', icon: 'budget', section: 'Prévoir', subs: [
+      { label: 'Mois', href: '#/budget' },
+      { label: 'Année', href: '#/budget?periode=annee' },
+      { label: 'Projets', href: '#/budget?voir=projets' },
       { label: 'Revenus fixes', href: '#/budget?voir=revenus-fixes' },
       { label: 'Charges fixes', href: '#/budget?voir=charges-fixes' },
       { label: 'Enveloppes', href: '#/budget?voir=enveloppes' },

@@ -125,9 +125,6 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
               Mois par défaut
             </Button>
           ) : null}
-          <Button variant="primary" icon="upload" onClick={() => navigate('import')}>
-            Importer des relevés
-          </Button>
         </div>
       </header>
 

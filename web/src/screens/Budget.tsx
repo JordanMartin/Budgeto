@@ -78,7 +78,7 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
 
   // Section demandée par un lien (accueil, anomalies) : on y descend une fois les données chargées.
   const scrolled = useRef(false);
-  const loaded = !!charges.data && !!budgets.data && !!revenus.data;
+  const loaded = !!charges.data && !!budgets.data && !!revenus.data && (voir !== 'projets' || !!pilotage.data);
   useEffect(() => {
     if (!voir || !loaded || scrolled.current) return;
     scrolled.current = true;

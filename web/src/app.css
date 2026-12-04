@@ -912,6 +912,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .flux-name.is-src { font-weight: 400; }
 .flux-sub { font-size: 12px; fill: var(--ink-muted); }
 .flux-sub.is-attendu { fill: var(--credit); }
+.flux-lead { stroke: var(--ink-muted); stroke-width: 1; fill: none; opacity: 0.6; }
 .flux text { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 
 .pots { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-5); }
@@ -1032,3 +1033,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .rav-legend.is-inline li span { flex: none; }
 .todo-list li.todo-sub { display: block; padding: 0 0 var(--space-2); border-top: 0; }
 .todo-list li.todo-sub .dash-list { padding: 0; }
+/* Vue Année : mois sans données (avant le premier import) et mois en cours. */
+.cols-vide-zone { fill: none; stroke: var(--border); stroke-dasharray: 3 4; }
+.cols-vide .cols-tick { opacity: 0.55; }
+.cols-tick.is-en-cours { font-weight: 600; fill: var(--ink); }
