@@ -553,13 +553,52 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
   return sync;
 }
 
-export async function previewConnexion(db: DB, client: EbClient, id: number): Promise<ImportPreview> {
-  return previewSources(db, (await fetchConnexion(db, client, id, { fresh: true })).sources);
+/**
+ * Opérations déjà présentes par une autre source (fichier, autre synchronisation) sur un compte rattaché
+ * à la banque : même compte, même montant, à un jour près, chacune ne couvrant qu'une opération. Elles
+ * sont écartées, pour qu'une banque d'abord importée par fichier puis connectée n'ait pas de doublons.
+ */
+export function sansDoublonsAutresSources(db: DB, sources: ImportSource[]): ImportSource[] {
+  const accountOf = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
+  const autres = db.prepare(
+    `SELECT t.date_op, t.montant FROM "transaction" t LEFT JOIN import_batch b ON b.id = t.import_batch_id
+     WHERE t.account_id = ? AND t.date_op BETWEEN ? AND ? AND (b.id IS NULL OR b.format <> ?)`,
+  );
+  const jour = (d: string) => Date.parse(d + 'T00:00:00Z') / 86_400_000;
+  return sources.map((src) => {
+    const rows = src.parsed.rows;
+    if (!rows.length) return src;
+    const accId = accountOf.get({ n: rows[0].numero }) as number | undefined;
+    if (!accId) return src;
+    const dates = rows.map((r) => r.dateOp).sort();
+    const shift = (d: string, n: number) => new Date((jour(d) + n) * 86_400_000).toISOString().slice(0, 10);
+    const pool = (autres.all(accId, shift(dates[0], -1), shift(dates[dates.length - 1], 1), FORMAT_EB) as { date_op: string; montant: number }[]).map((t) => ({ ...t, pris: false }));
+    if (!pool.length) return src;
+    const gardees = rows.filter((r) => {
+      const m = pool.find((t) => !t.pris && t.montant === r.montant && Math.abs(jour(t.date_op) - jour(r.dateOp)) <= 1);
+      if (m) m.pris = true;
+      return !m;
+    });
+    return gardees.length === rows.length ? src : { ...src, parsed: { ...src.parsed, rows: gardees } };
+  });
+}
+
+/** Aperçu ; `fresh` relit la banque, sinon une lecture de moins de 10 minutes sert (rechargement de la page). */
+export async function previewConnexion(db: DB, client: EbClient, id: number, { fresh = true } = {}): Promise<ImportPreview> {
+  return previewSources(db, sansDoublonsAutresSources(db, (await fetchConnexion(db, client, id, { fresh })).sources));
+}
+
+/** Comptes autorisés d'une connexion et leur état dans Budgeto : rattachés à un compte, ignorés, ou à configurer. */
+export function comptesConnexion(db: DB, c: Connexion): { numero: string; nom: string; accountId: number | null; ignore: boolean }[] {
+  const accountOf = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
+  return c.comptes.map((a) => ({ numero: a.numero, nom: a.nom, accountId: (accountOf.get({ n: a.numero }) as number | undefined) ?? null, ignore: c.comptes_ignores.includes(a.numero) }));
 }
 
 /** Importe les nouvelles opérations de la connexion, puis enregistre le solde donné par la banque pour chaque compte. */
 export async function syncConnexion(db: DB, client: EbClient, id: number) {
-  const { sources, soldes } = await fetchConnexion(db, client, id);
+  const fetched = await fetchConnexion(db, client, id);
+  const sources = sansDoublonsAutresSources(db, fetched.sources);
+  const { soldes } = fetched;
   const preview = previewSources(db, sources);
   if (!preview.pret) throw new EnableBankingError('Des comptes de cette banque ne sont pas encore configurés dans Budgeto.', 409);
   const kept = sources.filter((_, i) => preview.fichiers[i].nouvelles > 0);

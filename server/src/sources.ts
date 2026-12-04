@@ -2,8 +2,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DB } from './db.js';
 import type { Config } from './config.js';
 import { ImportError } from './domain/importer.js';
+import { acces } from './acces.js';
 import {
-  CHEMIN_RETOUR, checkPrivateKey, completeAuthorization, ebApplication, EbClient, EnableBankingError, getApplication, getConnexion, listAspsps,
+  CHEMIN_RETOUR, checkPrivateKey, comptesConnexion, completeAuthorization, ebApplication, EbClient, EnableBankingError, getApplication, getConnexion, listAspsps,
   listConnexions, previewConnexion, removeAllConnexions, removeConnexion, saveEbApplication, setCompteIgnore, startAuthorization, syncConnexion, type Connexion, type Fetcher,
 } from './domain/enablebanking.js';
 
@@ -36,11 +37,21 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
   };
   /** Un membre qui ne gère pas le foyer voit les connexions, pas le détail des comptes autorisés. */
   const vue = (req: FastifyRequest, c: Connexion) => {
+    const comptes = comptesConnexion(db, c);
     const base = {
       id: c.id, banque: c.banque, pays: c.pays, psu_type: c.psu_type, etat: c.etat, valide_jusqu_au: c.valide_jusqu_au,
       derniere_synchro: c.derniere_synchro, derniere_erreur: c.derniere_erreur, nbComptes: c.comptes.length - c.comptes_ignores.length,
+      /** Comptes ni rattachés à un compte de Budgeto, ni ignorés : à configurer avant de synchroniser. */
+      nbAConfigurer: comptes.filter((a) => !a.accountId && !a.ignore).length,
     };
-    return gestion(req) ? { ...base, comptes: c.comptes.map(({ numero, nom }) => ({ numero, nom })), comptes_ignores: c.comptes_ignores } : base;
+    if (!gestion(req)) return base;
+    const nomDe = db.prepare('SELECT nom FROM account WHERE id = ?').pluck();
+    return {
+      ...base,
+      // Le nom d'un compte rattaché n'est donné qu'à qui le voit.
+      comptes: comptes.map((a) => ({ ...a, compteNom: a.accountId && acces(a.accountId) >= 1 ? (nomDe.get(a.accountId) as string) : null })),
+      comptes_ignores: c.comptes_ignores,
+    };
   };
 
   app.get('/api/enablebanking', async (req) => {
@@ -150,9 +161,9 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
     return { ok: true };
   });
 
-  app.post<{ Params: { id: string } }>('/api/enablebanking/connexions/:id/preview', async (req, reply) => {
+  app.post<{ Params: { id: string }; Querystring: { cache?: string } }>('/api/enablebanking/connexions/:id/preview', async (req, reply) => {
     try {
-      return await previewConnexion(db, client(req), Number(req.params.id));
+      return await previewConnexion(db, client(req), Number(req.params.id), { fresh: !['1', 'true'].includes(String(req.query.cache)) });
     } catch (e) {
       return fail(reply, e);
     }
