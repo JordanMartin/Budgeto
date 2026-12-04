@@ -14,14 +14,21 @@ interface TxRow {
   nature_op: string | null;
   carte_reglee: string | null;
   type_manuel: number;
+  /** Autre compte choisi à la main : null = automatique, 0 = aucun (opération avec l'extérieur). */
+  contrepartie_manuelle: number | null;
 }
+
+/** Écart maximal, en jours, entre les deux côtés d'un transfert désigné à la main. */
+const ECART_PAIRE_MANUELLE = 10;
+const jours = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
 
 /**
  * Recalcule les types automatiques de toutes les transactions (idempotent) :
  * règlements carte et leur rapprochement, intérêts, transferts internes (comptes suivis
  * puis placements externes), virements vers ou depuis un compte de passage, contrepartie de chaque opération,
  * puis la personne de chaque opération.
- * Les types et personnes fixés à la main et les paires confirmées par l'utilisateur sont conservés.
+ * Les types et personnes fixés à la main, les paires confirmées par l'utilisateur et l'autre compte choisi à la main
+ * (`contrepartie_manuelle`) sont conservés.
  */
 export function reconcile(db: DB): void {
   db.transaction(() => {
@@ -30,7 +37,7 @@ export function reconcile(db: DB): void {
       UPDATE "transaction" SET type = 'normal', sous_type = NULL WHERE type_manuel = 0;
       UPDATE "transaction" SET contrepartie_id = NULL WHERE contrepartie_id IS NOT NULL;`);
 
-    const all = db.prepare('SELECT id, account_id, card_id, date_op, montant, libelle_brut, nature_op, carte_reglee, type_manuel FROM "transaction"').all() as TxRow[];
+    const all = db.prepare('SELECT id, account_id, card_id, date_op, montant, libelle_brut, nature_op, carte_reglee, type_manuel, contrepartie_manuelle FROM "transaction"').all() as TxRow[];
     const setTypeStmt = db.prepare('UPDATE "transaction" SET type = ?, sous_type = ? WHERE id = ? AND type_manuel = 0');
     const setType = (type: string, sousType: string | null, id: number) => setTypeStmt.run(type, sousType, id);
     // Compte d'où vient l'argent d'un virement reçu : sert à rattacher l'opération à une personne.
@@ -114,11 +121,61 @@ export function reconcile(db: DB): void {
       }
     }
 
+    const insertLink = db.prepare('INSERT INTO transfer_link (tx_out_id, tx_in_id, external_account_id, confirme) VALUES (?, ?, ?, 0)');
+
+    // 3 bis. Autre compte choisi à la main : il l'emporte sur l'appariement automatique et les motifs.
+    //   - aucun (0) : opération avec l'extérieur, jamais un transfert interne ;
+    //   - compte importé : transfert interne, apparié à l'opération inverse de ce compte la plus proche en date
+    //     (son relevé peut manquer : l'opération reste alors un transfert interne sans vis-à-vis) ;
+    //   - placement externe : épargne ; compte de passage : opération normale (dépense ou revenu).
+    const fixees = new Set<number>();
+    const accountById = new Map(accounts.map((a) => [a.id, a]));
+    for (const t of all) {
+      if (t.contrepartie_manuelle == null || t.card_id || neutral.has(t.id)) continue;
+      if (t.contrepartie_manuelle === 0) {
+        fixees.add(t.id);
+        continue;
+      }
+      const a = accountById.get(t.contrepartie_manuelle);
+      if (!a || a.id === t.account_id) continue; // compte supprimé : retour au calcul automatique
+      fixees.add(t.id);
+      if (a.nature === 'imported') {
+        const vis = all
+          .filter(
+            (p) =>
+              p.account_id === a.id && !p.card_id && !neutral.has(p.id) && p.montant === -t.montant &&
+              (p.contrepartie_manuelle == null || p.contrepartie_manuelle === t.account_id) && jours(p.date_op, t.date_op) <= ECART_PAIRE_MANUELLE,
+          )
+          .sort((x, y) => jours(x.date_op, t.date_op) - jours(y.date_op, t.date_op))[0];
+        if (vis) {
+          const [outId, inId] = t.montant < 0 ? [t.id, vis.id] : [vis.id, t.id];
+          insertLink.run(outId, inId, null);
+          applyPair(outId, inId);
+          fixees.add(vis.id);
+        } else {
+          setType('transfert_interne', null, t.id);
+          if (t.montant > 0) origine.set(t.id, a.id);
+          contrepartie.set(t.id, a.id);
+          neutral.add(t.id);
+        }
+        continue;
+      }
+      contrepartie.set(t.id, a.id);
+      if (a.passage) {
+        if (t.montant > 0) origine.set(t.id, a.id);
+        continue;
+      }
+      if (!t.type_manuel) {
+        setType('transfert_interne', t.montant < 0 ? 'epargne' : 'rachat', t.id);
+        insertLink.run(t.id, null, a.id);
+      }
+      neutral.add(t.id);
+    }
+
     // 4. Appariement automatique entre comptes suivis (hors opérations carte).
     const candidates = all
-      .filter((t) => !t.card_id && !neutral.has(t.id) && t.type_manuel === 0)
+      .filter((t) => !t.card_id && !neutral.has(t.id) && !fixees.has(t.id) && t.type_manuel === 0)
       .map((t) => ({ id: t.id, accountId: t.account_id, dateOp: t.date_op, montant: t.montant, libelle: t.libelle_brut, nature: t.nature_op }));
-    const insertLink = db.prepare('INSERT INTO transfer_link (tx_out_id, tx_in_id, external_account_id, confirme) VALUES (?, ?, ?, 0)');
     for (const p of pairTransfers(candidates).pairs) {
       insertLink.run(p.outId, p.inId, null);
       applyPair(p.outId, p.inId);
@@ -131,7 +188,7 @@ export function reconcile(db: DB): void {
     const externals = accounts.filter((a) => a.nature === 'external' && (a.iban || a.motif_libelle));
     const norm = (x: string) => x.toUpperCase().replace(/\s/g, '');
     for (const t of all) {
-      if (t.card_id || neutral.has(t.id)) continue;
+      if (t.card_id || neutral.has(t.id) || fixees.has(t.id)) continue;
       const lib = norm(t.libelle_brut);
       const ext = externals.find((a) => (a.iban && lib.includes(norm(a.iban))) || (a.motif_libelle && lib.includes(norm(a.motif_libelle))));
       if (!ext) continue;
