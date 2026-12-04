@@ -1,4 +1,5 @@
 import type { DB } from '../db.js';
+import { acces } from '../acces.js';
 
 /**
  * Personnes du foyer, définies dans la configuration (facultatif : une seule personne, ou aucune, suffit).
@@ -37,27 +38,32 @@ export function personneExists(db: DB, id: unknown): boolean {
 }
 
 const chargesOf = (db: DB) =>
-  (db.prepare('SELECT id, repartition FROM recurring WHERE repartition IS NOT NULL').all() as { id: number; repartition: string }[]).map((r) => {
+  (db.prepare('SELECT id, account_id, repartition FROM recurring WHERE repartition IS NOT NULL').all() as { id: number; account_id: number | null; repartition: string }[]).map((r) => {
     let parts: Record<string, number> = {};
     try {
       parts = JSON.parse(r.repartition) ?? {};
     } catch {
       /* répartition illisible : ignorée */
     }
-    return { id: r.id, parts };
+    return { id: r.id, account_id: r.account_id, parts };
   });
 
-export function listPersonnes(db: DB): Personne[] {
+/**
+ * Personnes et ce qui les désigne. Avec `visibles`, les compteurs ne comptent que ce que l'utilisateur de la requête
+ * voit (comptes et cartes au moins en totaux, opérations en détail) : un compte privé ne se devine pas à un compteur.
+ */
+export function listPersonnes(db: DB, { visibles = false } = {}): Personne[] {
   const rows = db.prepare('SELECT id, nom, ordre FROM personne ORDER BY ordre, id').all() as Omit<Personne, 'usage'>[];
-  const charges = chargesOf(db);
+  const charges = chargesOf(db).filter((c) => !visibles || c.account_id == null || acces(c.account_id) >= 1);
   const count = (sql: string, id: number) => Number(db.prepare(sql).pluck().get(id));
+  const f = (col: string, n: 1 | 2) => (visibles ? ` AND acces(${col}) >= ${n}` : '');
   return rows.map((p) => ({
     ...p,
     usage: {
-      comptes: count('SELECT COUNT(*) FROM account_titulaire WHERE personne_id = ?', p.id),
-      cartes: count('SELECT COUNT(*) FROM card WHERE porteur_id = ?', p.id),
+      comptes: count('SELECT COUNT(*) FROM account_titulaire WHERE personne_id = ?' + f('account_id', 1), p.id),
+      cartes: count('SELECT COUNT(*) FROM card WHERE porteur_id = ?' + f('account_id', 1), p.id),
       charges: charges.filter((c) => Object.keys(c.parts).some((k) => k.toLowerCase() === p.nom.toLowerCase())).length,
-      transactions: count('SELECT COUNT(*) FROM "transaction" WHERE personne_id = ?', p.id),
+      transactions: count('SELECT COUNT(*) FROM "transaction" WHERE personne_id = ?' + f('account_id', 2), p.id),
     },
   }));
 }
