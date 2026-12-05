@@ -18,10 +18,8 @@ export interface ImpactSuppression {
   releves: number;
   positions: number;
   cartes: number;
-  /** Règles de catégorisation supprimées : elles ne portaient que sur ce compte. */
-  reglesSupprimees: number;
-  /** Règles de catégorisation élargies : elles portaient sur ce compte et un libellé, elles valent désormais pour tous. */
-  reglesElargies: number;
+  /** Exceptions de marchands du carnet qui ne valaient que pour ce compte : supprimées avec lui. */
+  exceptionsMarchands: number;
   /** Charges ou revenus fixes payés depuis ce compte : conservés, sans compte. */
   chargesFixes: number;
   /** Opérations d'autres comptes reconnues comme virements vers ce compte (via son IBAN ou son motif). */
@@ -33,23 +31,6 @@ export interface ImpactSuppression {
 
 const normIban = (s: string | null | undefined) => (s ?? '').replace(/\s/g, '').toUpperCase();
 
-/** Règles de catégorisation dont la condition vise ce compte : id et présence d'un libellé. */
-function reglesDuCompte(db: DB, accountId: number) {
-  const rows = db.prepare('SELECT id, conditions FROM rule').all() as { id: number; conditions: string }[];
-  const out: { id: number; conditions: Record<string, unknown>; libelle: boolean }[] = [];
-  for (const r of rows) {
-    let c: Record<string, any>;
-    try {
-      c = JSON.parse(r.conditions);
-    } catch {
-      continue;
-    }
-    if (c?.accountId == null || Number(c.accountId) !== accountId) continue;
-    out.push({ id: r.id, conditions: c, libelle: !!c.libelle?.valeur?.trim() });
-  }
-  return out;
-}
-
 const cartesDe = (db: DB, accountId: number) => db.prepare('SELECT id FROM card WHERE account_id = ?').pluck().all(accountId) as number[];
 
 /** Ce que la suppression du compte retire ; null si le compte n'existe pas. */
@@ -59,7 +40,6 @@ export function impactSuppression(db: DB, accountId: number): ImpactSuppression 
     | undefined;
   if (!a) return null;
   const count = (sql: string, ...p: unknown[]) => db.prepare(sql).pluck().get(...p) as number;
-  const regles = reglesDuCompte(db, accountId);
   const viaQonto = count(
     `SELECT COUNT(*) FROM "transaction" t JOIN import_batch b ON b.id = t.import_batch_id WHERE t.account_id = ? AND b.format = 'qonto-api'`,
     accountId,
@@ -70,8 +50,7 @@ export function impactSuppression(db: DB, accountId: number): ImpactSuppression 
     releves: count('SELECT COUNT(*) FROM balance_snapshot WHERE account_id = ?', accountId),
     positions: count('SELECT COUNT(*) FROM position WHERE account_id = ?', accountId),
     cartes: count('SELECT COUNT(*) FROM card WHERE account_id = ?', accountId),
-    reglesSupprimees: regles.filter((r) => !r.libelle).length,
-    reglesElargies: regles.filter((r) => r.libelle).length,
+    exceptionsMarchands: count('SELECT COUNT(*) FROM marchand_exception WHERE account_id = ?', accountId),
     chargesFixes: count('SELECT COUNT(*) FROM recurring WHERE account_id = ?', accountId),
     virementsLies: count(
       `SELECT COUNT(*) FROM transfer_link l JOIN "transaction" t ON t.id = l.tx_out_id
@@ -148,17 +127,7 @@ export function supprimerCompte(db: DB, accountId: number, { ignorerQonto = fals
     // Charges détectées écartées sur ce compte : clé « [+]compte|motif ».
     db.prepare("DELETE FROM recurring_ignore WHERE cle LIKE ? OR cle LIKE ?").run(`${accountId}|%`, `+${accountId}|%`);
 
-    const delRule = db.prepare('DELETE FROM rule WHERE id = ?');
-    const updRule = db.prepare('UPDATE rule SET conditions = ? WHERE id = ?');
-    for (const r of reglesDuCompte(db, accountId)) {
-      if (!r.libelle) delRule.run(r.id);
-      else {
-        const { accountId: _, ...rest } = r.conditions;
-        updRule.run(JSON.stringify(rest), r.id);
-      }
-    }
-
-    // balance_snapshot, position, account_titulaire : supprimés en cascade.
+    // balance_snapshot, position, account_titulaire, exceptions de marchands : supprimés en cascade.
     db.prepare('DELETE FROM account WHERE id = ?').run(accountId);
 
     // Imports devenus vides (leurs relevés de solde partent avec eux).

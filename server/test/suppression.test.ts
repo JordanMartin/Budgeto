@@ -3,6 +3,7 @@ import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { commitImport } from '../src/domain/importer.js';
 import { previewQonto, saveQontoCredentials, syncQonto, type Fetcher } from '../src/domain/qonto.js';
+import { createMarchand } from '../src/domain/marchands.js';
 import { impactSuppression, qontoIgnores, supprimerCompte } from '../src/domain/suppression.js';
 import { connecter, createAccount, createCard, csvBrut, memoryDb } from './helpers.js';
 
@@ -19,8 +20,8 @@ function base() {
     { name: 'a.csv', content: csvBrut([line(COURANT, '2026-11-04', 'VIR VERS TEST', -10000, 90000), line(COURANT, '2026-11-05', 'PRLV EDF', -5000, 85000)]) },
     { name: 'b.csv', content: csvBrut([line(TEST, '2026-11-04', 'VIR RECU DE COURANT', 10000, 10000), line(TEST, '2026-11-06', 'CARTE 06/11/26 CAFE CB*9999', -350, 9650)]) },
   ]);
-  db.prepare("INSERT INTO rule (conditions, actions) VALUES (?, '{}')").run(JSON.stringify({ accountId: test }));
-  db.prepare("INSERT INTO rule (conditions, actions) VALUES (?, '{}')").run(JSON.stringify({ accountId: test, libelle: { op: 'contient', valeur: 'CAFE' } }));
+  const cat = Number(db.prepare("INSERT INTO category (nom) VALUES ('Sorties')").run().lastInsertRowid);
+  createMarchand(db, { alias: ['CAFE'], exceptions: [{ account_id: test, categorie_id: cat }] });
   db.prepare("INSERT INTO recurring (nom, libelle_op, libelle_valeur, account_id) VALUES ('Abonnement', 'contient', 'CAFE', ?)").run(test);
   db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-11-30', 9650, 'manual')").run(test);
   return { db, courant, test };
@@ -33,7 +34,7 @@ describe('suppression d’un compte', () => {
     expect(vir.get()).toBe('transfert_interne');
 
     const impact = impactSuppression(db, test)!;
-    expect(impact).toMatchObject({ operations: 2, cartes: 1, reglesSupprimees: 1, reglesElargies: 1, chargesFixes: 1, imports: 1, virementsLies: 1, qonto: null });
+    expect(impact).toMatchObject({ operations: 2, cartes: 1, exceptionsMarchands: 1, chargesFixes: 1, imports: 1, virementsLies: 1, qonto: null });
     expect(impact.releves).toBeGreaterThanOrEqual(2);
 
     supprimerCompte(db, test);
@@ -44,8 +45,9 @@ describe('suppression d’un compte', () => {
     expect(count('SELECT COUNT(*) FROM balance_snapshot WHERE account_id = ?', test)).toBe(0);
     expect(count('SELECT COUNT(*) FROM account_titulaire WHERE account_id = ?', test)).toBe(0);
     expect(count('SELECT COUNT(*) FROM import_batch')).toBe(1);
-    // Règle sur le compte seul : supprimée ; règle sur libellé + compte : vaut désormais pour tous.
-    expect(db.prepare('SELECT conditions FROM rule').pluck().all()).toEqual([JSON.stringify({ libelle: { op: 'contient', valeur: 'CAFE' } })]);
+    // L'exception du marchand qui ne valait que pour ce compte part avec lui ; le marchand reste au carnet.
+    expect(count('SELECT COUNT(*) FROM marchand_exception')).toBe(0);
+    expect(count('SELECT COUNT(*) FROM marchand')).toBe(1);
     expect(count('SELECT account_id FROM recurring')).toBeNull();
     // Le virement du compte courant redevient une opération ordinaire.
     expect(count('SELECT COUNT(*) FROM "transaction" WHERE account_id = ?', courant)).toBe(2);

@@ -58,7 +58,7 @@ describe('API V2', () => {
     expect(tx.total).toBe(2);
   });
 
-  it('une correction de catégorie crée une règle qui s’applique aux libellés semblables', async () => {
+  it('une correction « toujours » apprend le marchand : ses autres opérations suivent', async () => {
     const { db, app, cookies } = await session();
     const acc = Number(db.prepare("INSERT INTO account (nature, nom) VALUES ('imported', 'Perso')").run().lastInsertRowid);
     const ins = db.prepare('INSERT INTO "transaction" (account_id, date_op, date_budget, montant, libelle_brut, empreinte) VALUES (?, ?, ?, ?, ?, ?)');
@@ -67,16 +67,16 @@ describe('API V2', () => {
     const cat = Number(db.prepare("INSERT INTO category (nom) VALUES ('Courses')").run().lastInsertRowid);
     const pattern = await app.inject({ method: 'GET', url: `/api/rules/pattern?libelle=${encodeURIComponent('CARTE 01/07/26 PICARD SURGELES CB*9211')}`, cookies });
     expect(pattern.json()).toEqual({ valeur: 'PICARD SURGELES' });
-    const r = await app.inject({ method: 'PATCH', url: `/api/transactions/${a}`, cookies, payload: { category_id: cat, regle: { conditions: { libelle: { op: 'contient', valeur: 'PICARD SURGELES' } } } } });
+    const r = await app.inject({ method: 'PATCH', url: `/api/transactions/${a}`, cookies, payload: { category_id: cat, apprendre: true } });
     expect(r.statusCode).toBe(200);
     expect(db.prepare('SELECT category_id, category_source FROM "transaction" ORDER BY id').all()).toEqual([
-      { category_id: cat, category_source: 'rule' },
-      { category_id: cat, category_source: 'rule' },
+      { category_id: cat, category_source: 'marchand' },
+      { category_id: cat, category_source: 'marchand' },
     ]);
-    const rules = (await app.inject({ method: 'GET', url: '/api/rules', cookies })).json();
-    expect(rules).toMatchObject([{ origine: 'correction', transactions: 2 }]);
-    // Supprimer la règle libère les deux transactions.
-    await app.inject({ method: 'DELETE', url: `/api/rules/${rules[0].id}`, cookies });
+    const carnet = (await app.inject({ method: 'GET', url: '/api/marchands', cookies })).json();
+    expect(carnet).toMatchObject([{ nom: 'Picard', enseigne: 'Picard', origine: 'correction', operations: 2, alias: ['PICARD SURGELES'] }]);
+    // Retirer le marchand du carnet : ses deux opérations ne sont plus que proposées par l'annuaire (sans catégorie par défaut ici : aucune).
+    await app.inject({ method: 'DELETE', url: `/api/marchands/${carnet[0].id}`, cookies });
     expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE category_id IS NULL').pluck().get()).toBe(2);
 
     const split = await app.inject({ method: 'PUT', url: `/api/transactions/${a}/splits`, cookies, payload: { parts: [{ montant: -1500, category_id: cat }, { montant: -400, category_id: null }] } });

@@ -766,7 +766,7 @@ export async function syncConnexion(db: DB, client: EbClient, id: number) {
   const preview = previewSources(db, sources);
   if (!preview.pret) throw new EnableBankingError('Des comptes de cette banque ne sont pas encore configurés dans Budgeto.', 409);
   const kept = sources.filter((_, i) => preview.fichiers[i].nouvelles > 0);
-  const result = kept.length ? commitSources(db, kept) : { batches: [] as number[], preview };
+  const result = kept.length ? commitSources(db, kept) : { batches: [] as number[], preview, categorisation: undefined };
   const batchOf = new Map(kept.map((s, i) => [s.parsed.rows[0]?.numero, result.batches[i]]));
   const byNumero = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
   const snap = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id) VALUES (?, ?, ?, 'csv', ?)
@@ -777,7 +777,7 @@ export async function syncConnexion(db: DB, client: EbClient, id: number) {
   }
   db.prepare("UPDATE connexion_bancaire SET derniere_synchro = datetime('now'), derniere_erreur = NULL WHERE id = ?").run(id);
   cache.delete(id);
-  return { batches: result.batches, preview, nouvelles: preview.total.nouvelles };
+  return { batches: result.batches, preview, nouvelles: preview.total.nouvelles, categorisation: result.categorisation };
 }
 
 /** Pour les tests. */
