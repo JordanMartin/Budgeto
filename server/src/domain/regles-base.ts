@@ -170,13 +170,13 @@ export const REGLES_BASE: [string, string, string][] = [
   ['Laboratoire', 'sante.hopital', 'LABORATOIRE | BIOGROUP | CERBALLIANCE | SYNLAB | EUROFINS | RADIOLOGIE | IMAGERIE'],
   ['Hôpital', 'sante.hopital', 'HOPITAL | CLINIQUE | CHU'],
   ['Assurance maladie', 'sante.mutuelle', 'CPAM | ASSURANCE MALADIE | AMELI'],
-  ['Mutuelle', 'sante.mutuelle', 'MUTUELLE | HARMONIE MUTUELLE | MGEN | MALAKOFF | AG2R | SWISS LIFE | APICIL | MAAF SANTE | MACIF SANTE | AXA SANTE | MAIF SANTE | MATMUT SANTE'],
+  ['Mutuelle', 'sante.mutuelle', 'MUTUELLE | HARMONIE MUTUELLE | MGEN | MALAKOFF | AG2R | SWISS LIFE | APICIL | MAAF SANTE | MACIF SANTE | AXA SANTE | MAIF SANTE | MATMUT SANTE | SIACI SAINT HONORE'],
   // Famille
   ['Vétérinaire, animalerie', 'famille.animaux', 'VETERINAIRE | ANIMALIS | MAXI ZOO | ZOOPLUS'],
   ['École', 'famille.ecole', 'CANTINE | PERISCOLAIRE | ECOLE | COLLEGE | LYCEE | UNIVERSITE | CROUS'],
   ['Garde d’enfants', 'famille.garde', 'CRECHE | MICRO CRECHE | PAJEMPLOI | CESU'],
   // Impôts
-  ['Impôts', 'impots', 'DGFIP | DIRECTION GENERALE DES FINANCES | IMPOT | IMPOTS | TRESOR PUBLIC | FINANCES PUBLIQUES'],
+  ['Impôts', 'impots', 'DGFIP | DIRECTION GENERALE DES FINANCES | DIRECTION GENERALE DES FINANCE | IMPOT | IMPOTS | TRESOR PUBLIC | FINANCES PUBLIQUES'],
   ['Amende', 'impots.amendes', 'ANTAI | AMENDE | AMENDES'],
   // Banque et assurances
   ['Assurance', 'banque.assurances', 'MAIF | MACIF | MAAF | MATMUT | GMF | AXA | ALLIANZ | GROUPAMA | MMA | GENERALI | BPCE ASSURANCES | ASSURANCES MUTUELLES'],
@@ -239,7 +239,7 @@ export const REGLES_BASE: [string, string, string][] = [
   ['Jeux en ligne', 'loisirs.jeux', 'BLIZZARD | BATTLE.NET | RIOT GAMES | ROBLOX | UBISOFT | INSTANT GAMING | ENEBA | G2A | GOG.COM | ELECTRONIC ARTS'],
   // Logement
   ['Énergie (autres)', 'logement.energie', 'SOWEE | HAPP-E | IBERDROLA | BUTAGAZ | ANTARGAZ | PRIMAGAZ | GREENYELLOW | ENERGIES LECLERC | ELECTRICITE | GAZ'],
-  ['Eau (autres)', 'logement.eau', 'EAU DU GRAND LYON | EAU DE | EAUX DE | SERVICE DES EAUX | SYNDICAT DES EAUX'],
+  ['Eau (autres)', 'logement.eau', 'EAU DU GRAND LYON | EAU DE | EAUX DE | SERVICE DES EAUX | SYNDICAT DES EAUX | SYNDICAT INTERCOMMUNAL DES EAUX | SYNDICAT INTERCOMMUNAL DES EAU'],
   ['Bricolage (autres)', 'logement.travaux', 'WELDOM | BRICOMAN | POINT P | LAPEYRE | TOLLENS | ZODIO | MANOMANO | GEDIMAT | BIG MAT | BIGMAT | CEDEO | BRICORAMA | SAMSE | DOMAXEL | QUINCAILLERIE'],
   ['Services à domicile', 'logement.services', 'O2 CARE | SHIVA | WECASA | HELPLING | ADHAP | AIDE A DOMICILE | PRESSING | 5 A SEC'],
   ['Syndic, gestion locative', 'logement.charges', 'SYNDIC | FONCIA | NEXITY | CITYA | ORALIA | SERGIC | IMMO DE FRANCE | COPROPRIETE'],
