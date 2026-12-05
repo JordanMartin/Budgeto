@@ -16,6 +16,7 @@ export interface GroupeTri {
   motif: string;
   nb: number;
   total: number;
+  enjeu: number;
   min: number;
   max: number;
   derniere: string;
@@ -26,11 +27,33 @@ export interface GroupeTri {
 }
 export interface Tri {
   groupes: GroupeTri[];
-  progression: { total: number; restantes: number; ignorees: number };
+  progression: { total: number; restantes: number; ignorees: number; montantTotal: number; montantRestant: number };
+  filtre: { nb: number; montant: number };
   ignores: string[];
 }
 
 const PAGE = 60;
+
+/** Périodes proposées (date budgétaire) : de la plus récente à toute la période. */
+function periodes(): { value: string; label: string; from?: string; to?: string }[] {
+  const d = new Date();
+  const iso = (x: Date) => x.toISOString().slice(0, 10);
+  const moins = (mois: number) => {
+    const x = new Date(d);
+    x.setMonth(x.getMonth() - mois);
+    return iso(x);
+  };
+  const an = d.getFullYear();
+  return [
+    { value: '', label: 'Toute la période' },
+    { value: '3m', label: '3 derniers mois', from: moins(3) },
+    { value: '12m', label: '12 derniers mois', from: moins(12) },
+    { value: String(an), label: `Année ${an}`, from: `${an}-01-01`, to: `${an}-12-31` },
+    { value: String(an - 1), label: `Année ${an - 1}`, from: `${an - 1}-01-01`, to: `${an - 1}-12-31` },
+    { value: String(an - 2), label: `Année ${an - 2}`, from: `${an - 2}-01-01`, to: `${an - 2}-12-31` },
+    { value: 'avant', label: `Avant ${an - 2}`, to: `${an - 3}-12-31` },
+  ];
+}
 
 export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onChanged: () => void }) {
   const [q, setQ] = useState('');
@@ -39,6 +62,9 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
   const [compte, setCompte] = useState('');
   const [min, setMin] = useState('');
   const [max, setMax] = useState('');
+  const [periode, setPeriode] = useState('');
+  const [ordre, setOrdre] = useState<'montant' | 'nombre'>('montant');
+  const [reste, setReste] = useState<string | null>(null);
   const [restreindre, setRestreindre] = useState(true);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [choix, setChoix] = useState<Map<string, string>>(new Map());
@@ -64,6 +90,11 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
   if (compte) params.set('compte', compte);
   if (minC != null && !Number.isNaN(minC)) params.set('min', String(Math.abs(minC)));
   if (maxC != null && !Number.isNaN(maxC)) params.set('max', String(Math.abs(maxC)));
+  const PERIODES = useMemo(periodes, []);
+  const per = PERIODES.find((x) => x.value === periode);
+  if (per?.from) params.set('from', per.from);
+  if (per?.to) params.set('to', per.to);
+  if (ordre === 'nombre') params.set('ordre', 'nombre');
   const tri = useApi<Tri>(`/api/categorisation/tri?${params}`);
   const groupes = tri.data?.groupes ?? [];
   const visibles = groupes.slice(0, limite);
@@ -78,7 +109,7 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
     return c;
   }, [sens, compte, params.get('min'), params.get('max')]);
   const filtresRegle = Object.keys(conditions).length > 0;
-  const filtresActifs = filtresRegle || !!q.trim();
+  const filtresActifs = filtresRegle || !!q.trim() || !!periode;
 
   // Après une affectation, le curseur passe à la ligne qui prend la place de celle traitée.
   useEffect(() => {
@@ -145,6 +176,10 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
   const p = tri.data?.progression;
   const faites = p ? p.total - p.restantes - p.ignorees : 0;
   const pct = p && p.total ? Math.round((100 * (faites + p.ignorees)) / p.total) : 0;
+  const pctMontant = p && p.montantTotal ? Math.round((100 * (p.montantTotal - p.montantRestant)) / p.montantTotal) : 0;
+  // Couverture : part du montant du filtre que représentent les 20 premières lignes.
+  const f = tri.data?.filtre;
+  const couverture20 = f && f.montant ? Math.round((100 * groupes.slice(0, 20).reduce((x, g) => x + g.enjeu, 0)) / f.montant) : 0;
   const comptes = (meta?.accounts ?? []).filter((a) => a.acces === 2 && a.nature === 'imported');
   const nomCompte = (id: number) => meta?.accounts.find((a) => a.id === id)?.nom ?? '';
 
@@ -154,6 +189,27 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
     setCompte('');
     setMin('');
     setMax('');
+    setPeriode('');
+  };
+
+  // Tout ce qui reste dans le filtre : catégorie choisie à la main, sans règle (réversible depuis Transactions).
+  const classerReste = async (categoryId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const p = new URLSearchParams(params);
+      p.delete('ordre');
+      const r = await api<{ classees: number }>(`/api/categorisation/tri/reste?${p}`, { body: { categoryId: Number(categoryId) } });
+      setInfo(`${r.classees} opération${r.classees > 1 ? 's' : ''} classée${r.classees > 1 ? 's' : ''} en ${nomCategorie(categoryId)}, sans créer de règle. Pour revenir en arrière : Transactions, cocher, « Catégorie automatique ».`);
+      setReste(null);
+      setSelection(new Set());
+      await tri.reload();
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -164,7 +220,7 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
             <span style={{ width: `${pct}%` }} />
           </div>
           <span className="caption">
-            {pct} % des opérations triées · <strong>{p.restantes}</strong> sans catégorie
+            {pct} % des opérations et {pctMontant} % des montants triés · <strong>{p.restantes}</strong> sans catégorie
             {p.ignorees ? ` · ${p.ignorees} ignorées` : ''}
           </span>
         </div>
@@ -184,6 +240,17 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
               {a.nom}
             </option>
           ))}
+        </select>
+        <select className="bd-input" aria-label="Période" value={periode} onChange={(e) => setPeriode(e.target.value)}>
+          {PERIODES.map((x) => (
+            <option key={x.value} value={x.value}>
+              {x.label}
+            </option>
+          ))}
+        </select>
+        <select className="bd-input" aria-label="Ordre" value={ordre} onChange={(e) => setOrdre(e.target.value as typeof ordre)}>
+          <option value="montant">Par montant</option>
+          <option value="nombre">Par nombre d’opérations</option>
         </select>
         <span className="tri-montant">
           <input className="bd-input bd-input-amount" inputMode="decimal" placeholder="Montant min" aria-label="Montant minimum (€)" value={min} onChange={(e) => setMin(e.target.value)} />
@@ -223,10 +290,32 @@ export function TriPanel({ meta, onChanged }: { meta: ScreenProps['meta']; onCha
               Désélectionner
             </Button>
           </>
-        ) : (
-          <span className="caption">Cochez des libellés pour les affecter ensemble à une catégorie.</span>
-        )}
+        ) : f ? (
+          <span className="caption">
+            {groupes.length} libellé{groupes.length > 1 ? 's' : ''} · {f.nb} opération{f.nb > 1 ? 's' : ''} · {formatCents(f.montant)}
+            {groupes.length > 20 ? ` · les 20 premiers font ${couverture20} % du montant` : ''}
+          </span>
+        ) : null}
         <span className="tri-spacer" />
+        {groupes.length && !choisis.length ? (
+          reste ? (
+            <span className="tri-reste-confirm">
+              <span>
+                Classer les {f?.nb} opérations{filtresActifs ? ' de ce filtre' : ''} en <strong>{nomCategorie(reste)}</strong>, sans règle ?
+              </span>
+              <Button size="sm" variant="primary" disabled={busy} onClick={() => classerReste(reste)}>
+                Classer
+              </Button>
+              <Button size="sm" variant="quiet" onClick={() => setReste(null)}>
+                Annuler
+              </Button>
+            </span>
+          ) : (
+            <span className="tri-affecter" title="Pour la longue traîne : chaque opération restante (selon les filtres) reçoit la catégorie, sans créer de règle.">
+              <CategoryPicker meta={meta} aria-label="Classer tout le reste" emptyLabel={null} placeholder="Classer tout le reste en…" value="" onChange={setReste} />
+            </span>
+          )
+        ) : null}
       </div>
 
       {error ? <p className="error-text">{error}</p> : null}

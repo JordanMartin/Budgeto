@@ -17,12 +17,19 @@ export interface FiltresTri {
   montantMax?: number;
   /** Texte cherché dans le libellé. */
   q?: string;
+  /** Période (date budgétaire, AAAA-MM-JJ, bornes incluses). */
+  from?: string;
+  to?: string;
+  /** Ordre des lignes : enjeu (montant total, par défaut) ou nombre d'opérations. */
+  ordre?: 'montant' | 'nombre';
 }
 
 export interface GroupeTri {
   motif: string;
   nb: number;
   total: number;
+  /** Montant brassé : somme des valeurs absolues (sert au classement par enjeu). */
+  enjeu: number;
   min: number;
   max: number;
   derniere: string;
@@ -60,36 +67,57 @@ export function ignorerMotifs(db: DB, motifs: string[], ignorer: boolean): strin
 const PERIMETRE = `t.type NOT IN ('transfert_interne', 'reglement_carte') AND acces(t.account_id) = 2
   AND NOT EXISTS (SELECT 1 FROM transaction_split s WHERE s.transaction_id = t.id)`;
 
-export function groupesATrier(db: DB, f: FiltresTri = {}) {
+interface LigneTri {
+  id: number;
+  libelle_brut: string;
+  montant: number;
+  account_id: number;
+  date_budget: string;
+  motif: string;
+}
+
+/** Opérations sans catégorie hors motifs ignorés, puis celles qui passent les filtres. */
+function lignes(db: DB, f: FiltresTri) {
   const ignores = new Set(motifsIgnores(db));
   const rows = db
-    .prepare(`SELECT t.libelle_brut, t.montant, t.account_id, t.date_budget FROM "transaction" t WHERE t.category_id IS NULL AND ${PERIMETRE}`)
-    .all() as { libelle_brut: string; montant: number; account_id: number; date_budget: string }[];
+    .prepare(`SELECT t.id, t.libelle_brut, t.montant, t.account_id, t.date_budget FROM "transaction" t WHERE t.category_id IS NULL AND ${PERIMETRE}`)
+    .all() as Omit<LigneTri, 'motif'>[];
   const q = f.q?.trim() ? normalizeLabel(f.q) : null;
-  const groupes = new Map<string, GroupeTri & { _lib: Map<string, number>; _comptes: Set<number>; _debit: number; _credit: number }>();
-  let restantes = 0;
+  const restantes: LigneTri[] = [];
   let ignorees = 0;
   for (const r of rows) {
     const motif = suggestPattern(r.libelle_brut);
-    if (ignores.has(motif)) {
-      ignorees++;
-      continue;
-    }
-    restantes++;
+    if (ignores.has(motif)) ignorees++;
+    else restantes.push({ ...r, motif });
+  }
+  const filtrees = restantes.filter((r) => {
     const abs = Math.abs(r.montant);
-    if (f.sens === 'debit' && r.montant >= 0) continue;
-    if (f.sens === 'credit' && r.montant < 0) continue;
-    if (f.accountId != null && r.account_id !== f.accountId) continue;
-    if (f.montantMin != null && abs < f.montantMin) continue;
-    if (f.montantMax != null && abs > f.montantMax) continue;
-    if (q && !normalizeLabel(r.libelle_brut).includes(q)) continue;
-    let g = groupes.get(motif);
+    if (f.sens === 'debit' && r.montant >= 0) return false;
+    if (f.sens === 'credit' && r.montant < 0) return false;
+    if (f.accountId != null && r.account_id !== f.accountId) return false;
+    if (f.montantMin != null && abs < f.montantMin) return false;
+    if (f.montantMax != null && abs > f.montantMax) return false;
+    if (f.from && r.date_budget < f.from) return false;
+    if (f.to && r.date_budget > f.to) return false;
+    if (q && !normalizeLabel(r.libelle_brut).includes(q)) return false;
+    return true;
+  });
+  return { ignores, ignorees, restantes, filtrees };
+}
+
+export function groupesATrier(db: DB, f: FiltresTri = {}) {
+  const { ignores, ignorees, restantes, filtrees } = lignes(db, f);
+  const groupes = new Map<string, GroupeTri & { _lib: Map<string, number>; _comptes: Set<number>; _debit: number; _credit: number }>();
+  for (const r of filtrees) {
+    const abs = Math.abs(r.montant);
+    let g = groupes.get(r.motif);
     if (!g) {
-      g = { motif, nb: 0, total: 0, min: abs, max: abs, derniere: r.date_budget, exemples: [], variantes: 0, comptes: [], sens: 'debit', _lib: new Map(), _comptes: new Set(), _debit: 0, _credit: 0 };
-      groupes.set(motif, g);
+      g = { motif: r.motif, nb: 0, total: 0, enjeu: 0, min: abs, max: abs, derniere: r.date_budget, exemples: [], variantes: 0, comptes: [], sens: 'debit', _lib: new Map(), _comptes: new Set(), _debit: 0, _credit: 0 };
+      groupes.set(r.motif, g);
     }
     g.nb++;
     g.total += r.montant;
+    g.enjeu += abs;
     g.min = Math.min(g.min, abs);
     g.max = Math.max(g.max, abs);
     if (r.date_budget > g.derniere) g.derniere = r.date_budget;
@@ -102,9 +130,31 @@ export function groupesATrier(db: DB, f: FiltresTri = {}) {
     const libs = [..._lib.entries()].sort((a, b) => b[1] - a[1]).map(([l]) => l);
     return { ...g, exemples: libs.slice(0, 3), variantes: libs.length, comptes: [..._comptes], sens: _debit && _credit ? 'mixte' : _credit ? 'credit' : 'debit' };
   });
-  out.sort((a, b) => b.nb - a.nb || Math.abs(b.total) - Math.abs(a.total) || a.motif.localeCompare(b.motif, 'fr'));
-  const total = db.prepare(`SELECT COUNT(*) FROM "transaction" t WHERE ${PERIMETRE}`).pluck().get() as number;
-  return { groupes: out, progression: { total, restantes, ignorees }, ignores: [...ignores] };
+  // Par enjeu : le montant brassé (valeur absolue de chaque opération), puis le nombre.
+  if (f.ordre === 'nombre') out.sort((a, b) => b.nb - a.nb || b.enjeu - a.enjeu || a.motif.localeCompare(b.motif, 'fr'));
+  else out.sort((a, b) => b.enjeu - a.enjeu || b.nb - a.nb || a.motif.localeCompare(b.motif, 'fr'));
+  const tot = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(ABS(t.montant)), 0) AS m FROM "transaction" t WHERE ${PERIMETRE}`).get() as { n: number; m: number };
+  const abs = (l: LigneTri[]) => l.reduce((s, r) => s + Math.abs(r.montant), 0);
+  return {
+    groupes: out,
+    progression: { total: tot.n, restantes: restantes.length, ignorees, montantTotal: tot.m, montantRestant: abs(restantes) },
+    filtre: { nb: filtrees.length, montant: abs(filtrees) },
+    ignores: [...ignores],
+  };
+}
+
+/**
+ * « Classer tout le reste » : les opérations sans catégorie qui passent les filtres reçoivent la catégorie
+ * choisie, comme un choix fait à la main (sans créer de règle : la longue traîne n'en mérite pas).
+ */
+export function classerReste(db: DB, f: FiltresTri, categoryId: number): number {
+  if (!categoryId || !db.prepare('SELECT 1 FROM category WHERE id = ?').get(categoryId)) throw new TriError('Catégorie introuvable.');
+  const { filtrees } = lignes(db, f);
+  const set = db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual', rule_id = NULL WHERE id = ? AND category_id IS NULL");
+  db.transaction(() => {
+    for (const r of filtrees) set.run(categoryId, r.id);
+  })();
+  return filtrees.length;
 }
 
 export class TriError extends Error {}

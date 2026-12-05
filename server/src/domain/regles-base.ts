@@ -189,29 +189,147 @@ export const REGLES_BASE: [string, string, string][] = [
   ['Dons', 'dons.associations', 'CROIX ROUGE | RESTOS DU COEUR | SECOURS POPULAIRE | UNICEF | MEDECINS SANS FRONTIERES | HELLOASSO'],
   ['URSSAF', 'pro.cotisations', 'URSSAF'],
   ['Envois', 'pro.logistique', 'LA POSTE | COLISSIMO | CHRONOPOST | MONDIAL RELAY'],
+  // ---- Liste étendue (décembre 2026) ----
+  // Alimentation
+  ['Leader Price', 'alimentation.courses', 'LEADER PRICE'],
+  ['Colruyt', 'alimentation.courses', 'COLRUYT'],
+  ['Proxi, Utile, 8 à Huit', 'alimentation.courses', 'PROXI | UTILE | 8 A HUIT | HUIT A 8'],
+  ['Carrefour City, Market', 'alimentation.courses', 'CARREFOUR CITY | CARREFOUR MARKET | CARREFOUR CONTACT | CARREFOUR EXPRESS'],
+  ['G20, Diagonal', 'alimentation.courses', 'G20 | DIAGONAL'],
+  ['Bio c’ Bon', 'alimentation.courses', 'BIO C BON | BIO C\'BON | BIOCBON'],
+  ['Day by Day', 'alimentation.courses', 'DAY BY DAY'],
+  ['Thiriet', 'alimentation.courses', 'THIRIET'],
+  ['La Grande Épicerie', 'alimentation.courses', 'GRANDE EPICERIE | LAFAYETTE GOURMET'],
+  ['Too Good To Go', 'alimentation.courses', 'TOO GOOD TO GO | TOOGOODTOGO'],
+  ['Picnic', 'alimentation.courses', 'PICNIC'],
+  ['HelloFresh, Quitoque', 'alimentation.courses', 'HELLOFRESH | HELLO FRESH | QUITOQUE'],
+  ['Drive', 'alimentation.courses', 'LECLERC DRIVE | AUCHAN DRIVE | CHRONODRIVE | COURSES U'],
+  ['Cave à vins', 'alimentation.commerces', 'V AND B | V&B | CAVAVIN | CAVE | CAVISTE'],
+  ['Boulangeries en chaîne', 'alimentation.commerces', 'FEUILLETTE | BRIOCHE DOREE | DELIFRANCE | BOULANGERIE ANGE | LA MIE CALINE'],
+  ['Chocolatier', 'alimentation.commerces', 'JEFF DE BRUGES | LEONIDAS | DE NEUVILLE | CHOCOLATERIE | CHOCOLATIER'],
+  ['Marché', 'alimentation.commerces', 'MARCHE | EPICERIE'],
+  // Restaurants, cafés, livraison
+  ['Restaurants en chaîne', 'loisirs.restaurants', 'BUFFALO GRILL | HIPPOPOTAMUS | COURTEPAILLE | FLUNCH | DEL ARTE | LEON DE BRUXELLES | AU BUREAU | LES 3 BRASSEURS | TABLAPIZZA | VAPIANO | BISTRO REGENT | LA BOUCHERIE | POPEYES | TACO BELL | CHIPOTLE | FIVE GUYS | BIG FERNAND | O TACOS | O\'TACOS | PIZZA HUT | DOMINOS | DOMINO\'S | PIZZA'],
+  ['Restauration rapide', 'loisirs.restaurants', 'SUSHI SHOP | PLANET SUSHI | EXKI | PRET A MANGER | BAGELSTEIN | POMME DE PAIN | CLASS CROUTE | COJEAN | PITAYA | BURGER | SNACK | FRITERIE | BOULANGERIE SNACK'],
+  ['Cafés en chaîne', 'loisirs.bars', 'COSTA COFFEE | COLUMBUS CAFE | MEMPHIS COFFEE | COFFEE | CAFETERIA'],
+  ['Livraison de repas', 'loisirs.livraison', 'FRICHTI | STUART | GLOVO | WOLT'],
+  // Transports
+  ['Carburant (autres)', 'transports.carburant', 'DYNEFF | AGIP | Q8 | ELAN | INTERMARCHE CARBURANT'],
+  ['Covoiturage, car', 'transports.train', 'BLABLACAR | FLIXBUS | BLABLABUS'],
+  ['Trains étrangers', 'transports.train', 'LYRIA | THALYS | ITALO | TRENITALIA | RENFE | DB BAHN'],
+  ['Réseaux de transport', 'transports.commun', 'RTM | TBM | TISSEO | FIL BLEU | TWISTO | NAVIGO | TCL SYTRAL | MOBILITES | IDFM | TRANSPOLE'],
+  ['Trottinettes, vélos', 'transports.commun', 'DOTT | CITYSCOOT | VELOV | VELO\'V | BICLOO | VCUB'],
+  ['VTC', 'transports.taxi', 'HEETCH | LECAB | MARCEL CAB | FREENOW | FREE NOW'],
+  ['Parkings', 'transports.peages', 'Q-PARK | Q PARK | INTERPARKING | SAGS | PARCOGEST | LYON PARC AUTO | LPA'],
+  ['Entretien auto', 'transports.entretien', 'POINT S | EUROMASTER | CARGLASS | ROADY | VULCO | AUTOBACS | FEU ROUGE | LAVAGE | WASH | CARROSSERIE | GARAGE'],
+  ['Location et autopartage', 'transports.location', 'UCAR | LEASYS | ZITY | SHARENOW | SHARE NOW | COMMUNAUTO | CITIZ'],
+  // Voyages
+  ['Compagnies aériennes', 'voyages.avion', 'LUFTHANSA | KLM | BRITISH AIRWAYS | IBERIA | WIZZ AIR | WIZZAIR | CORSAIR | AIR CARAIBES | FRENCH BEE | ITA AIRWAYS | EMIRATES | QATAR AIRWAYS | AIRFRANCE'],
+  ['Ferries', 'voyages.avion', 'BRITTANY FERRIES | CORSICA LINEA | CORSICA FERRIES | LA MERIDIONALE | DFDS | P&O'],
+  ['Agences de voyage', 'voyages', 'EXPEDIA | HOTELS.COM | OPODO | EDREAMS | LASTMINUTE | VOYAGE PRIVE | VOYAGES SNCF | GO VOYAGES | PROMOVACANCES | TUI | FRAM | LECLERC VOYAGES | CLUB MED'],
+  ['Hébergement vacances', 'voyages.hebergement', 'PIERRE & VACANCES | PIERRE ET VACANCES | CENTER PARCS | BELAMBRA | ODALYS | VVF | AZUREVA | HOMAIR | HUTTOPIA | CAMPINGS | LOGIS | B&B HOTEL | B&B HOTELS | PREMIERE CLASSE | FASTHOTEL | HOTEL F1 | APPART CITY | ADAGIO'],
+  ['Remontées mécaniques', 'voyages.activites', 'FORFAIT SKI | REMONTEES | SKIPASS | ESF | ECOLE DU SKI'],
+  // Abonnements et télécoms
+  ['Opérateurs mobiles', 'abonnements.mobile', 'PRIXTEL | NRJ MOBILE | LA POSTE MOBILE | CORIOLIS | YOUPRICE | SYMA | LEBARA | LYCAMOBILE | AUCHAN TELECOM | CDISCOUNT MOBILE | B&YOU'],
+  ['Streaming vidéo', 'abonnements.streaming', 'MOLOTOV | PARAMOUNT | DAZN | BEIN | RMC SPORT | CRUNCHYROLL | OCS | TWITCH | HBO'],
+  ['Musique et livres audio', 'abonnements.streaming', 'AUDIBLE | KINDLE | AMAZON MUSIC | APPLE MUSIC | QOBUZ | TIDAL | KOBO'],
+  ['Presse (autres)', 'abonnements.streaming', 'L EQUIPE | L\'EQUIPE | OUEST FRANCE | LE PARISIEN | LES ECHOS | LE PROGRES | NOUVEL OBS | TELERAMA | MONDE DIPLOMATIQUE | COURRIER INTERNATIONAL | LA PRESSE | MAGAZINE'],
+  ['Logiciels et services en ligne', 'abonnements.logiciels', 'NOTION | CANVA | GITHUB | FIGMA | SLACK | ZOOM | PROTON | NORDVPN | SURFSHARK | 1PASSWORD | BITWARDEN | ICLOUD | EVERNOTE | GRAMMARLY | DEEPL | PERPLEXITY | CURSOR | JETBRAINS'],
+  ['Hébergement web', 'abonnements.logiciels', 'IONOS | GANDI | O2SWITCH | SCALEWAY | HOSTINGER | AMAZON WEB SERVICES | AWS | DIGITALOCEAN | CLOUDFLARE | VERCEL | NETLIFY'],
+  ['Jeux en ligne', 'loisirs.jeux', 'BLIZZARD | BATTLE.NET | RIOT GAMES | ROBLOX | UBISOFT | INSTANT GAMING | ENEBA | G2A | GOG.COM | ELECTRONIC ARTS'],
+  // Logement
+  ['Énergie (autres)', 'logement.energie', 'SOWEE | HAPP-E | IBERDROLA | BUTAGAZ | ANTARGAZ | PRIMAGAZ | GREENYELLOW | ENERGIES LECLERC | ELECTRICITE | GAZ'],
+  ['Eau (autres)', 'logement.eau', 'EAU DU GRAND LYON | EAU DE | EAUX DE | SERVICE DES EAUX | SYNDICAT DES EAUX'],
+  ['Bricolage (autres)', 'logement.travaux', 'WELDOM | BRICOMAN | POINT P | LAPEYRE | TOLLENS | ZODIO | MANOMANO | GEDIMAT | BIG MAT | BIGMAT | CEDEO | BRICORAMA | SAMSE | DOMAXEL | QUINCAILLERIE'],
+  ['Services à domicile', 'logement.services', 'O2 CARE | SHIVA | WECASA | HELPLING | ADHAP | AIDE A DOMICILE | PRESSING | 5 A SEC'],
+  ['Syndic, gestion locative', 'logement.charges', 'SYNDIC | FONCIA | NEXITY | CITYA | ORALIA | SERGIC | IMMO DE FRANCE | COPROPRIETE'],
+  ['Assurance habitation', 'logement.assurance', 'LOVYS | LUKO | LEOCARE | HISCOX | ASSURANCE HABITATION | MULTIRISQUE HABITATION'],
+  // Maison et shopping
+  ['Ameublement', 'shopping.maison', 'ALINEA | HABITAT | CUISINELLA | MOBALPA | LA REDOUTE | CAMIF | WESTWING | ZARA HOME | H&M HOME | HEMA | SOSTRENE GRENE | FLYING TIGER | CENTRAKOR | STOKOMANI | NOZ | BABOU | LA HALLE | MAISON DU MONDE | BUT INTERNATIONAL | MAXI BAZAR | BAZARCHIC | TEMPUR | LITERIE'],
+  ['Prêt-à-porter', 'shopping.vetements', 'CELIO | PROMOD | CAMAIEU | JENNYFER | PIMKIE | BERSHKA | PULL&BEAR | PULL AND BEAR | STRADIVARIUS | MANGO | C&A | LEVIS | LEVI\'S | ETAM | UNDIZ | DARJEELING | LACOSTE | RALPH LAUREN | TOMMY HILFIGER | THE KOOPLES | SANDRO | MAJE | ZADIG | BA&SH | SEZANE | BONOBO | GEMO | ASOS | VEEPEE | SHOWROOMPRIVE | SHOWROOM PRIVE | GALERIES | PRINTEMPS | DEVRED | IZAC | ARMAND THIERY | JULES SAS | GRAIN DE MALICE | CACHE CACHE | BONPRIX'],
+  ['Chaussures', 'shopping.vetements', 'ERAM | SAN MARINA | MINELLI | BOCAGE | CHAUSSEA | SPARTOO | COURIR | FOOT LOCKER | JD SPORTS | NIKE | ADIDAS | PUMA | NEW BALANCE | CONVERSE | VANS | GEOX | CLARKS | MEPHISTO'],
+  ['Enfants', 'famille.activites', 'VERTBAUDET | OKAIDI | OBAIBI | ORCHESTRA | DU PAREIL AU MEME | DPAM | SERGENT MAJOR | PETIT BATEAU | JACADI | CYRILLUS | AUBERT | NATALYS | BEBE 9 | KING JOUET | JOUECLUB | LA GRANDE RECRE | TOYS R US | SMYTHS | LEGO | PICWIC'],
+  ['Beauté (autres)', 'shopping.beaute', 'MARIONNAUD | KIKO | RITUALS | L OCCITANE | L\'OCCITANE | LUSH | THE BODY SHOP | DESSANGE | FRANCK PROVOST | JEAN LOUIS DAVID | SAINT ALGUE | TCHIP | CAMILLE ALBANE | BODY MINUTE | ESTHETIQUE | ONGLERIE | PARFUMERIE | INSTITUT DE BEAUTE'],
+  ['High-tech (autres)', 'shopping.high-tech', 'LDLC | MATERIEL.NET | RUE DU COMMERCE | GROSBILL | TOPACHAT | TOP ACHAT | BACK MARKET | BACKMARKET | RAKUTEN | UBALDI | ELECTRO DEPOT | GITEM | PULSAT | SAMSUNG | XIAOMI | SONY | BOSE | APPLE STORE | MEDIAMARKT | MEDIA MARKT'],
+  ['Papeterie', 'shopping.livres', 'BUREAU VALLEE | OFFICE DEPOT | ROUGIER | PAPETERIE | MAISON DE LA PRESSE | RELAY | DECITRE | MOLLAT | CHAPITRE | LIBRAIRIE'],
+  ['Cadeaux, déco', 'shopping.cadeaux', 'NATURE & DECOUVERTES | NATURE ET DECOUVERTES | PYLONES | CADEAU | SMARTBOX | WONDERBOX | BRIGHTBOX | TRUFFAUT FLEURS'],
+  ['Achats en ligne (autres)', 'shopping.en-ligne', 'PAYPAL *AMAZON | ETSY | WISH | ALIBABA | MANOMANO MARKETPLACE | FNAC MARKETPLACE | VEEPEE | LA REDOUTE'],
+  ['Occasion', 'shopping.en-ligne', 'EMMAUS | RESSOURCERIE | CASH CONVERTERS | CASH EXPRESS | EASY CASH | TROC'],
+  // Loisirs
+  ['Parcs de loisirs', 'loisirs.sorties', 'DISNEYLAND | PARC ASTERIX | FUTUROSCOPE | PUY DU FOU | WALIBI | ZOO | AQUARIUM | AQUALAND | VULCANIA'],
+  ['Activités', 'loisirs.sorties', 'BOWLING | ESCAPE | LASER GAME | KARTING | ACCROBRANCHE | TRAMPOLINE | URBAN SOCCER | LE FIVE | GOLF | MINIGOLF | PADEL'],
+  ['Culture', 'loisirs.culture', 'MUSEE | THEATRE | OPERA | CONCERT | SPECTACLE | FESTIVAL | BILLETTERIE | FNAC SPECTACLES | PHILHARMONIE | CENTRE POMPIDOU | LOUVRE'],
+  ['Sport (autres)', 'loisirs.sport', 'SPORT 2000 | SNOWLEADER | EKOSPORT | CMG SPORTS | ON AIR | UCPA | CLUB DE | ASSOCIATION SPORTIVE | LICENCE | SALLE D ESCALADE | ESCALADE | CLIMBING | YOGA | DOJO'],
+  ['Hobbies', 'loisirs.hobbies', 'CULTURA | ROUGIER & PLE | LE GEANT DES BEAUX ARTS | PHOTO | INSTRUMENT | MUSIQUE | MAGASIN DE MUSIQUE | MERCERIE | TISSUS | MONDIAL TISSUS'],
+  // Santé
+  ['Opticiens (autres)', 'sante.dentaire-optique', 'OPTIC 2000 | OPTICAL CENTER | ATOL | VISION PLUS | AUDIKA | AMPLIFON | AUDITION | ALAIN AFFLELOU'],
+  ['Téléconsultation', 'sante.medecins', 'QARE | LIVI | MEDADOM | HELLOCARE | CENTRE MEDICAL | CENTRE DE SANTE | MAISON MEDICALE | SOS MEDECINS | INFIRMIER | INFIRMIERE | PODOLOGUE | DERMATOLOGUE | PEDIATRE | GYNECOLOGUE'],
+  ['Mutuelles (autres)', 'sante.mutuelle', 'GROUPAMA SANTE | MUTUELLE GENERALE | MUTUELLE BLEUE | MNH | MGEFI | INTERIALE | KLESIA | HUMANIS | AESIO | ADREA | EOVI | MACSF SANTE | ALAN SA | ALAN INSURANCE'],
+  // Famille
+  ['Crèches', 'famille.garde', 'BABILOU | PEOPLE&BABY | PEOPLE AND BABY | PETITS CHAPERONS ROUGES | LA MAISON BLEUE | ASSISTANTE MATERNELLE | NOUNOU | GARDERIE | CENTRE DE LOISIRS | CENTRE AERE'],
+  ['École (autres)', 'famille.ecole', 'FOURNITURES SCOLAIRES | APEL | PRONOTE | ECOLE DIRECTE | RESTAURATION SCOLAIRE | FRAIS DE SCOLARITE | SOUTIEN SCOLAIRE | ACADOMIA | ANACOURS | COMPLETUDE'],
+  ['Animaux (autres)', 'famille.animaux', 'MEDOR ET COMPAGNIE | WANIMO | CROQUETTELAND | CLINIQUE VETERINAIRE | TOILETTAGE | ANIMALERIE | ROYAL CANIN'],
+  // Banque, assurances
+  ['Assurances (autres)', 'banque.assurances', 'DIRECT ASSURANCE | THELEM | SMACL | MACSF | PACIFICA | CARDIF | SURAVENIR | SOGECAP | ABEILLE | AVIVA | AMV | OLIVIER ASSURANCE | ASSU 2000 | APRIL | PREDICA | SPVIE | ASSURANCE'],
+  ['Crédit à la consommation', 'banque.credit', 'COFIDIS | CETELEM | SOFINCO | FRANFINANCE | ONEY | FLOA | YOUNITED | CA CONSUMER FINANCE | FINANCO | CREDIT RENOUVELABLE | ECHEANCE PRET | REMBOURSEMENT PRET'],
+  ['Intérêts', 'banque.interets', 'INTERETS DEBITEURS | INTERETS CREDITEURS | INTERETS'],
+  // Impôts et taxes
+  ['Taxe foncière', 'impots.fonciere', 'TAXE FONCIERE | TAXES FONCIERES'],
+  ['Taxe d’habitation', 'impots.habitation', 'TAXE D HABITATION | TAXE HABITATION'],
+  ['Impôt sur le revenu', 'impots.revenu', 'IMPOT SUR LE REVENU | IMPOT REVENU | PRELEVEMENT A LA SOURCE | PAS DGFIP'],
+  ['Autres taxes', 'impots.autres', 'ANTS | TIMBRE FISCAL | CARTE GRISE | REDEVANCE | TAXE'],
+  // Revenus
+  ['Allocations (autres)', 'revenus.allocations', 'MSA | PRIME D ACTIVITE | PAJE | APL | AAH | ALLOCATION'],
+  ['Remboursement santé', 'sante.mutuelle', 'REMBOURSEMENT SANTE | PRESTATIONS SANTE | REMBT SANTE'],
+  ['Intérêts et dividendes', 'revenus.placements', 'DIVIDENDE | DIVIDENDES | COUPON | INTERETS LIVRET | INTERETS ANNUELS'],
+  // Dons
+  ['Dons (autres)', 'dons.associations', 'FONDATION ABBE PIERRE | WWF | GREENPEACE | AMNESTY | SECOURS CATHOLIQUE | TELETHON | INSTITUT PASTEUR | LIGUE CONTRE LE CANCER | ACTION CONTRE LA FAIM | HANDICAP INTERNATIONAL | HUMANITY & INCLUSION | SOCIETE PROTECTRICE DES ANIMAUX | 30 MILLIONS D AMIS | FONDATION DE FRANCE | APPRENTIS D AUTEUIL | DON'],
+  ['Cotisations', 'dons.cotisations', 'COTISATION ASSOCIATION | ADHESION | CFDT | CGT | UNSA'],
+  // Pro
+  ['Outils pro', 'pro.logiciels', 'INDY | PENNYLANE | QUICKBOOKS | AXONAUT | TIIME | FREEBE | HUBSPOT | PIPEDRIVE | MAILCHIMP | BREVO | SENDINBLUE | SHOPIFY | WIX | SQUARESPACE | WEBFLOW | ATLASSIAN | MONDAY.COM | AIRTABLE | CALENDLY | DOCUSIGN | YOUSIGN'],
+  ['Formalités pro', 'pro.comptabilite', 'LEGALSTART | LEGALPLACE | INFOGREFFE | INPI | GREFFE | EXPERT COMPTABLE | CABINET COMPTABLE | AVOCAT | HUISSIER | NOTAIRE'],
+  ['Publicité en ligne', 'pro.marketing', 'GOOGLE ADS | FACEBK | META ADS | LINKEDIN ADS | VISTAPRINT | MOO PRINT'],
+  ['Espaces de travail', 'pro.bureaux', 'WEWORK | REGUS | KWERK | COWORKING'],
+  ['Plateformes freelance', 'revenus.chiffre-affaires', 'FIVERR | UPWORK | CREME DE LA CREME'],
 ];
 
 /** Priorité des règles de base : sous celle des règles créées par l'utilisateur (0 par défaut). */
 export const PRIORITE_BASE = -10;
 
 /**
- * Installe les règles de base une seule fois (réglage `regles_base_installees`), dès que les catégories
- * par défaut existent (leurs clés). Une règle dont la catégorie a disparu n'est pas créée. Renvoie le
- * nombre de règles créées ; categorize() est à appeler ensuite.
+ * Installe les règles de base que la base n'a jamais reçues : toutes au premier démarrage, puis seulement
+ * celles ajoutées à la liste depuis (réglage `regles_base_proposees`, les noms déjà proposés). Une règle de
+ * base supprimée par l'utilisateur n'est donc pas remise ; une règle dont la catégorie a disparu n'est pas
+ * créée. Il faut que les catégories par défaut existent (leurs clés). Renvoie le nombre de règles créées ;
+ * categorize() est à appeler ensuite.
  */
 export function installerReglesDeBase(db: DB): number {
-  if (db.prepare("SELECT 1 FROM setting WHERE key = 'regles_base_installees'").get()) return 0;
   const cles = new Map((db.prepare('SELECT cle, category_id FROM category_cle').all() as { cle: string; category_id: number }[]).map((r) => [r.cle, r.category_id]));
   if (!cles.size) return 0;
+  const get = (k: string) => db.prepare('SELECT value FROM setting WHERE key = ?').pluck().get(k) as string | undefined;
+  let proposees: Set<string>;
+  try {
+    proposees = new Set(JSON.parse(get('regles_base_proposees') ?? 'null') ?? []);
+  } catch {
+    proposees = new Set();
+  }
+  // Installées avant le suivi par nom : ce qui reste en base a été proposé.
+  if (!get('regles_base_proposees') && get('regles_base_installees'))
+    for (const n of db.prepare("SELECT nom FROM rule WHERE origine = 'base'").pluck().all() as string[]) proposees.add(n);
+  const nouvelles = REGLES_BASE.filter(([nom]) => !proposees.has(nom));
+  if (!nouvelles.length) return 0;
   let n = 0;
+  const set = db.prepare('INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
   db.transaction(() => {
-    for (const [nom, cle, valeur] of REGLES_BASE) {
+    for (const [nom, cle, valeur] of nouvelles) {
+      proposees.add(nom);
       const categoryId = cles.get(cle) ?? cles.get(cle.split('.')[0]);
       if (categoryId == null) continue;
       createRule(db, { nom, priorite: PRIORITE_BASE, origine: 'base', conditions: { libelle: { op: 'mot', valeur } }, actions: { categoryId } });
       n++;
     }
-    db.prepare("INSERT INTO setting (key, value) VALUES ('regles_base_installees', datetime('now'))").run();
+    set.run('regles_base_proposees', JSON.stringify([...proposees].sort()));
+    set.run('regles_base_installees', new Date().toISOString());
   })();
   return n;
 }
