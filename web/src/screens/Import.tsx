@@ -8,7 +8,7 @@ import { AAssocierBanner, type Correspondances } from './Correspondances';
 import { useUrlState } from '../history';
 import { Modal } from '../Modal';
 import { foyerOf } from '../personnes';
-import { TitulairesField } from './ComptesReglages';
+import { PorteurField, TitulairesField } from './ComptesReglages';
 
 interface Preview {
   fichiers: {
@@ -884,7 +884,7 @@ type Choix =
   | { mode: 'nouveau'; nom: string; type: string; titulaires: number[] }
   | { mode: 'existant'; accountId: string }
   | { mode: 'carte'; cardId: string }
-  | { mode: 'nouvelleCarte'; accountId: string; nom: string; porteur: string; differe: boolean }
+  | { mode: 'nouvelleCarte'; accountId: string; nom: string; porteur: number | null; differe: boolean }
   | { mode: 'ignorer' };
 
 /** Nom proposé pour un compte d'après son libellé à la banque. */
@@ -910,7 +910,7 @@ function ComptesConnexionDialog({
   const comptesImportes = (meta?.accounts ?? []).filter((a) => a.nature === 'imported');
   const nomCompte = (id: number) => comptesImportes.find((x) => x.id === id)?.nom ?? '';
   const nouvelleCarte = (a: (typeof comptes)[number]): Choix => ({
-    mode: 'nouvelleCarte', accountId: comptesImportes.length === 1 ? String(comptesImportes[0].id) : '', nom: a.nom, porteur: foyer.length === 1 ? String(foyer[0].id) : '', differe: true,
+    mode: 'nouvelleCarte', accountId: '', nom: a.nom, porteur: foyer.length === 1 ? foyer[0].id : null, differe: true,
   });
   const [choix, setChoix] = useState<Record<string, Choix>>(() =>
     Object.fromEntries(
@@ -928,15 +928,28 @@ function ComptesConnexionDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (numero: string, v: Choix) => setChoix((x) => ({ ...x, [numero]: v }));
+  // Compte débité d'une nouvelle carte : un compte de Budgeto, ou un compte créé dans cette même fenêtre (« nouveau:<numéro> »).
+  const debitables = [
+    ...comptesImportes.map((x) => ({ value: String(x.id), label: x.nom })),
+    ...comptes.flatMap((a) => {
+      const v = choix[a.numero];
+      return v?.mode === 'nouveau' ? [{ value: `nouveau:${a.numero}`, label: `${v.nom.trim() || a.nom} (nouveau)` }] : [];
+    }),
+  ];
+  const debitDe = (v: Extract<Choix, { mode: 'nouvelleCarte' }>) =>
+    debitables.some((d) => d.value === v.accountId) ? v.accountId : debitables.length === 1 ? debitables[0].value : '';
   const incomplet = Object.values(choix).some(
-    (v) => (v.mode === 'nouveau' && !v.nom.trim()) || (v.mode === 'existant' && !v.accountId) || (v.mode === 'carte' && !v.cardId) || (v.mode === 'nouvelleCarte' && !v.accountId),
+    (v) => (v.mode === 'nouveau' && !v.nom.trim()) || (v.mode === 'existant' && !v.accountId) || (v.mode === 'carte' && !v.cardId) || (v.mode === 'nouvelleCarte' && !debitDe(v)),
   );
 
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
-      for (const a of comptes) {
+      // Comptes d'abord, cartes ensuite : une nouvelle carte peut être débitée sur un compte créé ici.
+      const crees = new Map<string, number>();
+      const ordre = [...comptes.filter((a) => !a.carte), ...comptes.filter((a) => a.carte)];
+      for (const a of ordre) {
         const v = choix[a.numero];
         if (!v) continue;
         if (v.mode === 'ignorer') {
@@ -949,7 +962,13 @@ function ComptesConnexionDialog({
             method: 'PUT',
             body: v.mode === 'carte'
               ? { numero: a.numero, cardId: Number(v.cardId) }
-              : { numero: a.numero, nouvelle: { account_id: Number(v.accountId), nom: v.nom.trim(), porteur_id: v.porteur ? Number(v.porteur) : null, mode: v.differe ? 'deferred' : 'immediate' } },
+              : {
+                  numero: a.numero,
+                  nouvelle: {
+                    account_id: debitDe(v).startsWith('nouveau:') ? crees.get(debitDe(v).slice(8)) : Number(debitDe(v)),
+                    nom: v.nom.trim(), porteur_id: v.porteur, mode: v.differe ? 'deferred' : 'immediate',
+                  },
+                },
           });
           continue;
         }
@@ -958,12 +977,13 @@ function ComptesConnexionDialog({
           // Le compte existant est reconnu par son IBAN (ou l'identifiant donné par la banque).
           await api(`/api/accounts/${v.accountId}`, { method: 'PATCH', body: iban ? { iban } : { numero: a.numero } });
         } else {
-          await api('/api/accounts', {
+          const r = await api<{ id: number }>('/api/accounts', {
             body: {
               nature: 'imported', nom: v.nom.trim(), type: v.type, numero: a.numero, iban, libelle_compte: a.nom, institution: c.banque,
               groupe_360: v.type === 'livret' ? 'epargne' : 'courant', titulaires: v.titulaires,
             },
           });
+          crees.set(a.numero, r.id);
         }
       }
       onSaved(c);
@@ -1020,15 +1040,9 @@ function ComptesConnexionDialog({
                         <Field label="Nom de la carte" value={v.nom} onChange={(e) => set(a.numero, { ...v, nom: e.target.value })} />
                         <SelectField
                           label="Compte débité"
-                          value={v.accountId}
+                          value={debitDe(v)}
                           onChange={(e) => set(a.numero, { ...v, accountId: e.target.value })}
-                          options={[{ value: '', label: 'Choisir un compte' }, ...comptesImportes.map((x) => ({ value: String(x.id), label: x.nom }))]}
-                        />
-                        <SelectField
-                          label="Porteur"
-                          value={v.porteur}
-                          onChange={(e) => set(a.numero, { ...v, porteur: e.target.value })}
-                          options={[{ value: '', label: 'Personne en particulier' }, ...foyer.map((x) => ({ value: String(x.id), label: x.nom }))]}
+                          options={[{ value: '', label: debitables.length ? 'Choisir un compte' : 'Créez d’abord le compte ci-dessus' }, ...debitables]}
                         />
                         <SelectField
                           label="Débit"
@@ -1037,6 +1051,7 @@ function ComptesConnexionDialog({
                           options={[{ value: 'deferred', label: 'Différé (une fois par mois)' }, { value: 'immediate', label: 'Immédiat' }]}
                         />
                       </div>
+                      <PorteurField foyer={foyer} value={v.porteur} onChange={(p) => set(a.numero, { ...v, porteur: p })} />
                     </div>
                   ) : (
                     <span className="caption">Ses achats ne seront pas récupérés. Vous pourrez changer d’avis ici.</span>

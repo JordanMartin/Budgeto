@@ -403,6 +403,27 @@ export function TitulairesField({
   );
 }
 
+/** Porteur d'une carte : les mêmes badges que les titulaires, un seul choix (ou personne en particulier). */
+export function PorteurField({ foyer, value, onChange }: { foyer: PersonneRef[]; value: number | null; onChange: (v: number | null) => void }) {
+  if (!foyer.length) return null;
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <span className="bd-field-label">Porteur</span>
+      <div className="person-pick" role="radiogroup" aria-label="Porteur">
+        {foyer.map((p, i) => (
+          <label key={p.id} className={value === p.id ? 'on' : undefined}>
+            <input type="checkbox" role="radio" aria-checked={value === p.id} checked={value === p.id} onChange={() => onChange(value === p.id ? null : p.id)} />
+            <PersonTag name={p.nom} index={i} />
+          </label>
+        ))}
+      </div>
+      <span className="caption">
+        {value == null ? 'Sans porteur, ses achats suivent les titulaires du compte débité.' : 'Ses achats sont rattachés à son porteur.'}
+      </span>
+    </div>
+  );
+}
+
 /** Choix de l'icône du compte ; sans choix, elle suit le nom, le type et le groupe. */
 function AccountIconField({ account: a, onChange }: { account: Partial<Account>; onChange: (v: IconKey | null) => void }) {
   const group = a.groupe_360 ?? 'courant';
