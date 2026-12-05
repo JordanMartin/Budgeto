@@ -255,25 +255,26 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
 
 /** Carte de synthèse des catégories ; un clic ouvre l'écran Catégories. */
 function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbParents: number }) {
-  const overview = useApi<{ compteurs: Record<string, number> }>('/api/categorisation');
-  const rules = useApi<unknown[]>('/api/rules');
+  const overview = useApi<{ compteurs: Record<string, number>; marchands: number; aValider: { operations: number; proposees: number } }>('/api/categorisation');
   const c = overview.data?.compteurs ?? {};
   const total = Object.values(c).reduce((s, n) => s + n, 0);
   const n = (k: string) => c[k] ?? 0;
   const pct = (v: number) => (total ? Math.round((v / total) * 100) : 0);
   const classees = total - n('aucune');
   const parts = [
-    { k: 'rule', label: 'par règle' },
+    { k: 'marchand', label: 'validées par le carnet' },
     { k: 'compte', label: 'compte de passage' },
-    { k: 'import', label: 'reprise de l’import' },
     { k: 'manual', label: 'à la main' },
+    { k: 'import', label: 'proposées par la banque' },
+    { k: 'annuaire', label: 'proposées par l’annuaire' },
+    { k: 'mot', label: 'proposées d’après un mot' },
   ];
   const plural = (v: number, one: string, many = one + 's') => `${v.toLocaleString('fr-FR')} ${v > 1 ? many : one}`;
   return (
     <a className="bd-panel config-card" href="#/categories">
       <span className="config-card-head">
         <span className="bd-panel-ico" aria-hidden="true"><Icon name="tags" /></span>
-        <span className="config-card-title">Catégories et règles</span>
+        <span className="config-card-title">Catégories et marchands</span>
         <ChevronRight size={18} className="config-card-chev" aria-hidden="true" />
       </span>
       {overview.data ? (
@@ -285,11 +286,12 @@ function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbP
             {parts.map((p) => (n(p.k) ? <span key={p.k} className={`is-${p.k}`} style={{ width: `${pct(n(p.k))}%` }} title={`${n(p.k)} ${p.label}`} /> : null))}
           </span>
           <span className="config-card-facts">
-            {plural(nbParents, 'catégorie')} · {plural(nbCategories - nbParents, 'sous-catégorie')} · {plural(rules.data?.length ?? 0, 'règle')}
+            {plural(nbParents, 'catégorie')} · {plural(nbCategories - nbParents, 'sous-catégorie')} · {plural(overview.data.marchands, 'marchand')} au carnet
           </span>
-          {n('aucune') ? (
+          {overview.data.aValider.operations ? (
             <span className="config-card-todo">
-              {n('aucune') ? <span className="bd-badge">{plural(n('aucune'), 'opération')} sans catégorie</span> : null}
+              <span className="bd-badge">{plural(overview.data.aValider.operations, 'opération')} à valider</span>
+              {n('aucune') ? <span className="bd-badge">dont {n('aucune').toLocaleString('fr-FR')} sans catégorie</span> : null}
             </span>
           ) : null}
         </>

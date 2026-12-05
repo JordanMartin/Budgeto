@@ -180,7 +180,7 @@ export function CorrespondancesTable({ data, meta, gestion, onChanged, filtreIni
         </table>
       </div>
       <p className="corr-note">
-        « Ignorer » laisse ces opérations sans catégorie d'import. Une correction vaut aussi pour les opérations déjà importées, sauf celles prises par une règle ou choisies à la main.
+        « Ignorer » laisse ces opérations sans catégorie d'import. Une correction vaut aussi pour les opérations déjà importées, sauf celles d’un marchand du carnet ou choisies à la main.
       </p>
     </div>
   );

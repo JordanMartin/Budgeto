@@ -229,11 +229,13 @@ export interface CategoryTagProps {
   name?: string | null;
   parent?: string | null;
   color?: string | null;
+  /** Catégorie proposée, pas encore validée : son origine (« Annuaire », « Banque »…). Affichée en pointillé. */
+  proposed?: string | null;
 }
-export function CategoryTag({ name, parent, color }: CategoryTagProps) {
+export function CategoryTag({ name, parent, color, proposed }: CategoryTagProps) {
   if (!name) return <span className="bd-cat bd-cat-none"><CategoryIcon size="xs" />Sans catégorie</span>;
   return (
-    <span className="bd-cat">
+    <span className={proposed ? 'bd-cat bd-cat-proposed' : 'bd-cat'} title={proposed ? `Proposée (${proposed}), à valider` : undefined}>
       <CategoryIcon size="xs" name={name} parent={parent} color={color} />
       {parent ? <span className="bd-cat-parent">{parent + ' › '}</span> : null}
       <span>{name}</span>

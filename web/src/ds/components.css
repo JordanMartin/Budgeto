@@ -40,6 +40,8 @@ body { margin: 0; font-family: var(--font-sans); font-size: 14px; line-height: 2
 .bd-cat-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
 .bd-cat-parent { color: var(--ink-muted); }
 .bd-cat-none { color: var(--ink-muted); font-style: italic; }
+/* Catégorie proposée, pas encore validée : contour en pointillé. */
+.bd-cat-proposed { border: 1px dashed var(--line-strong, var(--line)); border-radius: 999px; padding: 1px 8px 1px 4px; }
 
 /* Field */
 .bd-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

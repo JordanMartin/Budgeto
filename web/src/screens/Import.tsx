@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import type { ScreenProps } from '../App';
+import { navigate, type ScreenProps } from '../App';
 import { Alert, Badge, Button, Dropzone, Field, Icon, Panel, RowMenu, Segmented, SelectField, Stat, type IconName, type RowMenuItem } from '../ds';
 import { formatDate } from '../format';
 import { useApi } from '../hooks';
@@ -90,6 +90,14 @@ function joursRestants(iso: string | null): number | null {
   return iso ? Math.floor((Date.parse(iso) - Date.now()) / DAY) : null;
 }
 
+/** Catégories des opérations importées : classées par le carnet, proposées, sans catégorie. */
+interface BilanCategories {
+  operations: number;
+  carnet: number;
+  proposees: number;
+  aClasser: number;
+}
+
 export function ImportScreen({ meta, refreshMeta, moi, params }: ScreenProps) {
   /** Ajouter, renouveler ou retirer une source : réglages du foyer, réservés à la gestion. Tout membre synchronise. */
   const gestion = !!moi?.gestion;
@@ -101,6 +109,7 @@ export function ImportScreen({ meta, refreshMeta, moi, params }: ScreenProps) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [bilan, setBilan] = useState<BilanCategories | null>(null);
   const [busy, setBusy] = useState(false);
   const [configuring, setConfiguring] = useState<{ kind: 'account'; item: Preview['comptesInconnus'][number] } | { kind: 'card'; item: Preview['cartesInconnues'][number] } | null>(null);
   const [confirmCancel, setConfirmCancel] = useState<Batch | null>(null);
@@ -192,11 +201,13 @@ export function ImportScreen({ meta, refreshMeta, moi, params }: ScreenProps) {
     setError(null);
     try {
       if (origine.kind === 'csv') {
-        await api('/api/import', { body: { files } });
+        const r = await api<{ categorisation?: BilanCategories }>('/api/import', { body: { files } });
+        setBilan(r.categorisation ?? null);
         setDone(`${n(preview!.total.nouvelles)} transactions importées depuis ${files.length} fichier${files.length > 1 ? 's' : ''}.`);
       } else {
         const url = origine.kind === 'qonto' ? '/api/qonto/sync' : `/api/enablebanking/connexions/${origine.id}/sync`;
-        const r = await api<{ nouvelles: number }>(url, { method: 'POST' });
+        const r = await api<{ nouvelles: number; categorisation?: BilanCategories }>(url, { method: 'POST' });
+        setBilan(r.categorisation ?? null);
         setDone(`${n(r.nouvelles)} transaction${r.nouvelles > 1 ? 's' : ''} synchronisée${r.nouvelles > 1 ? 's' : ''} depuis ${sourceLabel}.`);
         qonto.reload();
         eb.reload();
@@ -333,7 +344,22 @@ export function ImportScreen({ meta, refreshMeta, moi, params }: ScreenProps) {
         ) : null}
       </section>
 
-      {done ? <Alert tone="success" title="Import terminé">{done} Les règlements carte et transferts ont été rapprochés.</Alert> : null}
+      {done ? (
+        <Alert
+          tone="success"
+          title="Import terminé"
+          action={bilan && bilan.proposees + bilan.aClasser > 0 ? <Button size="sm" variant="primary" icon="todo" onClick={() => navigate('categories', { voir: 'revue' })}>Revoir les catégories</Button> : undefined}
+        >
+          {done} Les règlements carte et transferts ont été rapprochés.
+          {bilan && bilan.operations ? (
+            <span className="import-bilan">
+              <Badge tone="credit">{n(bilan.carnet)} classée{bilan.carnet > 1 ? 's' : ''} par le carnet</Badge>
+              {bilan.proposees ? <Badge tone="warning">{n(bilan.proposees)} proposée{bilan.proposees > 1 ? 's' : ''}, à valider</Badge> : null}
+              {bilan.aClasser ? <Badge>{n(bilan.aClasser)} à classer</Badge> : null}
+            </span>
+          ) : null}
+        </Alert>
+      ) : null}
       <AAssocierBanner data={correspondances.data} meta={meta} gestion={!!moi?.gestion} onChanged={() => (correspondances.reload(), refreshMeta())} />
       {error ? <Alert tone="danger" title="Import impossible">{error}</Alert> : null}
       {busy && !preview ? <p className="muted">{synchro ? `Lecture des opérations ${sourceLabel ? `de ${sourceLabel}` : ''}…` : 'Analyse…'}</p> : null}

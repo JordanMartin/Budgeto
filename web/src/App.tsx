@@ -191,7 +191,8 @@ export function App() {
     { id: 'comptes', label: 'Comptes', icon: 'wallet', section: 'Patrimoine' },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined, section: 'Gérer' },
     // Les catégories se règlent depuis Configuration (carte de synthèse).
-    { id: 'configuration', label: 'Configuration', icon: 'settings', subs: [
+    { id: 'configuration', label: 'Configuration', icon: 'settings', count: meta?.aValider || undefined, subs: [
+      ...(meta?.aValider ? [{ label: `À valider (${meta.aValider.toLocaleString('fr-FR')})`, href: '#/categories?voir=revue' }] : []),
       { label: 'Foyer', href: '#/configuration?voir=foyer' },
       { label: 'Membres', href: '#/configuration?voir=membres' },
       { label: 'Catégories', href: '#/categories' },

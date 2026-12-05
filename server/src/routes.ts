@@ -9,7 +9,7 @@ import { accounts360, anomalies, CONTREPARTIE_COLONNES, exportTransactionsCsv, g
 import { parseAmountFr } from './domain/csv.js';
 import { suggestPattern } from './domain/rules.js';
 import { apprendre, categorize, createMarchand, deleteMarchand, fusionnerMarchands, listMarchands, MarchandError, marchandVisible, updateMarchand, type MarchandInput } from './domain/marchands.js';
-import { annulerRevue, classerReste, groupesARevoir, validerRevue, type DecisionRevue, type FiltresRevue } from './domain/revue.js';
+import { annulerRevue, aValider, classerReste, groupesARevoir, validerRevue, type DecisionRevue, type FiltresRevue } from './domain/revue.js';
 import { ANNUAIRE, categoriesParCle } from './domain/annuaire.js';
 import { getSplits, setSplits, SplitError, type SplitPart } from './domain/splits.js';
 import { budgetHistory, budgetsForMonth, setBudget, activeBudgets } from './domain/budgets.js';
@@ -213,6 +213,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     /** Personnes du foyer, dans l'ordre de la configuration. */
     personnes: personneRefs(db),
     anomalies: anomaliesVisibles().filter((a) => a.tone !== 'success').length,
+    // Opérations dont la catégorie attend un regard (proposée ou absente) : compteur du menu.
+    aValider: aValider(db).operations,
     /** Opérations marquées « à vérifier » à la main. */
     marquees: db.prepare('SELECT COUNT(*) FROM "transaction" WHERE a_verifier = 1 AND acces(account_id) = 2').pluck().get(),
     charges: db.prepare('SELECT id, nom, actif, sens FROM recurring WHERE account_id IS NULL OR acces(account_id) = 2 ORDER BY nom COLLATE NOCASE').all(),

@@ -17,7 +17,7 @@ export interface Account {
   titulaires: number[];
   /** Compte de passage : externe, sans solde, reconnu dans les libellés ; ce qu'on y verse est une dépense. */
   passage: number;
-  /** Compte de passage : catégorie donnée à ses opérations (après les règles). */
+  /** Compte de passage : catégorie donnée à ses opérations (après le carnet de marchands). */
   categorie_id?: number | null;
   /** Ce que voient les membres du foyer qui n'en sont pas titulaires. */
   visibilite?: 'tout' | 'totaux' | 'prive';
@@ -205,11 +205,11 @@ export function AccountDialog({
               <CategoryPicker
                 meta={meta}
                 aria-label="Catégorie par défaut"
-                emptyLabel="Aucune (règles et catégorie d’import)"
+                emptyLabel="Aucune (carnet et propositions)"
                 value={a.categorie_id != null ? String(a.categorie_id) : ''}
                 onChange={(v) => set('categorie_id', v ? Number(v) : null)}
               />
-              <span className="bd-field-hint">Donnée à ses virements quand aucune règle ne s’applique, par exemple « Prêt immobilier ».</span>
+              <span className="bd-field-hint">Donnée à ses virements quand le carnet de marchands ne les classe pas, par exemple « Prêt immobilier ».</span>
             </div>
           ) : null}
         </div>
@@ -295,7 +295,7 @@ export function AccountDialog({
 }
 
 interface Impact {
-  operations: number; releves: number; positions: number; cartes: number; reglesSupprimees: number; reglesElargies: number;
+  operations: number; releves: number; positions: number; cartes: number; exceptionsMarchands: number;
   chargesFixes: number; virementsLies: number; imports: number; qonto: string | null; autorise: boolean;
 }
 const nb = (n: number, un: string, plusieurs: string) => `${n.toLocaleString('fr-FR')} ${n > 1 ? plusieurs : un}`;
@@ -312,14 +312,13 @@ function SuppressionCompte({ id, nom, onCancel, onClose, onDeleted }: { id: numb
         i.releves ? nb(i.releves, 'relevé de solde', 'relevés de solde') : null,
         i.positions ? nb(i.positions, 'position de placement', 'positions de placement') : null,
         i.cartes ? nb(i.cartes, 'carte', 'cartes') : null,
-        i.reglesSupprimees ? nb(i.reglesSupprimees, 'règle de catégorisation qui ne porte que sur ce compte', 'règles de catégorisation qui ne portent que sur ce compte') : null,
+        i.exceptionsMarchands ? nb(i.exceptionsMarchands, 'exception de marchand du carnet qui ne vaut que pour ce compte', 'exceptions de marchands du carnet qui ne valent que pour ce compte') : null,
         i.imports ? nb(i.imports, 'import qui ne contient que ce compte (historique des imports)', 'imports qui ne contiennent que ce compte (historique des imports)') : null,
       ].filter(Boolean)
     : [];
   const conserves = i
     ? [
         i.chargesFixes ? `${nb(i.chargesFixes, 'charge ou revenu fixe', 'charges ou revenus fixes')} payé${i.chargesFixes > 1 ? 's' : ''} depuis ce compte : gardé${i.chargesFixes > 1 ? 's' : ''}, sans compte` : null,
-        i.reglesElargies ? `${nb(i.reglesElargies, 'règle', 'règles')} sur un libellé et ce compte : gardée${i.reglesElargies > 1 ? 's' : ''}, elle${i.reglesElargies > 1 ? 's' : ''} vaudr${i.reglesElargies > 1 ? 'ont' : 'a'} pour tous les comptes` : null,
         i.virementsLies ? `${nb(i.virementsLies, 'virement', 'virements')} d’autres comptes vers celui-ci : gardé${i.virementsLies > 1 ? 's' : ''}, ils redeviennent des opérations ordinaires` : null,
       ].filter(Boolean)
     : [];

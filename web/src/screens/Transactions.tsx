@@ -1,6 +1,6 @@
 import { AccountIcon } from '../icons';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, qs, type Meta, type Tx } from '../api';
+import { api, PROPOSEES, qs, type Meta, type Tx } from '../api';
 import { filtreMoi, type ScreenProps } from '../App';
 import { Amount, Button, DEFAULT_TX_COLUMNS, FilterChip, Floating, Icon, Panel, Segmented, Stat, TransactionTable, TX_COLUMNS, type TransactionRow, type TxColumn, type TxSortKey } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents, todayIso } from '../format';
@@ -18,9 +18,12 @@ const TYPE_LABELS: Record<TypeKey, string> = {
 };
 const DEFAULT_TYPES: TypeKey[] = ['normal'];
 const SOURCE_LABELS: Record<string, string> = {
-  rule: 'Par règle',
-  import: 'Reprise de l’import',
-  manual: 'Choisie à la main',
+  marchand: 'Validée : carnet de marchands',
+  manual: 'Validée : choisie à la main',
+  compte: 'Validée : compte de passage',
+  import: 'Proposée : banque',
+  annuaire: 'Proposée : annuaire',
+  mot: 'Proposée : mot du libellé',
 };
 
 interface Filters {
@@ -212,7 +215,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
   const { data, reload } = useApi<{ rows: Tx[]; total: number; page: number; pageSize: number; totaux: { nombre: number; somme: number; moyenne: number; depenses: number; revenus: number } }>(
     `/api/transactions?${query}`,
   );
-  // Catégorie en masse : la catégorie choisie (à la main), ou « auto » pour revenir au calcul (règles, import).
+  // Catégorie en masse : la catégorie choisie (à la main), ou « auto » pour revenir au calcul (carnet, propositions).
   const categoriser = async (category_id: string) => {
     if (!coches.size || !category_id) return;
     setMasse({ busy: true, error: null, info: null });
@@ -263,7 +266,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
     label: t.libelle_perso || t.libelle_suggere || t.libelle_brut,
     raw: t.libelle_brut,
     category: t.categorie_nom
-      ? { name: t.categorie_nom, parent: t.categorie_parent_nom, color: t.categorie_couleur || t.categorie_parent_couleur }
+      ? { name: t.categorie_nom, parent: t.categorie_parent_nom, color: t.categorie_couleur || t.categorie_parent_couleur, proposed: t.nb_parts ? null : (PROPOSEES[t.category_source ?? ''] ?? null) }
       : null,
     account: t.compte_nom,
     // Le libellé de la carte (saisi dans Configuration) parle plus que ses derniers chiffres.
@@ -533,7 +536,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
                 <span className="tx-masse-pick">
                   <CategoryPicker meta={meta} aria-label="Catégoriser les opérations cochées" emptyLabel={null} placeholder="Catégoriser…" value="" onChange={categoriser} />
                 </span>
-                <Button size="sm" variant="quiet" disabled={masse.busy} onClick={() => categoriser('auto')} title="Retirer le choix fait à la main : règles et catégorie d'import reprennent la main">
+                <Button size="sm" variant="quiet" disabled={masse.busy} onClick={() => categoriser('auto')} title="Retirer le choix fait à la main : le carnet de marchands et les propositions reprennent la main">
                   Catégorie automatique
                 </Button>
                 <Button size="sm" variant="quiet" icon="x" onClick={() => setCoches(new Set())}>
