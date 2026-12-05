@@ -1,4 +1,6 @@
 import type { DB } from '../db.js';
+import { entreeAnnuaire } from './annuaire.js';
+import { cleMarchand, nomDepuisCle } from './marchands.js';
 import { checkBalances, pairTransfers } from './matching.js';
 import { recurringAlerts } from './recurring.js';
 import { accountPositions, listInstruments, STALE_PRICE_DAYS, trackedAccountIds } from './placements.js';
@@ -239,11 +241,17 @@ export function listTransactions(db: DB, f: TxFilters) {
         c.nom AS categorie_nom, c.couleur AS categorie_couleur, cp.nom AS categorie_parent_nom, cp.couleur AS categorie_parent_couleur,
         (SELECT COUNT(*) FROM transaction_split s WHERE s.transaction_id = t.id) AS nb_parts,
         (SELECT r.nom FROM recurring r WHERE r.id = t.recurring_id) AS charge_nom,
+        (SELECT m.nom FROM marchand m WHERE m.id = t.marchand_id) AS marchand_nom,
         CASE WHEN ${DEPENSE} OR ${REVENU} THEN 1 ELSE 0 END AS comptee,
         ${CONTREPARTIE_COLONNES}
        ${FROM} ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
     )
     .all(...params, pageSize, (page - 1) * pageSize);
+  // Nom sous lequel le marchand entrerait au carnet, pour proposer « toujours » lors d'une correction.
+  for (const r of rows as { libelle_brut: string; marchand_nom: string | null; marchand_propose?: string }[]) {
+    const e = entreeAnnuaire(r.libelle_brut);
+    r.marchand_propose = r.marchand_nom ?? (e?.enseigne ? e.nom : nomDepuisCle(cleMarchand(r.libelle_brut)));
+  }
 
   // Dépenses en négatif (somme des montants : un avoir carte les réduit), revenus en positif.
   const totals = db

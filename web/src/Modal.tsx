@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from 'react';
 import { Button, Panel } from './ds';
 
 /**
- * Fenêtre modale commune (charges fixes, règles…) : voile cliquable, bouton Fermer et touche Échap,
+ * Fenêtre modale commune (charges fixes, marchands…) : voile cliquable, bouton Fermer et touche Échap,
  * sauf quand un sélecteur ouvert dans la fenêtre (catégorie) a déjà consommé Échap.
  */
 export function Modal({ title, label, subtitle, large, onClose, children }: { title: string; label?: string; subtitle?: ReactNode; large?: boolean; onClose: () => void; children: ReactNode }) {

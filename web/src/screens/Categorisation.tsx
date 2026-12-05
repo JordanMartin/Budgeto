@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import type { ScreenProps } from '../App';
 import { navigate } from '../App';
-import { categoryLabel, LABEL_OPS } from '../categories';
+import { categoryLabel } from '../categories';
 import { CategoryField, CategoryPicker } from '../CategoryPicker';
 import { Alert, Amount, Badge, Button, CategoryTag, Field, Panel, SelectField, Stat } from '../ds';
 import { formatCents, formatDate, parseCents } from '../format';
@@ -11,34 +11,22 @@ import { useApi } from '../hooks';
 import { Modal, OptionalLinks } from '../Modal';
 import { FoldContext, FoldPanel, type FoldState } from './BudgetFold';
 import { SimpleTable, useSave } from './Tables';
-import { TriPanel, type Tri } from './Tri';
+import { RevuePanel, RevueSummary, type Revue } from './Revue';
+import { CarnetPanel, CarnetSummary, type Marchand } from './Carnet';
 import { CorrespondancesSummary, CorrespondancesTable, type Correspondances } from './Correspondances';
 
-type Op = 'contient' | 'commence' | 'egal' | 'mot';
-/** Opérateurs des règles : ceux des charges fixes, plus « contient le mot » (mots entiers). */
-const RULE_OPS = [...LABEL_OPS, { value: 'mot', label: 'contient le mot' }];
-interface Rule {
-  id: number;
-  nom: string | null;
-  priorite: number;
-  actif: boolean;
-  origine: 'manual' | 'correction' | 'base';
-  conditions: { libelle?: { op: Op; valeur: string }; sens?: 'debit' | 'credit'; montantMin?: number; montantMax?: number; accountId?: number };
-  actions: { categoryId: number };
-  transactions: number;
-}
 interface Overview {
   compteurs: Record<string, number>;
+  marchands: number;
+  aValider: { operations: number; proposees: number };
 }
-
-const ORIGINES: Record<Rule['origine'], string> = { manual: 'Créée ici', correction: 'Correction', base: 'Règle de base' };
 
 interface Category { id: number; parent_id: number | null; nom: string; couleur: string | null; icone?: string | null }
 const COLORS = Array.from({ length: 16 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
 
 /**
- * Écran Catégories : suggestions à vérifier, puis les listes longues (libellés sans catégorie,
- * règles de catégorisation, catégories de base) repliées par défaut.
+ * Écran Catégories : la revue des marchands à valider, le carnet de ce que l'application a retenu,
+ * les correspondances d'import et les catégories elles-mêmes, repliés par défaut.
  */
 export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
   const voir = params.get('voir');
@@ -46,13 +34,12 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
     if (voir) document.getElementById(voir)?.scrollIntoView({ block: 'start' });
   }, [voir]);
   const overview = useApi<Overview>('/api/categorisation');
-  const tri = useApi<Tri>('/api/categorisation/tri');
-  const rules = useApi<Rule[]>('/api/rules');
+  const revue = useApi<Revue>('/api/revue');
+  const carnet = useApi<Marchand[]>('/api/marchands');
   const categories = useApi<Category[]>('/api/categories');
   const correspondances = useApi<Correspondances>('/api/correspondances');
-  const [editing, setEditing] = useState<Partial<Rule> | null>(null);
   const [editCategory, setEditCategory] = useState<Partial<Category> | null>(null);
-  const [opened, setOpened] = useState<Set<string>>(() => new Set(voir === 'regles' || voir === 'categories' || voir === 'sans-categorie' || voir === 'correspondances' ? [voir] : []));
+  const [opened, setOpened] = useState<Set<string>>(() => new Set(voir === 'carnet' || voir === 'categories' || voir === 'revue' || voir === 'correspondances' ? [voir] : voir === 'sans-categorie' ? ['revue'] : voir === 'regles' ? ['carnet'] : []));
   const fold = useMemo<FoldState>(
     () => ({
       isOpen: (id) => opened.has(id),
@@ -69,30 +56,19 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
 
   const refresh = () => {
     overview.reload();
-    tri.reload();
-    rules.reload();
+    revue.reload();
+    carnet.reload();
     categories.reload();
     correspondances.reload();
     refreshMeta();
   };
-  const [ruleQ, setRuleQ] = useState('');
-  const [ruleOrigine, setRuleOrigine] = useState<'' | 'miennes' | 'base' | 'off'>('');
-  const [ruleInfo, setRuleInfo] = useState<string | null>(null);
-  const rulesShown = useMemo(() => {
-    const n = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const q = n(ruleQ.trim());
-    return (rules.data ?? []).filter(
-      (r) =>
-        (ruleOrigine === '' || (ruleOrigine === 'base' ? r.origine === 'base' : ruleOrigine === 'miennes' ? r.origine !== 'base' : !r.actif)) &&
-        (!q || n(`${r.nom ?? ''} ${r.conditions.libelle?.valeur ?? ''} ${categoryLabel(meta, r.actions.categoryId).name ?? ''}`).includes(q)),
-    );
-  }, [rules.data, ruleQ, ruleOrigine, meta]);
   const cats = categories.data ?? [];
   const parents = cats.filter((x) => x.parent_id === null);
 
 
   const c = overview.data?.compteurs ?? {};
   const total = Object.values(c).reduce((s, n) => s + n, 0);
+  const proposees = (c.import ?? 0) + (c.annuaire ?? 0) + (c.mot ?? 0);
 
   return (
     <main className="main">
@@ -100,47 +76,41 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
         <div className="page-head-text">
           <a className="page-crumb" href="#/configuration">Configuration ›</a>
           <h1 className="page-title">Catégories</h1>
-          <p className="page-sub">Règles d'abord, puis catégorie reprise à l'import. Une correction devient une règle.</p>
-        </div>
-        <div className="page-actions">
-          <Button icon="plus" onClick={() => setEditing({ priorite: 0, actif: true, conditions: { libelle: { op: 'contient', valeur: '' } }, actions: { categoryId: 0 } })}>
-            Nouvelle règle
-          </Button>
+          <p className="page-sub">Classer un marchand range toutes ses opérations, passées et à venir. Ce que l'application devine reste une proposition, à valider.</p>
         </div>
       </header>
 
       <FoldContext.Provider value={fold}>
 
       <div className="stats">
-        <Stat label="Par règle" value={<span className="amount-lg">{c.rule ?? 0}</span>} hint={pct(c.rule, total)} />
-        <Stat label="Reprise de l’import" value={<span className="amount-lg">{c.import ?? 0}</span>} hint={pct(c.import, total)} />
+        <Stat label="Validées par le carnet" value={<span className="amount-lg">{(c.marchand ?? 0) + (c.compte ?? 0)}</span>} hint={pct((c.marchand ?? 0) + (c.compte ?? 0), total)} />
         <Stat label="Choisies à la main" value={<span className="amount-lg">{c.manual ?? 0}</span>} hint={pct(c.manual, total)} />
+        <Stat label="Proposées, à valider" value={<span className="amount-lg">{proposees}</span>} hint={pct(proposees, total)} />
         <Stat label="Sans catégorie" value={<span className="amount-lg">{c.aucune ?? 0}</span>} hint={pct(c.aucune, total)} />
       </div>
 
-      {editing ? (
-        <RuleEditor
-          rule={editing}
-          meta={meta}
-          onCancel={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            refresh();
-          }}
-        />
-      ) : null}
-
+      <FoldPanel
+        id="revue"
+        icon="todo"
+        title="Revue des catégories"
+        subtitle="Les marchands dont la catégorie n'est pas validée, les plus gros montants d'abord. Une touche par marchand."
+        detailLabel="Revoir"
+        foldable={!!revue.data?.groupes.length}
+        summary={<RevueSummary revue={revue.data} />}
+      >
+        <RevuePanel meta={meta} onChanged={refresh} />
+      </FoldPanel>
 
       <FoldPanel
-        id="sans-categorie"
-        icon="dashed"
-        title="Opérations sans catégorie"
-        subtitle="Regroupées par libellé, les plus fréquents d'abord. Choisir une catégorie crée une règle, qui vaut aussi pour l'historique."
-        detailLabel="Trier"
-        foldable={!!(tri.data?.groupes.length || tri.data?.ignores.length)}
-        summary={<SansCategorieSummary tri={tri.data} />}
+        id="carnet"
+        title="Carnet de marchands"
+        icon="list"
+        subtitle="Ce que l'application a retenu : pour chaque marchand, les libellés qui y mènent, sa catégorie et ses exceptions."
+        detailLabel="Voir le carnet"
+        foldable
+        summary={<CarnetSummary marchands={carnet.data ?? []} />}
       >
-        <TriPanel meta={meta} onChanged={refresh} />
+        <CarnetPanel meta={meta} marchands={carnet.data ?? []} onChanged={refresh} />
       </FoldPanel>
 
       <FoldPanel
@@ -153,109 +123,6 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
         summary={<CorrespondancesSummary data={correspondances.data} />}
       >
         <CorrespondancesTable data={correspondances.data} meta={meta} gestion={!!moi?.gestion} onChanged={refresh} />
-      </FoldPanel>
-
-      <FoldPanel
-        id="regles"
-        title="Règles de catégorisation"
-        icon="filter"
-        subtitle="Appliquées dans l'ordre de priorité, la plus haute d'abord ; à priorité égale, la plus ancienne."
-        detailLabel="Voir les règles"
-        foldable={!!rules.data?.length}
-        summary={<RulesSummary rules={rules.data ?? []} />}
-      >
-        {rules.data?.length ? (
-          <>
-          <div className="rules-bar">
-            <input className="bd-input" type="search" placeholder="Chercher une règle (nom, motif)" aria-label="Chercher une règle" value={ruleQ} onChange={(e) => setRuleQ(e.target.value)} />
-            <select className="bd-input" aria-label="Origine des règles" value={ruleOrigine} onChange={(e) => setRuleOrigine(e.target.value as typeof ruleOrigine)}>
-              <option value="">Toutes les règles ({rules.data.length})</option>
-              <option value="miennes">Mes règles ({rules.data.filter((r) => r.origine !== 'base').length})</option>
-              <option value="base">Règles de base ({rules.data.filter((r) => r.origine === 'base').length})</option>
-              <option value="off">Désactivées ({rules.data.filter((r) => !r.actif).length})</option>
-            </select>
-            <span className="rules-spacer" />
-            <Button
-              size="sm"
-              variant="quiet"
-              icon="undo"
-              title="Remet les règles de base supprimées ; celles qui restent ne changent pas."
-              onClick={async () => {
-                const r = await api<{ ajoutees: number }>('/api/rules/base', { method: 'POST' });
-                setRuleInfo(r.ajoutees ? `${r.ajoutees} règle${r.ajoutees > 1 ? 's' : ''} de base remise${r.ajoutees > 1 ? 's' : ''}.` : 'Toutes les règles de base sont déjà là.');
-                refresh();
-              }}
-            >
-              Remettre les règles de base supprimées
-            </Button>
-          </div>
-          {ruleInfo ? <p className="caption rules-info" role="status">{ruleInfo}</p> : null}
-          <div className="bd-table-wrap">
-            <table className="bd-table simple-table">
-              <thead>
-                <tr>
-                  <th>Condition</th>
-                  <th>Catégorie</th>
-                  <th className="bd-num">Priorité</th>
-                  <th className="bd-num">Transactions</th>
-                  <th>Origine</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {rulesShown.map((r) => {
-                  const cat = categoryLabel(meta, r.actions.categoryId);
-                  return (
-                    <tr key={r.id} className={r.actif ? undefined : 'row-off'}>
-                      <td>
-                        <RuleSummary rule={r} meta={meta} />
-                      </td>
-                      <td>
-                        <CategoryTag name={cat.name} parent={cat.parent} color={cat.color} />
-                      </td>
-                      <td className="bd-num">{r.priorite}</td>
-                      <td className="bd-num">
-                        {r.transactions ? (
-                          <button type="button" className="link-btn" onClick={() => navigate('transactions', { categories: String(r.actions.categoryId) })}>
-                            {r.transactions}
-                          </button>
-                        ) : (
-                          0
-                        )}
-                      </td>
-                      <td>
-                        {r.actif ? <Badge tone={r.origine === 'base' ? 'brand' : undefined}>{ORIGINES[r.origine]}</Badge> : <Badge tone="warning">Désactivée</Badge>}
-                      </td>
-                      <td className="bd-num">
-                        <span className="row row-end">
-                          <Button size="sm" variant="quiet" onClick={() => setEditing(r)}>
-                            Modifier
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="quiet"
-                            onClick={async () => {
-                              await api(`/api/rules/${r.id}`, { method: 'DELETE' });
-                              refresh();
-                            }}
-                          >
-                            Supprimer
-                          </Button>
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {!rulesShown.length ? <p className="caption rules-info">Aucune règle pour ce filtre.</p> : null}
-          </>
-        ) : (
-          <div className="empty">
-            <p>Aucune règle. Corrigez la catégorie d'une transaction ou classez un libellé ci-dessus pour en créer une.</p>
-          </div>
-        )}
       </FoldPanel>
 
       <FoldPanel
@@ -302,20 +169,6 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
       ) : null}
       </FoldContext.Provider>
     </main>
-  );
-}
-
-/** Vue repliée des règles : combien, et d'où elles viennent. */
-function RulesSummary({ rules }: { rules: Rule[] }) {
-  const actives = rules.filter((r) => r.actif).length;
-  const by = (o: Rule['origine']) => rules.filter((r) => r.origine === o).length;
-  const parts = (['manual', 'correction', 'base'] as const).filter((o) => by(o)).map((o) => `${by(o)} ${ORIGINES[o].toLowerCase()}`);
-  return (
-    <p className="fold-line">
-      {rules.length} règle{rules.length > 1 ? 's' : ''}
-      {actives < rules.length ? `, dont ${rules.length - actives} désactivée${rules.length - actives > 1 ? 's' : ''}` : ''}
-      {parts.length ? ` · ${parts.join(' · ')}` : ''}
-    </p>
   );
 }
 
@@ -408,11 +261,11 @@ function CategoryDialog({ category, parents, meta, gestion, onClose, onSaved }: 
   );
 }
 
-interface Usage { operations: number; parts: number; regles: number; charges: number; enveloppes: number; comptes: number; sousCategories: number }
+interface Usage { operations: number; parts: number; marchands: number; charges: number; enveloppes: number; comptes: number; sousCategories: number }
 const nb = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
 
 /**
- * Supprimer une catégorie, ou la fusionner dans une autre : ce qu'elle porte (opérations, règles,
+ * Supprimer une catégorie, ou la fusionner dans une autre : ce qu'elle porte (opérations, marchands du carnet,
  * enveloppes, charges fixes) passe sur la cible ou repart en catégorie automatique.
  */
 function RetraitCategorie({ category, meta, gestion, onCancel, onClose, onDone }: {
@@ -429,7 +282,7 @@ function RetraitCategorie({ category, meta, gestion, onCancel, onClose, onDone }
     ? [
         u.operations ? nb(u.operations, 'opération', 'opérations') : null,
         u.parts ? nb(u.parts, 'part d’opération découpée', 'parts d’opérations découpées') : null,
-        u.regles ? nb(u.regles, 'règle', 'règles') : null,
+        u.marchands ? nb(u.marchands, 'marchand du carnet', 'marchands du carnet') : null,
         u.enveloppes ? nb(u.enveloppes, 'enveloppe', 'enveloppes') : null,
         u.charges ? nb(u.charges, 'charge ou revenu fixe', 'charges ou revenus fixes') : null,
         u.comptes ? nb(u.comptes, 'compte de passage', 'comptes de passage') : null,
@@ -450,13 +303,13 @@ function RetraitCategorie({ category, meta, gestion, onCancel, onClose, onDone }
         ) : null}
         <div className="vis-pick" role="radiogroup" aria-label="Que faire de cette catégorie">
           {[
-            { m: 'fusion' as const, label: 'La fusionner dans une autre', hint: 'Opérations, règles, enveloppes et charges fixes passent sur la catégorie choisie. Deux enveloppes du même mois s’additionnent.' },
+            { m: 'fusion' as const, label: 'La fusionner dans une autre', hint: 'Opérations, marchands du carnet, enveloppes et charges fixes passent sur la catégorie choisie. Deux enveloppes du même mois s’additionnent.' },
             {
               m: 'suppression' as const,
               label: 'La supprimer',
               hint: u?.sousCategories
                 ? 'Impossible tant qu’elle a des sous-catégories : fusionnez-la, ou supprimez-les d’abord.'
-                : 'Ses opérations reprennent leur catégorie automatique (règle, import) ou restent sans catégorie. Les règles et enveloppes qui la citent sont supprimées.',
+                : 'Ses opérations reviennent aux propositions (banque, annuaire) ou restent sans catégorie. Les marchands du carnet qui la posaient le quittent, ses enveloppes sont supprimées.',
             },
           ].map((o) => (
             <label key={o.m} className={'vis-opt' + (mode === o.m ? ' is-on' : '')}>
@@ -504,164 +357,3 @@ function RetraitCategorie({ category, meta, gestion, onCancel, onClose, onDone }
 
 const pct = (n: number | undefined, total: number) => (total ? `${Math.round(((n ?? 0) / total) * 100)} % des transactions` : undefined);
 
-function RuleSummary({ rule, meta }: { rule: Pick<Rule, 'conditions' | 'nom'>; meta: ScreenProps['meta'] }) {
-  const c = rule.conditions;
-  const parts: string[] = [];
-  if (c.sens) parts.push(c.sens === 'debit' ? 'débit' : 'crédit');
-  if (c.montantMin != null || c.montantMax != null)
-    parts.push(
-      c.montantMin != null && c.montantMax != null
-        ? `de ${formatCents(c.montantMin)} à ${formatCents(c.montantMax)}`
-        : c.montantMin != null
-          ? `≥ ${formatCents(c.montantMin)}`
-          : `≤ ${formatCents(c.montantMax!)}`,
-    );
-  if (c.accountId != null) parts.push(meta?.accounts.find((a) => a.id === c.accountId)?.nom ?? 'compte inconnu');
-  return (
-    <span className="stack" style={{ gap: 2 }}>
-      {rule.nom ? <strong>{rule.nom}</strong> : null}
-      {c.libelle ? (
-        <span>
-          <span className="muted">Libellé {RULE_OPS.find((o) => o.value === c.libelle!.op)?.label} </span>
-          <span className="raw raw-ink">{c.libelle.valeur}</span>
-        </span>
-      ) : null}
-      {parts.length ? <span className="caption">{parts.join(' · ')}</span> : null}
-    </span>
-  );
-}
-
-/** Libellés groupés : choisir une catégorie et un motif, puis créer la règle. */
-type RuleOption = 'sens' | 'montant' | 'compte' | 'priorite' | 'nom';
-const RULE_OPTIONS: { key: RuleOption; label: string }[] = [
-  { key: 'sens', label: 'Sens' },
-  { key: 'montant', label: 'Montant' },
-  { key: 'compte', label: 'Compte' },
-  { key: 'priorite', label: 'Priorité' },
-  { key: 'nom', label: 'Nom' },
-];
-
-/** Formulaire d'une règle (fenêtre modale), avec le nombre de transactions concernées avant d'enregistrer. */
-function RuleEditor({ rule, meta, onCancel, onSaved }: { rule: Partial<Rule>; meta: ScreenProps['meta']; onCancel: () => void; onSaved: () => void }) {
-  const c = rule.conditions ?? {};
-  const [nom, setNom] = useState(rule.nom ?? '');
-  const [op, setOp] = useState<Op>(c.libelle?.op ?? 'contient');
-  const [valeur, setValeur] = useState(c.libelle?.valeur ?? '');
-  const [sens, setSens] = useState(c.sens ?? '');
-  const [min, setMin] = useState(c.montantMin != null ? String(c.montantMin / 100) : '');
-  const [max, setMax] = useState(c.montantMax != null ? String(c.montantMax / 100) : '');
-  const [accountId, setAccountId] = useState(c.accountId != null ? String(c.accountId) : '');
-  const [category, setCategory] = useState(rule.actions?.categoryId ? String(rule.actions.categoryId) : '');
-  const [priorite, setPriorite] = useState(String(rule.priorite ?? 0));
-  const [actif, setActif] = useState(rule.actif ?? true);
-  const [preview, setPreview] = useState<{ total: number; manuelles: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // Critères facultatifs : repliés derrière un lien « + … » tant qu'ils sont vides.
-  const [opened, setOpened] = useState<Set<RuleOption>>(() => {
-    const v: Record<RuleOption, boolean> = {
-      sens: !!c.sens, montant: c.montantMin != null || c.montantMax != null, compte: c.accountId != null, priorite: !!rule.priorite, nom: !!rule.nom,
-    };
-    return new Set((Object.keys(v) as RuleOption[]).filter((k) => v[k]));
-  });
-  const shown = (k: RuleOption) => opened.has(k);
-
-  const conditions = () => {
-    const out: Rule['conditions'] = {};
-    if (valeur.trim()) out.libelle = { op, valeur: valeur.trim() };
-    if (sens) out.sens = sens as 'debit' | 'credit';
-    const a = min ? parseCents(min) : null;
-    const b = max ? parseCents(max) : null;
-    if (a != null) out.montantMin = Math.abs(a);
-    if (b != null) out.montantMax = Math.abs(b);
-    if (accountId) out.accountId = Number(accountId);
-    return out;
-  };
-
-  useEffect(() => {
-    const t = setTimeout(async () => {
-      const cond = conditions();
-      if (!cond.libelle && cond.accountId == null) return setPreview(null);
-      setPreview(await api('/api/rules/preview', { body: { conditions: cond } }));
-    }, 300);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [op, valeur, sens, min, max, accountId]);
-
-  const save = async () => {
-    setError(null);
-    const body = { nom: nom.trim() || null, priorite: Number(priorite) || 0, actif, conditions: conditions(), actions: { categoryId: Number(category) } };
-    try {
-      if (rule.id) await api(`/api/rules/${rule.id}`, { method: 'PATCH', body });
-      else await api('/api/rules', { body });
-      onSaved();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const accounts = meta?.accounts.filter((a) => a.nature === 'imported') ?? [];
-  return (
-    <Modal title={rule.id ? 'Modifier la règle' : 'Nouvelle règle'} subtitle={rule.id ? undefined : 'Reconnaît des transactions par leur libellé brut et leur donne une catégorie.'} onClose={onCancel}>
-      <div className="stack">
-        <div className="form-grid">
-          <SelectField label="Libellé brut" options={RULE_OPS} value={op} onChange={(e) => setOp(e.target.value as Op)} />
-          <Field label="Motif" value={valeur} onChange={(e) => setValeur(e.target.value)} placeholder="CARREFOUR" hint="Sans casse ni accents. Plusieurs variantes : séparez-les par |." />
-          <CategoryField label="Catégorie" meta={meta} emptyLabel={null} placeholder="Choisir…" value={category} onChange={setCategory} />
-        </div>
-        {RULE_OPTIONS.some((o) => shown(o.key)) ? (
-          <div className="form-grid">
-            {shown('sens') ? (
-              <SelectField label="Sens" options={[{ value: '', label: 'Débit ou crédit' }, { value: 'debit', label: 'Débit' }, { value: 'credit', label: 'Crédit' }]} value={sens} onChange={(e) => setSens(e.target.value)} />
-            ) : null}
-            {shown('montant') ? (
-              <>
-                <Field label="Montant minimum" amount inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} placeholder="—" />
-                <Field label="Montant maximum" amount inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} placeholder="—" />
-              </>
-            ) : null}
-            {shown('compte') ? (
-              <SelectField label="Compte" options={[{ value: '', label: 'Tous les comptes' }, ...accounts.map((a) => ({ value: String(a.id), label: a.nom }))]} value={accountId} onChange={(e) => setAccountId(e.target.value)} />
-            ) : null}
-            {shown('priorite') ? <Field label="Priorité" type="number" value={priorite} onChange={(e) => setPriorite(e.target.value)} hint="La plus haute passe d'abord." /> : null}
-            {shown('nom') ? <Field label="Nom" value={nom} onChange={(e) => setNom(e.target.value)} hint="Affiché au-dessus du motif." /> : null}
-          </div>
-        ) : null}
-        <OptionalLinks options={RULE_OPTIONS.filter((o) => !shown(o.key))} onReveal={(k) => setOpened((o) => new Set([...o, k]))} />
-        {rule.id ? (
-          <label className="row">
-            <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} /> Règle active
-          </label>
-        ) : null}
-        {preview ? (
-          <p className="muted" style={{ margin: 0 }}>
-            S'applique à {preview.total} transaction{preview.total > 1 ? 's' : ''}
-            {preview.manuelles ? `, dont ${preview.manuelles} catégorisée${preview.manuelles > 1 ? 's' : ''} à la main qui ne changeront pas` : ''}.
-          </p>
-        ) : null}
-        {error ? <Alert tone="danger" title="Règle non enregistrée">{error}</Alert> : null}
-        <div className="row row-end">
-          <Button variant="quiet" onClick={onCancel}>
-            Annuler
-          </Button>
-          <Button variant="primary" disabled={!category} onClick={save}>
-            {rule.id ? 'Enregistrer la règle' : 'Créer la règle'}
-          </Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-/** Vue repliée du tri : combien de libellés et d'opérations restent, et les plus fréquents. */
-function SansCategorieSummary({ tri }: { tri: Tri | null }) {
-  const g = tri?.groupes ?? [];
-  const n = g.reduce((s, x) => s + x.nb, 0);
-  return (
-    <p className="fold-line">
-      <span className="fold-line-text">
-        {g.length} libellé{g.length > 1 ? 's' : ''} · {n} opération{n > 1 ? 's' : ''}
-        {g.length ? ` · les plus fréquents : ${g.slice(0, 3).map((x) => x.motif).join(', ')}` : ''}
-      </span>
-    </p>
-  );
-}

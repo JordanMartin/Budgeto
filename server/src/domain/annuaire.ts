@@ -1,17 +1,16 @@
 import type { DB } from '../db.js';
-import { createRule } from './rules.js';
+import { libelleMatcher, normalizeLabel } from './rules.js';
 
 /**
- * Règles de base : commerçants et organismes courants (France), livrés avec l'application comme des
- * règles de catégorisation ordinaires (origine « base »). Elles servent quand la banque ne transmet pas
- * de catégorie. L'utilisateur les voit, les modifie, les désactive ou les supprime comme ses règles ;
- * leur priorité est basse, si bien que toute règle de l'utilisateur passe avant.
+ * Annuaire : enseignes et organismes courants (France), livrés avec l'application. Il ne pose aucune
+ * catégorie de lui-même : il propose (catégorie « proposée », origine affichée), et l'utilisateur valide
+ * dans la revue. Une enseigne validée devient un marchand du carnet (marchands.ts).
  *
- * Chaque entrée : nom (celui de la règle), clé de catégorie par défaut, variantes du libellé cherchées
- * comme mots entiers (« | » sépare les variantes). Les variantes évitent les mots qui sont aussi des
- * prénoms ou des noms (virements entre particuliers).
+ * Chaque entrée : nom, clé de catégorie par défaut, variantes du libellé cherchées comme mots entiers
+ * (« | » sépare les variantes). Les variantes évitent les mots qui sont aussi des prénoms ou des noms
+ * (virements entre particuliers). À égalité, la première entrée de la liste l'emporte.
  */
-export const REGLES_BASE: [string, string, string][] = [
+const ENTREES: [string, string, string][] = [
   // En tête (à priorité égale, la plus ancienne l'emporte) : les frais d'un prélèvement rejeté citent le créancier.
   ['Frais bancaires', 'banque.frais', 'FRAIS BANCAIRES | FRAIS PRLV IMP | FRAIS REJET | COMMISSION | COTISATION CARTE | COTISATION OFFRE | TENUE DE COMPTE | AGIOS'],
   ['Retrait d’espèces', 'banque.especes', 'RETRAIT DAB | RET DAB | RETRAIT GAB | RETRAIT ESPECES'],
@@ -293,60 +292,57 @@ export const REGLES_BASE: [string, string, string][] = [
   ['Plateformes freelance', 'revenus.chiffre-affaires', 'FIVERR | UPWORK | CREME DE LA CREME'],
 ];
 
-/** Priorité des règles de base : sous celle des règles créées par l'utilisateur (0 par défaut). */
-export const PRIORITE_BASE = -10;
 
 /**
- * Installe les règles de base que la base n'a jamais reçues : toutes au premier démarrage, puis seulement
- * celles ajoutées à la liste depuis (réglage `regles_base_proposees`, les noms déjà proposés). Une règle de
- * base supprimée par l'utilisateur n'est donc pas remise ; une règle dont la catégorie a disparu n'est pas
- * créée. Il faut que les catégories par défaut existent (leurs clés). Renvoie le nombre de règles créées ;
- * categorize() est à appeler ensuite.
+ * Entrées qui ne désignent pas une enseigne mais un mot du libellé ou une famille de commerces
+ * (« pharmacie », « restaurants en chaîne ») : elles proposent une catégorie sans regrouper les
+ * opérations sous un même marchand.
  */
-export function installerReglesDeBase(db: DB): number {
-  const cles = new Map((db.prepare('SELECT cle, category_id FROM category_cle').all() as { cle: string; category_id: number }[]).map((r) => [r.cle, r.category_id]));
-  if (!cles.size) return 0;
-  const get = (k: string) => db.prepare('SELECT value FROM setting WHERE key = ?').pluck().get(k) as string | undefined;
-  let proposees: Set<string>;
-  try {
-    proposees = new Set(JSON.parse(get('regles_base_proposees') ?? 'null') ?? []);
-  } catch {
-    proposees = new Set();
-  }
-  // Installées avant le suivi par nom : ce qui reste en base a été proposé.
-  if (!get('regles_base_proposees') && get('regles_base_installees'))
-    for (const n of db.prepare("SELECT nom FROM rule WHERE origine = 'base'").pluck().all() as string[]) proposees.add(n);
-  const nouvelles = REGLES_BASE.filter(([nom]) => !proposees.has(nom));
-  if (!nouvelles.length) return 0;
-  let n = 0;
-  const set = db.prepare('INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
-  db.transaction(() => {
-    for (const [nom, cle, valeur] of nouvelles) {
-      proposees.add(nom);
-      const categoryId = cles.get(cle) ?? cles.get(cle.split('.')[0]);
-      if (categoryId == null) continue;
-      createRule(db, { nom, priorite: PRIORITE_BASE, origine: 'base', conditions: { libelle: { op: 'mot', valeur } }, actions: { categoryId } });
-      n++;
-    }
-    set.run('regles_base_proposees', JSON.stringify([...proposees].sort()));
-    set.run('regles_base_installees', new Date().toISOString());
-  })();
-  return n;
+const GENERIQUES = new Set([
+  'Frais bancaires', 'Retrait d’espèces', 'Boulangerie', 'Boucherie, primeur', 'Restaurant', 'Bar, café', 'Station-service', 'Recharge électrique',
+  'Transports en commun', 'Taxi', 'Péage', 'Stationnement', 'Contrôle technique', 'Location de voiture', 'Hôtel', 'Presse', 'Fournisseur d’énergie', 'Eau',
+  'Bricolage', 'Jardinerie', 'Coiffeur', 'Librairie', 'Fleuriste', 'Piscine, patinoire', 'Salle de sport', 'Cinéma', 'Billetterie', 'Jeux d’argent',
+  'Jeux vidéo', 'Pharmacie', 'Médecin', 'Dentiste', 'Opticien', 'Laboratoire', 'Hôpital', 'Mutuelle', 'Vétérinaire, animalerie', 'École', 'Garde d’enfants',
+  'Amende', 'Assurance', 'Retraite', 'Salaire', 'Dons', 'Envois',
+]);
+/** À partir de cette entrée, la liste regroupe des familles (plusieurs enseignes par ligne). */
+const PREMIERE_FAMILLE = 'Proxi, Utile, 8 à Huit';
+const ENSEIGNES_APRES = new Set(['Bio c’ Bon', 'Day by Day', 'Thiriet', 'La Grande Épicerie', 'Too Good To Go', 'Picnic']);
+
+export interface EntreeAnnuaire {
+  nom: string;
+  /** Clé de catégorie par défaut (category_cle). */
+  cle: string;
+  variantes: string;
+  /** Vraie enseigne : ses opérations se regroupent sous un seul marchand. Sinon, simple mot du libellé. */
+  enseigne: boolean;
 }
 
-/** Remet les règles de base absentes (supprimées), sans toucher à celles qui restent, même modifiées. */
-export function reinstallerReglesDeBase(db: DB): number {
-  const presentes = new Set(db.prepare("SELECT nom FROM rule WHERE origine = 'base'").pluck().all() as string[]);
+export const ANNUAIRE: EntreeAnnuaire[] = (() => {
+  const debutFamilles = ENTREES.findIndex(([nom]) => nom === PREMIERE_FAMILLE);
+  return ENTREES.map(([nom, cle, variantes], i) => ({
+    nom,
+    cle,
+    variantes,
+    enseigne: !GENERIQUES.has(nom) && (debutFamilles < 0 || i < debutFamilles || ENSEIGNES_APRES.has(nom)),
+  }));
+})();
+
+const cache = new Map<string, EntreeAnnuaire | null>();
+/** Entrée de l'annuaire reconnue dans un libellé brut (la première de la liste), ou null. */
+export function entreeAnnuaire(libelleBrut: string): EntreeAnnuaire | null {
+  let e = cache.get(libelleBrut);
+  if (e === undefined) {
+    const lib = normalizeLabel(libelleBrut);
+    e = ANNUAIRE.find((x) => libelleMatcher('mot', x.variantes)(lib)) ?? null;
+    if (cache.size > 20000) cache.clear();
+    cache.set(libelleBrut, e);
+  }
+  return e;
+}
+
+/** Catégorie de l'application pour chaque clé de catégorie par défaut encore présente. */
+export function categoriesParCle(db: DB): (cle: string) => number | null {
   const cles = new Map((db.prepare('SELECT cle, category_id FROM category_cle').all() as { cle: string; category_id: number }[]).map((r) => [r.cle, r.category_id]));
-  let n = 0;
-  db.transaction(() => {
-    for (const [nom, cle, valeur] of REGLES_BASE) {
-      if (presentes.has(nom)) continue;
-      const categoryId = cles.get(cle) ?? cles.get(cle.split('.')[0]);
-      if (categoryId == null) continue;
-      createRule(db, { nom, priorite: PRIORITE_BASE, origine: 'base', conditions: { libelle: { op: 'mot', valeur } }, actions: { categoryId } });
-      n++;
-    }
-  })();
-  return n;
+  return (cle) => cles.get(cle) ?? cles.get(cle.split('.')[0]) ?? null;
 }

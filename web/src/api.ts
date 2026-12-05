@@ -61,6 +61,8 @@ export interface Meta {
   /** Personnes du foyer, dans l'ordre de la configuration. */
   personnes: { id: number; nom: string }[];
   anomalies: number;
+  /** Opérations dont la catégorie est proposée ou absente, à valider dans la revue. */
+  aValider?: number;
   /** Opérations marquées « à vérifier » à la main. */
   marquees: number;
   /** Charges fixes (V3), pour les rattachements. */
@@ -101,8 +103,12 @@ export interface Tx {
   /** 1 si la personne a été choisie à la main. */
   personne_manuelle: number;
   type_manuel: number;
-  category_source: 'manual' | 'rule' | 'compte' | 'import' | null;
-  rule_id: number | null;
+  /** Validée : manual, marchand (carnet), compte (compte de passage). Proposée : import (banque), annuaire, mot. */
+  category_source: 'manual' | 'marchand' | 'compte' | 'import' | 'annuaire' | 'mot' | null;
+  /** Marchand du carnet reconnu dans le libellé, et le nom sous lequel il y entrerait sinon. */
+  marchand_id: number | null;
+  marchand_nom: string | null;
+  marchand_propose?: string;
   nb_parts: number;
   note: string | null;
   /** 1 si l'opération est marquée « à vérifier ». */
@@ -127,3 +133,7 @@ export interface Tx {
   /** Autre compte choisi à la main : null = automatique, 0 = aucun, -1 = compte non visible. */
   contrepartie_manuelle: number | null;
 }
+
+/** Origines d'une catégorie proposée (pas encore validée) et leur libellé court. */
+export const PROPOSEES: Record<string, string> = { import: 'Banque', annuaire: 'Annuaire', mot: 'Mot du libellé' };
+export const estProposee = (source: string | null | undefined) => !!source && source in PROPOSEES;

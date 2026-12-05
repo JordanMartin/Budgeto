@@ -1,7 +1,8 @@
 /**
- * Base de démonstration pour les captures du tri des opérations sans catégorie :
- *   npx tsx scripts/capture-tri.ts fichier.db
- * Catégories et règles de base, et des opérations sans catégorie de banque (comme une synchronisation DSP2).
+ * Base de démonstration pour les captures de la revue des catégories et du carnet de marchands :
+ *   npx tsx scripts/capture-carnet.ts fichier.db
+ * Catégories par défaut, des opérations sans catégorie de banque (comme une synchronisation DSP2), et un
+ * carnet déjà commencé : quelques marchands validés, une exception, un marchand « à chaque fois ».
  * Codes de récupération : capturealex, capturealex1 à capturealex299.
  */
 import { createHash } from 'node:crypto';
@@ -9,8 +10,7 @@ import { rmSync } from 'node:fs';
 import { openDb } from '../src/db.js';
 import { installerCategoriesParDefaut } from '../src/domain/categories-defaut.js';
 import { commitImport } from '../src/domain/importer.js';
-import { installerReglesDeBase } from '../src/domain/regles-base.js';
-import { categorize } from '../src/domain/rules.js';
+import { categorize, createMarchand } from '../src/domain/marchands.js';
 import { createAccount, csvBrut, personneId, type Line } from '../test/helpers.js';
 
 const file = process.argv[2] ?? 'capture.db';
@@ -56,7 +56,12 @@ for (const m of ['06', '07', '08', '09', '10', '11']) {
 carte(PERSO, '2026-11-27', 'DECATHLON', -8999);
 carte(PERSO, '2026-10-02', 'CASTORAMA', -14590);
 commitImport(db, [{ name: 'demo.csv', content: csvBrut(lines) }]);
-installerReglesDeBase(db);
+const cle = (k: string) => db.prepare('SELECT category_id FROM category_cle WHERE cle = ?').pluck().get(k) as number;
+createMarchand(db, { nom: 'Loyer (Foncia)', alias: ['FONCIA GESTION'], categorie_id: cle('logement.loyer'), origine: 'revue' });
+createMarchand(db, { nom: 'Auchan', enseigne: 'Auchan', alias: ['AUCHAN.FR'], categorie_id: cle('alimentation.courses'), origine: 'revue', exceptions: [{ montant_max: 5000, categorie_id: cle('transports.carburant') }] });
+createMarchand(db, { nom: 'Free', enseigne: 'Free', alias: ['FREE TELECOM'], categorie_id: cle('abonnements.internet'), origine: 'correction' });
+createMarchand(db, { nom: 'Amazon', enseigne: 'Amazon', alias: ['AMAZON PAYMENTS'], a_chaque_fois: true, origine: 'revue' });
+db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut LIKE '%AMAZON%' AND date_op < '2026-09-01'").run(cle('shopping.maison'));
 categorize(db);
 
 for (const nom of ['Alex']) {

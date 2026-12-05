@@ -325,7 +325,7 @@ export async function syncQonto(db: DB, fetcher?: Fetcher, today = localDate(new
   const preview = previewSources(db, sources);
   if (!preview.pret) throw new QontoError('Des comptes Qonto ne sont pas encore configurés dans Budgeto.', 409);
   const kept = sources.filter((_, i) => preview.fichiers[i].nouvelles > 0);
-  const result = kept.length ? commitSources(db, kept) : { batches: [] as number[], preview };
+  const result = kept.length ? commitSources(db, kept) : { batches: [] as number[], preview, categorisation: undefined };
   const batchOf = new Map(kept.map((s, i) => [s, result.batches[i]]));
   const byIban = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
   const snap = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id) VALUES (?, ?, ?, 'csv', ?)
@@ -334,5 +334,5 @@ export async function syncQonto(db: DB, fetcher?: Fetcher, today = localDate(new
     const id = byIban.get({ n: c.iban }) as number | undefined;
     if (id) snap.run(id, today, c.solde, batchOf.get(sources[i]) ?? null);
   });
-  return { batches: result.batches, preview, nouvelles: preview.total.nouvelles };
+  return { batches: result.batches, preview, nouvelles: preview.total.nouvelles, categorisation: result.categorisation };
 }

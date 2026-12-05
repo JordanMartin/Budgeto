@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { commitImport } from '../src/domain/importer.js';
 import { listTransactions } from '../src/domain/queries.js';
-import { categorize, createRule, ruleMatches, suggestPattern } from '../src/domain/rules.js';
+import { ruleMatches, suggestPattern } from '../src/domain/rules.js';
+import { categorize, createMarchand } from '../src/domain/marchands.js';
 import { setSplits, SplitError } from '../src/domain/splits.js';
 import { stats } from '../src/domain/stats.js';
 import { budgetsForMonth, setBudget } from '../src/domain/budgets.js';
@@ -35,7 +36,7 @@ function setup(lines: Line[]) {
   return { db, acc, cat, of };
 }
 
-describe('règles de catégorisation', () => {
+describe('libellés et carnet de marchands', () => {
   it('propose un motif sans la date, le numéro de carte ni les références', () => {
     expect(suggestPattern('CARTE 30/11/26 CARREFOUR MARKET CB*9211')).toBe('CARREFOUR MARKET');
     expect(suggestPattern('PRLV SEPA EDF CLIENTS PARTICULIERS 004512 ECH/051226')).toBe('PRLV SEPA EDF CLIENTS PARTICULIERS');
@@ -50,7 +51,7 @@ describe('règles de catégorisation', () => {
     expect(ruleMatches({ libelle: { op: 'contient', valeur: 'boulangerie' }, montantMax: 300 }, t)).toBe(false);
   });
 
-  it('passe avant la catégorie d’import, respecte la priorité et ne touche pas une catégorie choisie à la main', () => {
+  it('le marchand passe avant la catégorie d’import et ne touche pas une catégorie choisie à la main', () => {
     const { db, cat, of } = setup([
       carte('2026-07-02', 'CARREFOUR MARKET', -4500, { cat: 'Supermarché', parent: 'Alimentation' }),
       carte('2026-07-03', 'CARREFOUR CITY', -1200, { cat: 'Supermarché', parent: 'Alimentation' }),
@@ -59,19 +60,19 @@ describe('règles de catégorisation', () => {
     expect(of('CARREFOUR MARKET').category_source).toBe('import');
     const courses = cat('Alimentation', 'Courses');
     const carburant = cat('Transport', 'Carburant');
-    createRule(db, { conditions: { libelle: { op: 'contient', valeur: 'carrefour' } }, actions: { categoryId: courses } });
-    createRule(db, { priorite: 10, conditions: { libelle: { op: 'contient', valeur: 'carrefour energies' } }, actions: { categoryId: carburant } });
+    createMarchand(db, { alias: ['CARREFOUR MARKET', 'CARREFOUR CITY'], categorie_id: courses });
+    createMarchand(db, { alias: ['carrefour energies'], categorie_id: carburant });
     db.prepare("UPDATE \"transaction\" SET category_id = NULL, category_source = 'manual' WHERE libelle_brut LIKE '%CITY%'").run();
     categorize(db);
-    expect(of('CARREFOUR MARKET')).toMatchObject({ category_id: courses, category_source: 'rule' });
-    expect(of('CARREFOUR ENERGIES')).toMatchObject({ category_id: carburant, category_source: 'rule' });
+    expect(of('CARREFOUR MARKET')).toMatchObject({ category_id: courses, category_source: 'marchand' });
+    expect(of('CARREFOUR ENERGIES')).toMatchObject({ category_id: carburant, category_source: 'marchand' });
     expect(of('CARREFOUR CITY')).toMatchObject({ category_id: null, category_source: 'manual' });
   });
 
-  it('applique les règles existantes aux transactions importées ensuite', () => {
+  it('classe les opérations importées ensuite chez un marchand connu', () => {
     const { db, cat } = setup([]);
     const abonnements = cat(null, 'Abonnements');
-    createRule(db, { conditions: { libelle: { op: 'commence', valeur: 'PRLV SEPA NETFLIX' } }, actions: { categoryId: abonnements } });
+    createMarchand(db, { alias: ['PRLV SEPA NETFLIX INTERNATIONAL'], categorie_id: abonnements });
     commitImport(db, [{ name: 'b.csv', content: csvBrut([tx('2026-08-05', 'PRLV SEPA NETFLIX INTERNATIONAL', -1399)]) }]);
     expect(db.prepare('SELECT category_id FROM "transaction"').pluck().get()).toBe(abonnements);
   });

@@ -9,7 +9,7 @@ export class CategoryError extends Error {}
 export interface CategoryUsage {
   operations: number;
   parts: number;
-  regles: number;
+  marchands: number;
   charges: number;
   enveloppes: number;
   comptes: number;
@@ -22,7 +22,7 @@ export function categoryUsage(db: DB, id: number): CategoryUsage {
   return {
     operations: n('SELECT COUNT(*) FROM "transaction" WHERE category_id = ? OR categorie_import_id = ?', id, id),
     parts: n('SELECT COUNT(*) FROM transaction_split WHERE category_id = ?', id),
-    regles: rulesOf(db, id).length,
+    marchands: marchandsDe(db, id).length,
     charges: n('SELECT COUNT(*) FROM recurring WHERE category_id = ?', id),
     enveloppes: n('SELECT COUNT(*) FROM budget WHERE category_id = ?', id),
     comptes: n('SELECT COUNT(*) FROM account WHERE categorie_id = ?', id),
@@ -30,10 +30,8 @@ export function categoryUsage(db: DB, id: number): CategoryUsage {
   };
 }
 
-function rulesOf(db: DB, id: number): number[] {
-  return (db.prepare('SELECT id, actions FROM rule').all() as { id: number; actions: string }[])
-    .filter((r) => Number(JSON.parse(r.actions)?.categoryId) === id)
-    .map((r) => r.id);
+function marchandsDe(db: DB, id: number): number[] {
+  return db.prepare('SELECT id FROM marchand WHERE categorie_id = ?').pluck().all(id) as number[];
 }
 
 type Cat = { id: number; parent_id: number | null; nom: string };
@@ -52,8 +50,9 @@ export function deleteCategory(db: DB, id: number): void {
     throw new CategoryError('Cette catégorie a des sous-catégories : supprimez-les ou fusionnez-la dans une autre.');
   }
   db.transaction(() => {
-    for (const r of rulesOf(db, id)) db.prepare('DELETE FROM rule WHERE id = ?').run(r);
-    db.prepare("UPDATE \"transaction\" SET category_id = NULL, category_source = NULL, rule_id = NULL WHERE category_id = ?").run(id);
+    // Les marchands du carnet qui la posaient le quittent (leurs exceptions vers elle aussi, en cascade).
+    for (const m of marchandsDe(db, id)) db.prepare('DELETE FROM marchand WHERE id = ?').run(m);
+    db.prepare("UPDATE \"transaction\" SET category_id = NULL, category_source = NULL WHERE category_id = ?").run(id);
     db.prepare('UPDATE "transaction" SET categorie_import_id = NULL WHERE categorie_import_id = ?').run(id);
     db.prepare('UPDATE transaction_split SET category_id = NULL WHERE category_id = ?').run(id);
     db.prepare('UPDATE recurring SET category_id = NULL WHERE category_id = ?').run(id);
@@ -98,11 +97,8 @@ function mergeInto(db: DB, cat: Cat, target: Cat): void {
   // Les associations d'import (clés des catégories par défaut, choix de l'utilisateur) suivent la cible.
   db.prepare('UPDATE category_cle SET category_id = ? WHERE category_id = ?').run(to, id);
   db.prepare('UPDATE correspondance_categorie SET category_id = ? WHERE category_id = ?').run(to, id);
-  const setActions = db.prepare('UPDATE rule SET actions = ? WHERE id = ?');
-  for (const r of db.prepare('SELECT id, actions FROM rule').all() as { id: number; actions: string }[]) {
-    const a = JSON.parse(r.actions);
-    if (Number(a?.categoryId) === id) setActions.run(JSON.stringify({ ...a, categoryId: to }), r.id);
-  }
+  db.prepare('UPDATE marchand SET categorie_id = ? WHERE categorie_id = ?').run(to, id);
+  db.prepare('UPDATE marchand_exception SET categorie_id = ? WHERE categorie_id = ?').run(to, id);
   for (const b of db.prepare('SELECT id, personne_id, mois_debut, montant FROM budget WHERE category_id = ?').all(id) as {
     id: number; personne_id: number; mois_debut: string; montant: number;
   }[]) {

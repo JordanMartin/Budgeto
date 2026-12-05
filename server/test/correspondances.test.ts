@@ -7,7 +7,7 @@ import { definirCorrespondance, dictionnaire, listerCorrespondances, resoudre, r
 import { toRows } from '../src/domain/enablebanking.js';
 import { commitImport, commitSources } from '../src/domain/importer.js';
 import { mccDefaut } from '../src/domain/mcc.js';
-import { categorize, createRule } from '../src/domain/rules.js';
+import { categorize, createMarchand } from '../src/domain/marchands.js';
 import { connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
 
 const NUM = '00012345678';
@@ -61,8 +61,8 @@ describe('correspondances des catégories d’import', () => {
     expect(tx('CB CARREFOUR').category_id).toBe(cle('alimentation.courses'));
     // L'épargne est un transfert, pas une catégorie : ignorée.
     expect(tx('VIR LIVRET A')).toMatchObject({ category_id: null, categorie_import_id: null });
-    // Inconnu : à associer.
-    expect(tx('CB SUMUP MARCHE').category_id).toBeNull();
+    // Inconnu : à associer ; seul un mot du libellé propose encore une catégorie.
+    expect(tx('CB SUMUP MARCHE').category_source).toBe('mot');
     const n = CATEGORIES_DEFAUT.reduce((s, p) => s + 1 + (p.enfants?.length ?? 0), 0);
     expect(db.prepare('SELECT COUNT(*) FROM category').pluck().get()).toBe(n);
   });
@@ -90,7 +90,7 @@ describe('correspondances des catégories d’import', () => {
 
     definirCorrespondance(db, 'bourso', 'Loisirs › Restaurants', { ignoree: true });
     categorize(db);
-    expect(tx('CB LE PETIT BISTROT').category_id).toBeNull();
+    expect(tx('CB LE PETIT BISTROT').category_source).toBe('mot');
     retablirCorrespondance(db, 'bourso', 'Loisirs › Restaurants');
     categorize(db);
     expect(tx('CB LE PETIT BISTROT').category_id).toBe(cle('loisirs.restaurants'));
@@ -104,11 +104,11 @@ describe('correspondances des catégories d’import', () => {
     expect(tx('CB SUMUP MARCHE').category_id).toBe(categoryId);
   });
 
-  it('une règle passe avant la correspondance', () => {
+  it('un marchand du carnet passe avant la correspondance', () => {
     const { db, cle, tx } = base();
-    createRule(db, { conditions: { libelle: { op: 'contient', valeur: 'BISTROT' } }, actions: { categoryId: cle('alimentation.cantine') } });
+    createMarchand(db, { alias: ['CB LE PETIT BISTROT'], categorie_id: cle('alimentation.cantine') });
     categorize(db);
-    expect(tx('CB LE PETIT BISTROT')).toMatchObject({ category_id: cle('alimentation.cantine'), category_source: 'rule' });
+    expect(tx('CB LE PETIT BISTROT')).toMatchObject({ category_id: cle('alimentation.cantine'), category_source: 'marchand' });
   });
 
   it('suit la catégorie renommée, fusionnée ou supprimée', () => {

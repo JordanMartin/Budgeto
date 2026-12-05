@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react';
-import { api, type Meta, type Tx } from '../api';
+import { api, estProposee, type Meta, type Tx } from '../api';
 import { Alert, Amount, Button, Field, Icon, SelectField, TypeBadge } from '../ds';
 import { formatCents, formatDate, parseCents } from '../format';
-import { LABEL_OPS } from '../categories';
 import { CategoryField, CategoryPicker } from '../CategoryPicker';
 import { foyerOf } from '../personnes';
 
 const SOURCES: Record<string, string> = {
   manual: 'choisie à la main',
-  rule: 'posée par une règle',
-  import: 'reprise de la banque',
+  marchand: 'celle du marchand, dans le carnet',
   compte: 'celle du compte de passage',
+  import: 'proposée d’après la catégorie de la banque, à valider',
+  annuaire: 'proposée par l’annuaire d’enseignes, à valider',
+  mot: 'proposée d’après un mot du libellé, à valider',
 };
 interface Part {
   montant: string; // saisie en euros, sans signe
@@ -72,16 +73,14 @@ export function TransactionDrawer({
   const [motifValue, setMotifValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Correction = nouvelle règle : proposée dès que la catégorie change.
-  const [makeRule, setMakeRule] = useState(true);
-  const [ruleOp, setRuleOp] = useState('contient');
-  const [ruleValue, setRuleValue] = useState('');
+  // Corriger ou valider une catégorie : « toujours » l'apprend au marchand, pour ses autres opérations et les suivantes.
+  const [toujours, setToujours] = useState(true);
   // Découpage
   const [parts, setParts] = useState<Part[] | null>(null);
   const [partsLoaded, setPartsLoaded] = useState<Part[] | null>(null);
 
   useEffect(() => {
-    api<{ valeur: string }>(`/api/rules/pattern?libelle=${encodeURIComponent(tx.libelle_brut)}`).then((r) => (setRuleValue(r.valeur), setMotifValue(r.valeur)), () => undefined);
+    api<{ valeur: string }>(`/api/rules/pattern?libelle=${encodeURIComponent(tx.libelle_brut)}`).then((r) => setMotifValue(r.valeur), () => undefined);
     if (tx.nb_parts)
       api<{ montant: number; category_id: number | null; note: string | null }[]>(`/api/transactions/${tx.id}/splits`).then((rows) => {
         const p = rows.map((r) => ({ montant: euros(r.montant), category: r.category_id ? String(r.category_id) : '', note: r.note ?? '' }));
@@ -135,7 +134,7 @@ export function TransactionDrawer({
       };
       if (categoryChanged) {
         body.category_id = category ? Number(category) : null;
-        if (category && makeRule && ruleValue.trim()) body.regle = { conditions: { libelle: { op: ruleOp, valeur: ruleValue.trim() } } };
+        if (category && toujours) body.apprendre = true;
       }
       const partsChanged = JSON.stringify(parts) !== JSON.stringify(partsLoaded);
       if (parts && parts.length && partsChanged) {
@@ -226,23 +225,32 @@ export function TransactionDrawer({
                 </p>
               ) : null}
               {categoryChanged && category ? (
-                <div className="rule-box">
+                <div className="rule-box" role="radiogroup" aria-label="Portée de la catégorie">
                   <label className="row">
-                    <input type="checkbox" checked={makeRule} onChange={(e) => setMakeRule(e.target.checked)} />
-                    Créer une règle pour les libellés semblables
+                    <input type="radio" name="portee" checked={toujours} onChange={() => setToujours(true)} />
+                    <span>
+                      Toujours pour <strong>{tx.marchand_propose ?? 'ce marchand'}</strong> : ses autres opérations et les suivantes
+                    </span>
                   </label>
-                  {makeRule ? (
-                    <div className="form-row">
-                      <select className="bd-input" aria-label="Condition" value={ruleOp} onChange={(e) => setRuleOp(e.target.value)}>
-                        {LABEL_OPS.map((o) => (
-                          <option key={o.value} value={o.value}>
-                            Libellé {o.label}
-                          </option>
-                        ))}
-                      </select>
-                      <input className="bd-input raw-input" aria-label="Motif" value={ruleValue} onChange={(e) => setRuleValue(e.target.value)} />
-                    </div>
-                  ) : null}
+                  <label className="row">
+                    <input type="radio" name="portee" checked={!toujours} onChange={() => setToujours(false)} />
+                    Seulement cette opération
+                  </label>
+                </div>
+              ) : null}
+              {!categoryChanged && estProposee(tx.category_source) && tx.category_id ? (
+                <div className="row">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="check"
+                    onClick={async () => {
+                      await api(`/api/transactions/${tx.id}`, { method: 'PATCH', body: { category_id: tx.category_id, apprendre: true } });
+                      onSaved();
+                    }}
+                  >
+                    Valider pour {tx.marchand_propose ?? 'ce marchand'}
+                  </Button>
                 </div>
               ) : null}
               <div className="row">

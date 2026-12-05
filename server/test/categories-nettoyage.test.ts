@@ -3,7 +3,7 @@ import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { bankCategory } from '../src/domain/csv.js';
 import { commitImport } from '../src/domain/importer.js';
-import { categorize, createRule } from '../src/domain/rules.js';
+import { categorize, createMarchand } from '../src/domain/marchands.js';
 import { categoriesDesLignes, connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
 
 const NUM = '00040000001';
@@ -60,7 +60,7 @@ describe('supprimer et fusionner une catégorie', () => {
     const supermarche = db.prepare("SELECT id FROM category WHERE nom = 'Supermarché'").pluck().get() as number;
     const alim = cat(db, 'Alimentation');
     const supermarche2 = cat(db, 'Supermarché', alim);
-    createRule(db, { conditions: { libelle: { op: 'contient', valeur: 'MONOPRIX' } }, actions: { categoryId: courses } });
+    createMarchand(db, { alias: ['CB MONOPRIX'], categorie_id: courses });
     db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB BOULANGERIE'").run(courses);
     db.prepare("INSERT INTO budget (category_id, personne_id, mois_debut, montant) VALUES (?, 0, '2026-01', 30000), (?, 0, '2026-01', 20000)").run(courses, alim);
     categorize(db);
@@ -68,7 +68,7 @@ describe('supprimer et fusionner une catégorie', () => {
     const app = await buildApp(db, loadConfig({ ORIGIN: 'http://localhost:5173' }));
     const { cookies } = await connecter(db, app, 'Alex', 1);
     const usage = (await app.inject({ method: 'GET', url: `/api/categories/${courses}/usage`, cookies })).json();
-    expect(usage).toMatchObject({ operations: 2, regles: 1, enveloppes: 1, sousCategories: 1 });
+    expect(usage).toMatchObject({ operations: 2, marchands: 1, enveloppes: 1, sousCategories: 1 });
 
     const r = await app.inject({ method: 'DELETE', url: `/api/categories/${courses}?vers=${alim}`, cookies });
     expect(r.statusCode).toBe(200);
@@ -76,7 +76,7 @@ describe('supprimer et fusionner une catégorie', () => {
     // La sous-catégorie du même nom est réunie avec celle de la cible.
     expect(db.prepare('SELECT COUNT(*) FROM category WHERE id = ?').pluck().get(supermarche)).toBe(0);
     expect(catDe(db, 'CB CARREFOUR')).toEqual({ category_id: supermarche2, category_source: 'import' });
-    expect(catDe(db, 'CB MONOPRIX')).toMatchObject({ category_id: alim, category_source: 'rule' });
+    expect(catDe(db, 'CB MONOPRIX')).toMatchObject({ category_id: alim, category_source: 'marchand' });
     expect(catDe(db, 'CB BOULANGERIE')).toEqual({ category_id: alim, category_source: 'manual' });
     expect(db.prepare('SELECT montant FROM budget WHERE category_id = ?').pluck().all(alim)).toEqual([50000]);
   });
@@ -84,7 +84,7 @@ describe('supprimer et fusionner une catégorie', () => {
   it('supprime : les opérations repartent en catégorie automatique, les règles qui la posaient disparaissent', async () => {
     const db = base();
     const autres = cat(db, 'Divers');
-    createRule(db, { conditions: { libelle: { op: 'contient', valeur: 'MONOPRIX' } }, actions: { categoryId: autres } });
+    createMarchand(db, { alias: ['CB MONOPRIX'], categorie_id: autres });
     db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB CARREFOUR'").run(autres);
     const supermarche = db.prepare("SELECT id FROM category WHERE nom = 'Supermarché'").pluck().get() as number;
 
@@ -92,7 +92,7 @@ describe('supprimer et fusionner une catégorie', () => {
     const { cookies } = await connecter(db, app, 'Alex', 1);
     const r = await app.inject({ method: 'DELETE', url: `/api/categories/${autres}`, cookies });
     expect(r.statusCode).toBe(200);
-    expect(db.prepare('SELECT COUNT(*) FROM rule').pluck().get()).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) FROM marchand').pluck().get()).toBe(0);
     expect(catDe(db, 'CB MONOPRIX')).toEqual({ category_id: null, category_source: null });
     // Le choix à la main disparaît : la catégorie d'import reprend.
     expect(catDe(db, 'CB CARREFOUR')).toEqual({ category_id: supermarche, category_source: 'import' });

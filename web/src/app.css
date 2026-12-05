@@ -825,9 +825,9 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .config-card-big { font-size: 14px; color: var(--ink-muted); }
 .config-card-big b { font-size: 20px; color: var(--ink); font-weight: 600; margin-right: 4px; font-variant-numeric: tabular-nums; }
 .config-card-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--surface-sunken); }
-.config-card-bar .is-rule { background: var(--brand); }
-.config-card-bar .is-import { background: color-mix(in oklab, var(--brand) 55%, var(--surface)); }
-.config-card-bar .is-manual { background: color-mix(in oklab, var(--brand) 30%, var(--surface)); }
+.config-card-bar .is-marchand, .config-card-bar .is-compte { background: var(--brand); }
+.config-card-bar .is-manual { background: color-mix(in oklab, var(--brand) 60%, var(--surface)); }
+.config-card-bar .is-import, .config-card-bar .is-annuaire, .config-card-bar .is-mot { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--brand) 35%, var(--surface)) 0 4px, color-mix(in oklab, var(--brand) 15%, var(--surface)) 4px 8px); }
 .config-card-facts { font-size: 13px; color: var(--ink-muted); }
 .config-card-todo { display: flex; flex-wrap: wrap; gap: 6px; }
 .page-crumb { display: inline-block; font-size: 13px; color: var(--ink-muted); text-decoration: none; margin-bottom: 2px; }
@@ -1145,3 +1145,80 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .rules-spacer { flex: 1; }
 .rules-info { margin: 4px 16px; }
 .tri-reste-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ---------------------------------------------------------------- Revue des catégories (par marchand) */
+.revue { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 14px; border-radius: var(--radius-lg); outline: none; }
+.revue:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.revue-info { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--credit); }
+.revue-info .link-btn { margin-left: 6px; }
+.revue-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.revue-rows { list-style: none; margin: 0; padding: 6px; max-height: 620px; overflow-y: auto; }
+.revue-row { position: relative; display: grid; grid-template-columns: minmax(0, 1.2fr) 104px minmax(0, 1.4fr) auto; gap: 12px; align-items: center; padding: 7px 10px; border: 1px solid transparent; border-radius: var(--radius-md); cursor: pointer; }
+.revue-row + .revue-row { margin-top: 2px; }
+.revue-row:hover { background: var(--surface-sunken); }
+.revue-row.is-sel { background: var(--brand-soft); border-color: color-mix(in oklab, var(--brand) 45%, transparent); }
+.revue-nom { display: flex; flex-direction: column; min-width: 0; }
+.revue-nom strong, .revue-nom .raw { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.revue-montant { display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; }
+.revue-cat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.revue-cat .bd-cat { max-width: 100%; }
+.revue-cat .bd-cat > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.revue-origine { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-muted); }
+.revue-origine .bd-icon { width: 13px; height: 13px; }
+.revue-a-classer { padding: 1px 10px; border: 1px dashed var(--warning); border-radius: var(--radius-full); background: var(--warning-soft); color: var(--warning); font-size: 13px; }
+.revue-actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.revue-pick { position: absolute; z-index: 5; right: 8px; top: calc(100% - 2px); width: min(380px, calc(100% - 16px)); padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-raised, var(--surface)); box-shadow: var(--shadow-pop); cursor: default; }
+.revue-pick ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.revue-pick li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius-sm); cursor: pointer; }
+.revue-pick li.is-on { background: var(--brand-soft); }
+.revue-pick li small { margin-left: auto; color: var(--ink-muted); font-size: 12px; white-space: nowrap; }
+.revue-pick-aide { margin: 6px 8px 2px; }
+.revue-ask { display: inline-grid; place-items: center; width: 24px; height: 24px; color: var(--ink-muted); }
+.revue-plus { display: flex; justify-content: center; padding: 8px; }
+.revue-side { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-left: 1px solid var(--line); background: var(--surface-sunken); border-radius: 0 var(--radius-lg) var(--radius-lg) 0; min-width: 0; }
+.revue-lab { display: block; margin-bottom: 4px; font-size: 12px; color: var(--ink-muted); }
+.revue-titre { margin: 0; font-size: 16px; }
+.revue-titre-input { font-weight: 600; }
+.revue-alias, .carnet-alias { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.revue-alias .raw, .carnet-alias .raw { padding: 1px 7px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); }
+.revue-pourquoi { margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); font-size: 13px; }
+.revue-ops { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.revue-ops li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 5px 0; border-top: 1px dashed var(--line); }
+.revue-ops .raw { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.revue-voir { margin-top: 4px; font-size: 13px; }
+.revue-aide { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin: 0; }
+.revue-aide-fin { margin-left: auto; }
+@media (max-width: 1100px) {
+  .revue-body { grid-template-columns: minmax(0, 1fr); }
+  .revue-side { border-left: 0; border-top: 1px solid var(--line); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+}
+@media (max-width: 720px) {
+  .revue-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .revue-cat { grid-column: 1 / -1; grid-row: 2; }
+  .revue-actions { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; }
+}
+
+/* ---------------------------------------------------------------- Carnet de marchands */
+.carnet-table td { vertical-align: middle; }
+.carnet-exc { white-space: nowrap; }
+.carnet-alias-edit { padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.carnet-alias-chip { display: inline-flex; align-items: center; gap: 4px; }
+.carnet-alias-chip button { border: 0; background: none; padding: 0 2px; color: var(--ink-muted); cursor: pointer; font-size: 14px; line-height: 1; }
+.carnet-alias-chip button:hover { color: var(--danger); }
+.carnet-alias-input { flex: 1 1 160px; min-width: 140px; border: 0 !important; box-shadow: none !important; background: transparent; }
+.carnet-chaque { align-items: flex-start; }
+.carnet-exceptions { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
+.carnet-exception { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.carnet-exception .bd-input { width: auto; }
+.carnet-exception .tri-montant .bd-input { width: 116px; }
+.carnet-exception .catpick-trigger { min-width: 220px; }
+.carnet-pied { flex-wrap: wrap; }
+.carnet-fusion { display: inline-flex; gap: 6px; align-items: center; margin-right: auto; }
+.carnet-fusion .bd-input { width: auto; max-width: 220px; }
+.carnet-annuaire { max-height: 60vh; overflow-y: auto; }
+.import-bilan { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; }
+.nav-count { margin-left: auto; padding: 0 7px; border-radius: var(--radius-full); background: var(--warning-soft); color: var(--warning); font: 600 11px/18px var(--font-sans); }
+.revue-pick .bd-input, .revue-side .bd-input { width: 100%; }
+.revue-cat .bd-cat { white-space: nowrap; overflow: hidden; }
+.revue-cat .bd-cat .bd-cat-parent { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.revue-cat .bd-cat .cat-ico { flex: none; }

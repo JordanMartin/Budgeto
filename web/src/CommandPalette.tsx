@@ -91,7 +91,8 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
     const actions: Item[] = [
       { key: 'a-import', group: 'Actions', label: 'Importer des relevés', icon: badge('upload'), run: go('import') },
       { key: 'a-charge', group: 'Actions', label: 'Ajouter une charge ou un revenu fixe', icon: badge('plus'), run: go('budget', { voir: 'charges-fixes' }) },
-      { key: 'a-regle', group: 'Actions', label: 'Gérer les règles de catégorisation', icon: badge('filter'), run: go('categories', { voir: 'regles' }) },
+      { key: 'a-revue', group: 'Actions', label: 'Revoir les catégories à valider', icon: badge('todo'), run: go('categories', { voir: 'revue' }) },
+      { key: 'a-carnet', group: 'Actions', label: 'Ouvrir le carnet de marchands', icon: badge('list'), run: go('categories', { voir: 'carnet' }) },
       { key: 'a-icones', group: 'Actions', label: 'Modifier les catégories et leurs icônes', icon: badge('tags'), run: go('categories', { voir: 'categories' }) },
       { key: 'a-theme', group: 'Actions', label: 'Changer de thème', icon: badge('moon'), run: () => (onToggleTheme(), onClose()) },
     ];

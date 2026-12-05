@@ -1,6 +1,7 @@
 import type { DB } from '../db.js';
 import { fingerprints, parseBoursoCsv, type CsvRow, type ParseResult } from './csv.js';
-import { categorize } from './rules.js';
+import { categorize } from './marchands.js';
+import { bilanImport } from './revue.js';
 import { appliquerCorrespondances, codeCategorie } from './correspondances.js';
 import { reconcile } from './reconcile.js';
 
@@ -171,11 +172,18 @@ export function previewSources(db: DB, sources: ImportSource[]): ImportPreview {
 export class ImportError extends Error {}
 
 /** Enregistre les fichiers (un import tracé par fichier), puis relance les rapprochements. */
-export function commitImport(db: DB, files: UploadedFile[]): { batches: number[]; preview: ImportPreview } {
+export interface ImportResult {
+  batches: number[];
+  preview: ImportPreview;
+  /** Ce que le carnet a classé, ce qui est proposé, ce qui reste à classer parmi les opérations importées. */
+  categorisation?: ReturnType<typeof bilanImport>;
+}
+
+export function commitImport(db: DB, files: UploadedFile[]): ImportResult {
   return commitSources(db, csvSources(files));
 }
 
-export function commitSources(db: DB, sources: ImportSource[]): { batches: number[]; preview: ImportPreview } {
+export function commitSources(db: DB, sources: ImportSource[]): ImportResult {
   const run = db.transaction(() => {
     const { analysed, preview } = analyse(db, sources);
     if (!preview.pret) throw new ImportError('Des comptes ou cartes sont inconnus : configurez-les avant d’importer.');
@@ -238,10 +246,10 @@ export function commitSources(db: DB, sources: ImportSource[]): { batches: numbe
     }
     noterComptesImport(db, batches);
     reconcile(db);
-    // Catégories : correspondances des catégories de la source, puis règles et catégorie d'import.
+    // Catégories : correspondances des catégories de la source, puis carnet de marchands et propositions.
     appliquerCorrespondances(db);
     categorize(db);
-    return { batches, preview };
+    return { batches, preview, categorisation: bilanImport(db, batches) };
   });
   return run();
 }

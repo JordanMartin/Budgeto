@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { commitImport } from '../src/domain/importer.js';
-import { categorize } from '../src/domain/rules.js';
+import { categorize, createMarchand } from '../src/domain/marchands.js';
 import { reconcile } from '../src/domain/reconcile.js';
 import { stats } from '../src/domain/stats.js';
 import { accounts360, listTransactions } from '../src/domain/queries.js';
@@ -102,16 +102,13 @@ describe('frontière du périmètre', () => {
     expect(c).toMatchObject({ passage: true, solde: 0, fluxMois: 85000, motif: 'VIR CERA PRET' });
   });
 
-  it('une règle passe avant la catégorie du compte de passage', () => {
+  it('un marchand du carnet passe avant la catégorie du compte de passage', () => {
     const { db } = foyer();
     const autre = Number(db.prepare("INSERT INTO category (nom) VALUES ('Assurances')").run().lastInsertRowid);
-    db.prepare(`INSERT INTO rule (priorite, actif, conditions, actions) VALUES (0, 1, ?, ?)`).run(
-      JSON.stringify({ libelle: { op: 'contient', valeur: 'CERA' } }),
-      JSON.stringify({ categoryId: autre }),
-    );
+    createMarchand(db, { alias: ['VIR CERA PRET'], categorie_id: autre });
     reconcile(db);
     categorize(db);
-    expect(db.prepare("SELECT category_id, category_source FROM \"transaction\" WHERE libelle_brut = 'VIR CERA PRET'").get()).toEqual({ category_id: autre, category_source: 'rule' });
+    expect(db.prepare("SELECT category_id, category_source FROM \"transaction\" WHERE libelle_brut = 'VIR CERA PRET'").get()).toEqual({ category_id: autre, category_source: 'marchand' });
   });
 });
 

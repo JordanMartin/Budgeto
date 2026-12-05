@@ -7,7 +7,10 @@ import { fetchBankAccounts, previewQonto, QontoError, qontoCredentials, saveQont
 import { buildDiagnostic } from './domain/diagnostic.js';
 import { accounts360, anomalies, CONTREPARTIE_COLONNES, exportTransactionsCsv, groupTransactions, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
-import { categorize, createRule, getRule, listRules, previewRule, ruleMatches, suggestPattern, updateRule, validateRule, type RuleInput } from './domain/rules.js';
+import { suggestPattern } from './domain/rules.js';
+import { apprendre, categorize, createMarchand, deleteMarchand, fusionnerMarchands, listMarchands, MarchandError, marchandVisible, updateMarchand, type MarchandInput } from './domain/marchands.js';
+import { annulerRevue, aValider, classerReste, groupesARevoir, validerRevue, type DecisionRevue, type FiltresRevue } from './domain/revue.js';
+import { ANNUAIRE, categoriesParCle } from './domain/annuaire.js';
 import { getSplits, setSplits, SplitError, type SplitPart } from './domain/splits.js';
 import { budgetHistory, budgetsForMonth, setBudget, activeBudgets } from './domain/budgets.js';
 import { alimentation, stats } from './domain/stats.js';
@@ -27,8 +30,6 @@ import {
 import { dashboard } from './domain/dashboard.js';
 import { acces, VISIBILITES, voitOperation, type Visibilite } from './acces.js';
 import { categorisationOverview } from './domain/categorisation.js';
-import { reinstallerReglesDeBase } from './domain/regles-base.js';
-import { affecterMotifs, classerReste, groupesATrier, ignorerMotifs, TriError, type FiltresTri } from './domain/tri.js';
 import { CategoryError, categoryUsage, deleteCategory, mergeCategory } from './domain/categories.js';
 import { CorrespondanceError, definirCorrespondance, listerCorrespondances, retablirCorrespondance, type Choix } from './domain/correspondances.js';
 import {
@@ -212,6 +213,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     /** Personnes du foyer, dans l'ordre de la configuration. */
     personnes: personneRefs(db),
     anomalies: anomaliesVisibles().filter((a) => a.tone !== 'success').length,
+    // Opérations dont la catégorie attend un regard (proposée ou absente) : compteur du menu.
+    aValider: aValider(db).operations,
     /** Opérations marquées « à vérifier » à la main. */
     marquees: db.prepare('SELECT COUNT(*) FROM "transaction" WHERE a_verifier = 1 AND acces(account_id) = 2').pluck().get(),
     charges: db.prepare('SELECT id, nom, actif, sens FROM recurring WHERE account_id IS NULL OR acces(account_id) = 2 ORDER BY nom COLLATE NOCASE').all(),
@@ -559,7 +562,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     try {
       const r = await syncQonto(db);
       importePar(r.batches, req.utilisateur?.id);
-      return { nouvelles: r.nouvelles, batches: r.batches };
+      return { nouvelles: r.nouvelles, batches: r.batches, categorisation: r.categorisation };
     } catch (e) {
       return qontoFail(reply, e);
     }
@@ -592,7 +595,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     const set =
       c === 'auto'
         ? db.prepare("UPDATE \"transaction\" SET category_source = NULL WHERE id = ?")
-        : db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual', rule_id = NULL WHERE id = ?");
+        : db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE id = ?");
     db.transaction(() => {
       for (const id of ids) c === 'auto' ? set.run(id) : set.run(c == null ? null : Number(c), id);
     })();
@@ -608,24 +611,25 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     let needsCategorize = false;
     if ('category_id' in b) {
       if (b.category_id === 'auto') {
-        // Retour à la catégorie automatique (règle, catégorie d'import ou suggestion).
+        // Retour à la catégorie automatique (marchand du carnet, compte, ou proposition).
         v.category_source = null;
         needsCategorize = true;
       } else {
         v.category_id = b.category_id || null;
         v.category_source = 'manual';
-        v.rule_id = null;
       }
     }
-    // Correction = nouvelle règle : la catégorie choisie s'applique aussi aux libellés semblables.
-    if (b.regle && b.category_id && b.category_id !== 'auto') {
-      const input: RuleInput = { conditions: b.regle.conditions ?? b.regle, actions: { categoryId: Number(b.category_id) }, origine: 'correction', nom: b.regle.nom };
-      const err = validateRule(input.conditions, input.actions);
-      if (err) return reply.code(400).send({ error: err });
-      createRule(db, input);
-      const t = db.prepare('SELECT libelle_brut, montant, account_id FROM "transaction" WHERE id = ?').get(id) as any;
-      // Si la règle couvre cette transaction, c'est elle qui porte sa catégorie (supprimer la règle la libère).
-      if (t && ruleMatches(input.conditions, t)) v.category_source = null;
+    // « Oui, toujours » : le marchand de l'opération retient la catégorie, pour ses autres opérations et les suivantes.
+    if (b.apprendre && b.category_id && b.category_id !== 'auto') {
+      const t = db.prepare('SELECT libelle_brut FROM "transaction" WHERE id = ?').get(id) as { libelle_brut: string };
+      try {
+        apprendre(db, t.libelle_brut, Number(b.category_id));
+      } catch (e) {
+        if (e instanceof MarchandError) return reply.code(400).send({ error: e.message });
+        throw e;
+      }
+      // C'est le marchand qui porte désormais la catégorie de cette opération.
+      v.category_source = null;
       needsCategorize = true;
     }
     if ('type' in b) {
@@ -709,81 +713,82 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     }
   });
 
-  // ---------------------------------------------------------------- Règles de catégorisation
-  app.get('/api/rules', async () => {
-    const counts = new Map(
-      (db.prepare('SELECT rule_id, COUNT(*) AS n FROM "transaction" WHERE rule_id IS NOT NULL GROUP BY rule_id').all() as { rule_id: number; n: number }[]).map((r) => [r.rule_id, r.n]),
-    );
-    return listRules(db).map((r) => ({ ...r, transactions: counts.get(r.id) ?? 0 }));
-  });
-  app.post<{ Body: RuleInput }>('/api/rules/preview', async (req) => previewRule(db, req.body.conditions ?? {}));
+  // ---------------------------------------------------------------- Carnet de marchands
+  const marchandFail = (reply: any, e: unknown) => {
+    if (e instanceof MarchandError) return reply.code(400).send({ error: e.message });
+    throw e;
+  };
+  app.get('/api/marchands', async () => listMarchands(db));
+  // Motif proposé pour reconnaître un compte ou une charge dans un libellé (libellé sans date ni référence).
   app.get<{ Querystring: { libelle?: string } }>('/api/rules/pattern', async (req) => ({ valeur: suggestPattern(req.query.libelle ?? '') }));
-  app.post<{ Body: RuleInput }>('/api/rules', async (req, reply) => {
-    const err = validateRule(req.body.conditions, req.body.actions);
-    if (err) return reply.code(400).send({ error: err });
-    const id = createRule(db, { ...req.body, origine: req.body.origine === 'correction' ? 'correction' : 'manual' });
-    return { id, ...categorize(db) };
+  app.post<{ Body: MarchandInput }>('/api/marchands', async (req, reply) => {
+    try {
+      const id = createMarchand(db, { ...req.body, enseigne: null, origine: 'manuel' });
+      return { id, ...categorize(db) };
+    } catch (e) {
+      return marchandFail(reply, e);
+    }
   });
-  // Règles de base supprimées : les remettre (celles qui restent ne changent pas).
-  app.post('/api/rules/base', async () => ({ ajoutees: reinstallerReglesDeBase(db), ...categorize(db) }));
-  app.patch<{ Params: { id: string }; Body: Partial<RuleInput> }>('/api/rules/:id', async (req, reply) => {
-    const cur = getRule(db, Number(req.params.id));
-    if (!cur) return reply.code(404).send({ error: 'Règle inconnue.' });
-    const err = validateRule(req.body.conditions ?? cur.conditions, req.body.actions ?? cur.actions);
-    if (err) return reply.code(400).send({ error: err });
-    updateRule(db, cur.id, req.body);
+  app.patch<{ Params: { id: string }; Body: MarchandInput }>('/api/marchands/:id', async (req, reply) => {
+    if (!marchandVisible(db, Number(req.params.id))) return reply.code(404).send({ error: 'Marchand inconnu.' });
+    try {
+      updateMarchand(db, Number(req.params.id), req.body ?? {});
+      return categorize(db);
+    } catch (e) {
+      return marchandFail(reply, e);
+    }
+  });
+  app.post<{ Params: { id: string }; Body: { vers?: number } }>('/api/marchands/:id/fusion', async (req, reply) => {
+    if (!marchandVisible(db, Number(req.params.id)) || !marchandVisible(db, Number(req.body?.vers))) return reply.code(404).send({ error: 'Marchand inconnu.' });
+    try {
+      fusionnerMarchands(db, Number(req.params.id), Number(req.body?.vers));
+      return categorize(db);
+    } catch (e) {
+      return marchandFail(reply, e);
+    }
+  });
+  app.delete<{ Params: { id: string } }>('/api/marchands/:id', async (req, reply) => {
+    if (!marchandVisible(db, Number(req.params.id))) return reply.code(404).send({ error: 'Marchand inconnu.' });
+    deleteMarchand(db, Number(req.params.id));
     return categorize(db);
   });
-  app.delete<{ Params: { id: string } }>('/api/rules/:id', async (req) => {
-    const id = Number(req.params.id);
-    db.prepare('UPDATE "transaction" SET category_source = NULL, rule_id = NULL WHERE rule_id = ?').run(id);
-    db.prepare('DELETE FROM rule WHERE id = ?').run(id);
-    return categorize(db);
+  // L'annuaire livré avec l'application : il ne fait que proposer, on peut le consulter.
+  app.get('/api/annuaire', async () => {
+    const cat = categoriesParCle(db);
+    return ANNUAIRE.map((e) => ({ nom: e.nom, enseigne: e.enseigne, variantes: e.variantes.split('|').map((v) => v.trim()), category_id: cat(e.cle) }));
   });
 
-  // ---------------------------------------------------------------- Catégorisation : libellés sans catégorie
+  // ---------------------------------------------------------------- Catégorisation : vue d'ensemble
   app.get('/api/categorisation', async () => categorisationOverview(db));
 
-  // ---------------------------------------------------------------- Tri en masse des opérations sans catégorie
-  const filtresTri = (q: Record<string, string | undefined>): FiltresTri => {
-    const n = (v?: string) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
-    return {
-      sens: q.sens === 'debit' || q.sens === 'credit' ? q.sens : undefined,
-      accountId: n(q.compte),
-      montantMin: n(q.min),
-      montantMax: n(q.max),
-      q: q.q || undefined,
-      from: /^\d{4}-\d{2}-\d{2}$/.test(q.from ?? '') ? q.from : undefined,
-      to: /^\d{4}-\d{2}-\d{2}$/.test(q.to ?? '') ? q.to : undefined,
-      ordre: q.ordre === 'nombre' ? 'nombre' : 'montant',
-    };
-  };
-  app.get<{ Querystring: Record<string, string | undefined> }>('/api/categorisation/tri', async (req) => groupesATrier(db, filtresTri(req.query)));
-  app.post<{ Body: { items?: { motif: string; categoryId: number }[]; conditions?: Record<string, any> } }>('/api/categorisation/tri', async (req, reply) => {
-    const b = req.body ?? {};
-    const c = b.conditions ?? {};
-    if (c.accountId != null && acces(Number(c.accountId)) < 2) return reply.code(400).send({ error: 'Compte inconnu.' });
+  // ---------------------------------------------------------------- Revue des catégories, par marchand
+  const filtresRevue = (q: Record<string, string | undefined>): FiltresRevue => ({
+    q: q.q || undefined,
+    from: /^\d{4}-\d{2}-\d{2}$/.test(q.from ?? '') ? q.from : undefined,
+    to: /^\d{4}-\d{2}-\d{2}$/.test(q.to ?? '') ? q.to : undefined,
+  });
+  app.get<{ Querystring: Record<string, string | undefined> }>('/api/revue', async (req) => groupesARevoir(db, filtresRevue(req.query)));
+  app.post<{ Body: { decisions?: DecisionRevue[] } }>('/api/revue', async (req, reply) => {
     try {
-      const regles = affecterMotifs(db, b.items ?? [], c);
-      return { regles, ...categorize(db) };
+      const annulation = validerRevue(db, req.body?.decisions ?? []);
+      return { annulation, ...categorize(db) };
     } catch (e) {
-      if (e instanceof TriError) return reply.code(400).send({ error: e.message });
-      throw e;
+      return marchandFail(reply, e);
     }
   });
-  // Tout le reste (selon les filtres, passés en paramètres de requête) dans une catégorie, sans règle.
-  app.post<{ Querystring: Record<string, string | undefined>; Body: { categoryId?: number } }>('/api/categorisation/tri/reste', async (req, reply) => {
+  app.post<{ Body: { marchands?: number[]; operations?: number[] } }>('/api/revue/annuler', async (req) => {
+    annulerRevue(db, req.body ?? {});
+    return categorize(db);
+  });
+  // Tout le reste sans catégorie (selon les filtres, passés en paramètres de requête) dans une catégorie, sans marchand.
+  app.post<{ Querystring: Record<string, string | undefined>; Body: { categoryId?: number } }>('/api/revue/reste', async (req, reply) => {
     try {
-      const n = classerReste(db, filtresTri(req.query), Number(req.body?.categoryId));
+      const n = classerReste(db, filtresRevue(req.query), Number(req.body?.categoryId));
       return { classees: n, ...categorize(db) };
     } catch (e) {
-      if (e instanceof TriError) return reply.code(400).send({ error: e.message });
-      throw e;
+      return marchandFail(reply, e);
     }
   });
-  app.post<{ Body: { motifs?: string[]; ignorer?: boolean } }>('/api/categorisation/tri/ignorer', async (req) => ({
-    ignores: ignorerMotifs(db, req.body?.motifs ?? [], req.body?.ignorer !== false),
-  }));
 
   // ---------------------------------------------------------------- Correspondances des catégories d'import
   // Elles touchent les opérations de tout le foyer : réservées aux membres qui le gèrent pour les modifications.
