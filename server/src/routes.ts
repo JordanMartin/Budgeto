@@ -28,7 +28,7 @@ import { dashboard } from './domain/dashboard.js';
 import { acces, VISIBILITES, voitOperation, type Visibilite } from './acces.js';
 import { categorisationOverview } from './domain/categorisation.js';
 import { reinstallerReglesDeBase } from './domain/regles-base.js';
-import { affecterMotifs, groupesATrier, ignorerMotifs, TriError, type FiltresTri } from './domain/tri.js';
+import { affecterMotifs, classerReste, groupesATrier, ignorerMotifs, TriError, type FiltresTri } from './domain/tri.js';
 import { CategoryError, categoryUsage, deleteCategory, mergeCategory } from './domain/categories.js';
 import { CorrespondanceError, definirCorrespondance, listerCorrespondances, retablirCorrespondance, type Choix } from './domain/correspondances.js';
 import {
@@ -753,6 +753,9 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       montantMin: n(q.min),
       montantMax: n(q.max),
       q: q.q || undefined,
+      from: /^\d{4}-\d{2}-\d{2}$/.test(q.from ?? '') ? q.from : undefined,
+      to: /^\d{4}-\d{2}-\d{2}$/.test(q.to ?? '') ? q.to : undefined,
+      ordre: q.ordre === 'nombre' ? 'nombre' : 'montant',
     };
   };
   app.get<{ Querystring: Record<string, string | undefined> }>('/api/categorisation/tri', async (req) => groupesATrier(db, filtresTri(req.query)));
@@ -763,6 +766,16 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     try {
       const regles = affecterMotifs(db, b.items ?? [], c);
       return { regles, ...categorize(db) };
+    } catch (e) {
+      if (e instanceof TriError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+  });
+  // Tout le reste (selon les filtres, passés en paramètres de requête) dans une catégorie, sans règle.
+  app.post<{ Querystring: Record<string, string | undefined>; Body: { categoryId?: number } }>('/api/categorisation/tri/reste', async (req, reply) => {
+    try {
+      const n = classerReste(db, filtresTri(req.query), Number(req.body?.categoryId));
+      return { classees: n, ...categorize(db) };
     } catch (e) {
       if (e instanceof TriError) return reply.code(400).send({ error: e.message });
       throw e;

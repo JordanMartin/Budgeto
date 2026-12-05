@@ -5,7 +5,7 @@ import { installerCategoriesParDefaut } from '../src/domain/categories-defaut.js
 import { commitImport } from '../src/domain/importer.js';
 import { installerReglesDeBase, reinstallerReglesDeBase, REGLES_BASE } from '../src/domain/regles-base.js';
 import { categorize, createRule, listRules, ruleMatches } from '../src/domain/rules.js';
-import { affecterMotifs, groupesATrier, ignorerMotifs } from '../src/domain/tri.js';
+import { affecterMotifs, classerReste, groupesATrier, ignorerMotifs } from '../src/domain/tri.js';
 import { connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
 
 const NUM = '00012345678';
@@ -51,7 +51,9 @@ describe('tri des opérations sans catégorie', () => {
     const gf = groupes.find((g) => g.motif === 'GRAND FRAIS')!;
     expect(gf).toMatchObject({ nb: 4, total: -19220, min: 3890, max: 6000, variantes: 4, sens: 'debit' });
     expect(gf.comptes).toHaveLength(2);
-    expect(groupes[0].motif).toBe('GRAND FRAIS');
+    // Par enjeu (montant) par défaut ; par nombre d'opérations sur demande.
+    expect(groupes[0].motif).toBe('VIR SEPA LOYER');
+    expect(groupesATrier(db, { ordre: 'nombre' }).groupes[0].motif).toBe('GRAND FRAIS');
     expect(progression).toMatchObject({ total: 10, restantes: 10, ignorees: 0 });
   });
 
@@ -63,6 +65,21 @@ describe('tri des opérations sans catégorie', () => {
     expect(loyer).toHaveLength(1);
     expect(loyer[0]).toMatchObject({ motif: 'VIR SEPA LOYER', nb: 1 });
     expect(groupesATrier(db, { q: 'gastaldi' }).groupes.map((g) => g.motif)).toEqual(['GASTALDI ORSOLANI']);
+    const periode = groupesATrier(db, { from: '2026-11-07', to: '2026-11-09' });
+    expect(periode.groupes).toHaveLength(3);
+    expect(periode.groupes.map((g) => g.motif)).toEqual(expect.arrayContaining(['GRAND FRAIS', 'VIR SEPA LOYER']));
+    expect(periode.filtre.nb).toBe(4);
+  });
+
+  it('classer tout le reste : les opérations filtrées reçoivent la catégorie, sans règle', () => {
+    const { db, cle, cat } = base();
+    const regles = db.prepare('SELECT COUNT(*) FROM rule').pluck().get();
+    expect(classerReste(db, { sens: 'debit', montantMax: 3000 }, cle('shopping'))).toBe(3);
+    categorize(db);
+    expect(cat('CARTE 03/11/26 GASTALDI ORSOLANI')).toEqual([cle('shopping')]);
+    expect(cat('VIR SEPA LOYER')).toEqual([null, cle('shopping')]);
+    expect(db.prepare('SELECT COUNT(*) FROM rule').pluck().get()).toBe(regles);
+    expect(() => classerReste(db, {}, 999999)).toThrow();
   });
 
   it('affecter crée une règle par motif, appliquée à tout l’historique', () => {
@@ -143,6 +160,12 @@ describe('règles de base', () => {
     const n = installerReglesDeBase(db);
     expect(n).toBe(REGLES_BASE.length);
     expect(installerReglesDeBase(db)).toBe(0);
+    // Une règle ajoutée à la liste plus tard arrive au démarrage suivant ; une règle supprimée ne revient pas.
+    db.prepare("UPDATE setting SET value = ? WHERE key = 'regles_base_proposees'").run(JSON.stringify(REGLES_BASE.map(([nom]) => nom).filter((x) => x !== 'Lidl')));
+    db.exec("DELETE FROM rule WHERE nom = 'Lidl'");
+    db.exec("DELETE FROM rule WHERE nom = 'Aldi'");
+    expect(installerReglesDeBase(db)).toBe(1);
+    expect(db.prepare("SELECT COUNT(*) FROM rule WHERE nom IN ('Lidl', 'Aldi')").pluck().get()).toBe(1);
     expect(listRules(db).every((r) => r.origine === 'base' && r.priorite < 0)).toBe(true);
     categorize(db);
     expect(cat('CARTE 02/11/26 GRAND FRAIS CB*6565')).toEqual([cle('alimentation.courses')]);
@@ -158,7 +181,7 @@ describe('règles de base', () => {
     // Supprimées : pas réinstallées.
     db.exec("DELETE FROM rule WHERE origine = 'base' AND nom IN ('EDF', 'Lidl')");
     expect(installerReglesDeBase(db)).toBe(0);
-    expect(reinstallerReglesDeBase(db)).toBe(2);
+    expect(reinstallerReglesDeBase(db)).toBe(3);
     expect(reinstallerReglesDeBase(db)).toBe(0);
   });
 

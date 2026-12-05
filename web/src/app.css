@@ -1144,3 +1144,4 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .rules-bar input[type=search] { flex: 1 1 240px; }
 .rules-spacer { flex: 1; }
 .rules-info { margin: 4px 16px; }
+.tri-reste-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
