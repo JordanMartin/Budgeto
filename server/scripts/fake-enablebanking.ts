@@ -15,7 +15,7 @@ const COMPTES = [
   { uid: 'uid-courant', account_id: { iban: 'FR7630006000011234567890189' }, name: 'Compte de dépôt', currency: 'EUR', identification_hash: 'hash-courant' },
   { uid: 'uid-livret', account_id: { iban: 'FR7630006000019876543210012' }, name: 'Livret A', currency: 'EUR', identification_hash: 'hash-livret' },
   // Carte à débit différé présentée comme un compte, comme le font certaines banques.
-  { uid: 'uid-carte', account_id: { other: { identification: '4810XXXXXXXX6565', scheme_name: 'CPAN' } }, cash_account_type: 'CARD', name: 'Visa Premier', currency: 'EUR', identification_hash: 'hash-carte' },
+  { uid: 'uid-carte', account_id: { other: { identification: process.env.FAKE_CARTE ?? '4810XXXXXXXX6565', scheme_name: 'CPAN' } }, cash_account_type: 'CARD', name: 'Visa Premier', currency: 'EUR', identification_hash: 'hash-carte' },
 ];
 
 function operations(uid: string) {
