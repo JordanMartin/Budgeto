@@ -12,7 +12,7 @@ import { CategoryIcon } from '../icons';
  * Revue des catégories : une ligne par marchand dont la catégorie n'est pas validée, les plus gros
  * montants d'abord. Valider classe toutes ses opérations, passées et à venir (le marchand entre au
  * carnet). Au clavier : ↑ ↓ pour se déplacer, Entrée pour accepter la proposition, quelques lettres
- * pour chercher une autre catégorie, Retour arrière pour annuler la dernière validation.
+ * pour chercher une autre catégorie, Ctrl+Z (ou Cmd+Z) pour annuler la dernière validation.
  */
 
 export interface GroupeRevue {
@@ -115,6 +115,8 @@ export function RevuePanel({ meta, onChanged }: { meta: Meta | null; onChanged: 
   const [q, setQ] = useState('');
   const [qDiffere, setQDiffere] = useState('');
   const [periode, setPeriode] = useState('');
+  // Compte ou carte d'origine : « a:12 » (compte, cartes comprises) ou « k:3 » (carte).
+  const [origine, setOrigine] = useState('');
   const [sel, setSel] = useState(0);
   const [pick, setPick] = useState<{ q: string; k: number } | null>(null);
   const [noms, setNoms] = useState<Map<string, string>>(new Map());
@@ -124,6 +126,7 @@ export function RevuePanel({ meta, onChanged }: { meta: Meta | null; onChanged: 
   const [info, setInfo] = useState<string | null>(null);
   const [annulables, setAnnulables] = useState<{ marchands: number[]; operations: number[]; texte: string }[]>([]);
   const [reste, setReste] = useState<string | null>(null);
+  const [toutConfirme, setToutConfirme] = useState(false);
   const cadre = useRef<HTMLDivElement>(null);
   const saisie = useRef<HTMLInputElement>(null);
 
@@ -137,12 +140,16 @@ export function RevuePanel({ meta, onChanged }: { meta: Meta | null; onChanged: 
   const per = PERIODES.find((x) => x.value === periode);
   if (per?.from) params.set('from', per.from);
   if (per?.to) params.set('to', per.to);
+  if (origine) params.set(origine.startsWith('k:') ? 'card' : 'account', origine.slice(2));
   const revue = useApi<Revue>(`/api/revue?${params}`);
   const tous = revue.data?.groupes ?? [];
   const groupes = tous.slice(0, limite);
   const p = revue.data?.progression;
   const f = revue.data?.filtre;
-  const filtres = !!(qDiffere.trim() || periode);
+  const filtres = !!(qDiffere.trim() || periode || origine);
+  // « Tout accepter » : les marchands du filtre qui ont une proposition. Les opérations d'un marchand
+  // « à chaque fois » et les marchands sans proposition restent à traiter un par un.
+  const acceptables = useMemo(() => tous.filter((g) => g.type === 'marchand' && g.proposition), [tous]);
   const courant: GroupeRevue | undefined = groupes[Math.min(sel, groupes.length - 1)];
   const choix = useMemo(() => (pick && courant ? chercher(meta, pick.q, courant) : []), [pick, courant, meta]);
 
@@ -202,6 +209,30 @@ export function RevuePanel({ meta, onChanged }: { meta: Meta | null; onChanged: 
     }
   };
 
+  const toutAccepter = async () => {
+    if (busy || !acceptables.length) return;
+    setBusy(true);
+    setError(null);
+    setPick(null);
+    try {
+      const decisions = acceptables.map((g) => ({ id: g.id, categoryId: g.proposition!.category_id, nom: nomDe(g) }));
+      const r = await api<{ annulation: { marchands: number[]; operations: number[] } }>('/api/revue', { body: { decisions } });
+      const n = decisions.length;
+      const texte = `${n} marchand${n > 1 ? 's' : ''} validé${n > 1 ? 's' : ''} avec ${n > 1 ? 'leur' : 'sa'} catégorie proposée.`;
+      setAnnulables((a) => [...a, { ...r.annulation, texte }]);
+      setInfo(texte);
+      setToutConfirme(false);
+      setSel(0);
+      await revue.reload();
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      cadre.current?.focus({ preventScroll: true });
+    }
+  };
+
   const classerReste = async (categoryId: string) => {
     setBusy(true);
     setError(null);
@@ -219,8 +250,17 @@ export function RevuePanel({ meta, onChanged }: { meta: Meta | null; onChanged: 
   };
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || !courant) return;
     const cible = e.target as HTMLElement;
+    if (e.altKey) return;
+    if (e.metaKey || e.ctrlKey) {
+      // Ctrl+Z / Cmd+Z annule la dernière validation, sauf dans un champ de saisie (qui garde le sien).
+      if (e.key.toLowerCase() === 'z' && !e.shiftKey && !pick && annulables.length && !cible.closest('input, select, textarea')) {
+        e.preventDefault();
+        annuler();
+      }
+      return;
+    }
+    if (!courant) return;
     if (pick) {
       if (e.key === 'ArrowDown') setPick({ ...pick, k: Math.min(pick.k + 1, choix.length - 1) });
       else if (e.key === 'ArrowUp') setPick({ ...pick, k: Math.max(pick.k - 1, 0) });
@@ -242,8 +282,7 @@ export function RevuePanel({ meta, onChanged }: { meta: Meta | null; onChanged: 
     else if (e.key === 'Enter') {
       if (courant.proposition) valider(courant, String(courant.proposition.category_id));
       else setPick({ q: '', k: 0 });
-    } else if (e.key === 'Backspace') annuler();
-    else if (e.key.length === 1 && /\p{L}/u.test(e.key)) setPick({ q: e.key, k: 0 });
+    } else if (e.key.length === 1 && /\p{L}/u.test(e.key)) setPick({ q: e.key, k: 0 });
     else return;
     e.preventDefault();
   };
@@ -273,8 +312,49 @@ export function RevuePanel({ meta, onChanged }: { meta: Meta | null; onChanged: 
             </option>
           ))}
         </select>
+        <select className="bd-input" aria-label="Compte ou carte d'origine" value={origine} onChange={(e) => (setOrigine(e.target.value), setSel(0), setToutConfirme(false))}>
+          <option value="">Tous les comptes et cartes</option>
+          <optgroup label="Comptes">
+            {(meta?.accounts ?? [])
+              .filter((a) => a.nature === 'imported' && a.acces === 2)
+              .map((a) => (
+                <option key={a.id} value={`a:${a.id}`}>
+                  {a.nom}
+                </option>
+              ))}
+          </optgroup>
+          {meta?.cards.length ? (
+            <optgroup label="Cartes">
+              {meta.cards.map((c) => (
+                <option key={c.id} value={`k:${c.id}`}>
+                  {c.nom} · … {c.last4}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
+        </select>
         <span className="tri-spacer" />
-        {tous.length ? (
+        {acceptables.length ? (
+          toutConfirme ? (
+            <span className="tri-reste-confirm">
+              <span>
+                Valider la catégorie proposée de <strong>{acceptables.length} marchand{acceptables.length > 1 ? 's' : ''}</strong>
+                {filtres ? ' de ce filtre' : ''} ?
+              </span>
+              <Button size="sm" variant="primary" disabled={busy} onClick={toutAccepter}>
+                Tout accepter
+              </Button>
+              <Button size="sm" variant="quiet" onClick={() => setToutConfirme(false)}>
+                Annuler
+              </Button>
+            </span>
+          ) : (
+            <Button size="sm" variant="secondary" icon="check" disabled={busy} title="Valide d'un coup la catégorie proposée de chaque marchand affiché (selon les filtres). Annulable juste après." onClick={() => (setToutConfirme(true), setReste(null))}>
+              Tout accepter ({acceptables.length})
+            </Button>
+          )
+        ) : null}
+        {tous.length && !toutConfirme ? (
           reste ? (
             <span className="tri-reste-confirm">
               <span>
@@ -447,7 +527,7 @@ export function RevuePanel({ meta, onChanged }: { meta: Meta | null; onChanged: 
         <span><kbd>↑</kbd> <kbd>↓</kbd> se déplacer</span>
         <span><kbd>Entrée</kbd> valider la proposition</span>
         <span><kbd>a</kbd>…<kbd>z</kbd> chercher une catégorie</span>
-        <span><kbd>Retour arrière</kbd> annuler</span>
+        <span><kbd>Ctrl</kbd> <kbd>Z</kbd> annuler</span>
         {f && groupes.length ? <span className="revue-aide-fin">{f.nb} opération{f.nb > 1 ? 's' : ''} · {formatCents(f.montant)}</span> : null}
       </p>
     </div>
