@@ -766,6 +766,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     q: q.q || undefined,
     from: /^\d{4}-\d{2}-\d{2}$/.test(q.from ?? '') ? q.from : undefined,
     to: /^\d{4}-\d{2}-\d{2}$/.test(q.to ?? '') ? q.to : undefined,
+    account: Number(q.account) > 0 ? Number(q.account) : undefined,
+    card: Number(q.card) > 0 ? Number(q.card) : undefined,
   });
   app.get<{ Querystring: Record<string, string | undefined> }>('/api/revue', async (req) => groupesARevoir(db, filtresRevue(req.query)));
   app.post<{ Body: { decisions?: DecisionRevue[] } }>('/api/revue', async (req, reply) => {

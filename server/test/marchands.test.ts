@@ -74,6 +74,13 @@ describe('catégorie proposée ou validée', () => {
     expect(r.groupes[1].proposition).toBeNull();
     expect(r.progression).toMatchObject({ total: 7, restantes: 7, proposees: 3, montantTotal: 315820, montantRestant: 315820 });
     expect(groupesARevoir(db, { q: 'petits loups', from: '2026-11-01' }).groupes.map((g) => g.nb)).toEqual([1]);
+    // Filtre par compte ou carte d'origine.
+    const comptes = db.prepare('SELECT DISTINCT account_id FROM "transaction"').pluck().all() as number[];
+    expect(comptes.reduce((n, id) => n + groupesARevoir(db, { account: id }).filtre.nb, 0)).toBe(7);
+    expect(groupesARevoir(db, { account: 999999 }).groupes).toEqual([]);
+    const cartes = db.prepare('SELECT COUNT(*) FROM "transaction" WHERE card_id IS NOT NULL').pluck().get() as number;
+    const parCarte = (db.prepare('SELECT id FROM card').pluck().all() as number[]).reduce((n, id) => n + groupesARevoir(db, { card: id }).filtre.nb, 0);
+    expect(parCarte).toBe(cartes);
   });
 
   it('valider un marchand classe ses opérations passées et à venir ; annuler le retire du carnet', () => {

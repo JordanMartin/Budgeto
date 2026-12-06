@@ -16,6 +16,9 @@ export interface FiltresRevue {
   /** Période (date budgétaire, AAAA-MM-JJ, bornes incluses). */
   from?: string;
   to?: string;
+  /** Compte d'origine (ses opérations, cartes comprises) ou carte d'origine. */
+  account?: number;
+  card?: number;
 }
 
 export interface GroupeRevue {
@@ -48,6 +51,8 @@ interface Ligne {
   libelle_brut: string;
   montant: number;
   date_budget: string;
+  account_id: number;
+  card_id: number | null;
   category_id: number | null;
   category_source: string | null;
   marchand_id: number | null;
@@ -58,7 +63,7 @@ interface Ligne {
 function lignes(db: DB, f: FiltresRevue): Ligne[] {
   const rows = db
     .prepare(
-      `SELECT t.id, t.libelle_brut, t.montant, t.date_budget, t.category_id, t.category_source, t.marchand_id, m.a_chaque_fois, m.nom AS marchand_nom
+      `SELECT t.id, t.libelle_brut, t.montant, t.date_budget, t.account_id, t.card_id, t.category_id, t.category_source, t.marchand_id, m.a_chaque_fois, m.nom AS marchand_nom
        FROM "transaction" t LEFT JOIN marchand m ON m.id = t.marchand_id WHERE ${NON_VALIDEE} AND ${PERIMETRE}`,
     )
     .all() as Ligne[];
@@ -66,6 +71,8 @@ function lignes(db: DB, f: FiltresRevue): Ligne[] {
   return rows.filter((r) => {
     if (f.from && r.date_budget < f.from) return false;
     if (f.to && r.date_budget > f.to) return false;
+    if (f.account && r.account_id !== f.account) return false;
+    if (f.card && r.card_id !== f.card) return false;
     if (q && !normalizeLabel(r.libelle_brut).includes(q)) return false;
     return true;
   });
