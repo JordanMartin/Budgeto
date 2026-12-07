@@ -9,6 +9,7 @@ import { formatCents, formatDate, formatMonth } from '../format';
 import { useApi } from '../hooks';
 import { AchatModal, ATraiterListe, euros, nbATraiter, POTS, type AchatPonctuel, type PilotageMois } from './Pilotage';
 import { TransactionDrawer } from './TransactionDrawer';
+import { PourBienDemarrer } from './PourBienDemarrer';
 
 type Tone = 'neutral' | 'brand' | 'credit' | 'warning' | 'danger';
 
@@ -127,6 +128,7 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
           ) : null}
         </div>
       </header>
+      <PourBienDemarrer meta={meta} refreshMeta={refreshMeta} onChanged={reload} />
 
       {error ? <Alert tone="danger" title="Accueil indisponible">{error}</Alert> : null}
 

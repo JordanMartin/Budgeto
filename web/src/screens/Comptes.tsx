@@ -181,7 +181,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
           <div className="empty">
             <p>Aucun compte pour l’instant. Importez un relevé ou ajoutez un compte externe.</p>
             <div className="row">
-              <a className="bd-btn bd-btn-primary" href="#/import" style={{ textDecoration: 'none' }}>Importer des exports CSV</a>
+              <a className="bd-btn bd-btn-primary" href="#/import" style={{ textDecoration: 'none' }}>Connecter une source</a>
               <Button onClick={() => setEditAccount(NEW_EXTERNAL)}>Ajouter un compte externe</Button>
             </div>
           </div>

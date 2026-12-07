@@ -609,6 +609,8 @@ export async function completerComptes(db: DB, client: EbClient, c: Connexion): 
 export interface EbSync {
   sources: ImportSource[];
   soldes: { numero: string; montant: number; date: string }[];
+  /** Sources des comptes cartes sans carte de Budgeto choisie : montrées dans l'aperçu, laissées de côté à la synchronisation. */
+  cartesARegler?: string[];
 }
 
 /**
@@ -641,6 +643,7 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
   const today = localDate(new Date().toISOString());
   const sources: ImportSource[] = [];
   const soldes: EbSync['soldes'] = [];
+  const cartesARegler: string[] = [];
   try {
     for (const a of c.comptes) {
       if (c.comptes_ignores.includes(a.numero)) continue;
@@ -654,6 +657,7 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
       // sans carte choisie, elles restent « carte inconnue » et la connexion est à configurer.
       if (carte) rows = rows.map((r) => ({ ...r, numero: liee?.numero_masque ?? a.numero, last4: liee?.last4 ?? carte.last4 ?? a.numero.slice(-4) }));
       sources.push({ name: `${c.banque} · ${a.nom}`, banque: c.banque, parsed: { rows, errors: [], format: FORMAT_EB } });
+      if (carte && !liee) cartesARegler.push(`${c.banque} · ${a.nom}`);
       // L'encours d'une carte n'est pas le solde d'un compte.
       if (carte) continue;
       const b = pickBalance(await fetchBalances(client, a.uid));
@@ -666,7 +670,7 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
     db.prepare('UPDATE connexion_bancaire SET derniere_erreur = ?, etat = CASE WHEN ? THEN \'expiree\' ELSE etat END WHERE id = ?').run(msg, revoked ? 1 : 0, id);
     throw e;
   }
-  const sync = { sources, soldes };
+  const sync = { sources, soldes, cartesARegler };
   cache.set(id, { at: Date.now(), sync });
   return sync;
 }
@@ -761,7 +765,10 @@ export function comptesConnexion(db: DB, c: Connexion): CompteConnexion[] {
 /** Importe les nouvelles opérations de la connexion, puis enregistre le solde donné par la banque pour chaque compte. */
 export async function syncConnexion(db: DB, client: EbClient, id: number) {
   const fetched = await fetchConnexion(db, client, id);
-  const sources = sansDoublonsAutresSources(db, fetched.sources);
+  // Une carte dont le compte débité reste à choisir n'empêche pas d'importer les comptes : ses opérations
+  // arriveront (depuis le début) une fois la carte réglée.
+  const aRegler = new Set(fetched.cartesARegler ?? []);
+  const sources = sansDoublonsAutresSources(db, fetched.sources.filter((s) => !aRegler.has(s.name)));
   const { soldes } = fetched;
   const preview = previewSources(db, sources);
   if (!preview.pret) throw new EnableBankingError('Des comptes de cette banque ne sont pas encore configurés dans Budgeto.', 409);

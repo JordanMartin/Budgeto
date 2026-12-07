@@ -256,7 +256,8 @@ describe('Enable Banking : connexion et synchronisation', () => {
     ]);
     const p = await previewConnexion(db, client, connexionId);
     expect(p.pret).toBe(false);
-    await expect(syncConnexion(db, client, connexionId)).rejects.toThrow(/pas encore configurés/);
+    // La carte à régler n'empêche pas d'importer le compte et l'autre carte.
+    expect((await syncConnexion(db, client, connexionId)).nouvelles).toBe(4 + 2);
 
     // Seconde carte : nouvelle carte de Budgeto sur le compte courant.
     const sam = createCard(db, acc, '5132XXXXXXXX7777');
@@ -270,7 +271,8 @@ describe('Enable Banking : connexion et synchronisation', () => {
       { libelle_brut: 'AVOIR DECATHLON', montant: 500, date_achat: '2026-12-01', nature_op: 'avoir_carte', account_id: acc },
     ]);
     expect(surCarte.all(sam)).toHaveLength(1);
-    expect(r.nouvelles).toBe(4 + 2 + 1);
+    // Une fois réglée, la carte arrive avec tout son historique.
+    expect(r.nouvelles).toBe(1);
     // Pas de solde de compte tiré de l'encours d'une carte.
     expect(db.prepare("SELECT COUNT(*) FROM account WHERE nom LIKE '%Visa%'").pluck().get()).toBe(0);
   });

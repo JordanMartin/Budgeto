@@ -27,7 +27,7 @@ async function installationNeuve() {
   // Premier utilisateur d'une installation neuve : gestionnaire, sans personne.
   const alex = await connecter(db, app, null, 1);
   const get = (url: string, cookies = alex.cookies) => app.inject({ method: 'GET', url, cookies }).then((r) => r.json());
-  const send = (method: 'POST' | 'PUT', url: string, payload: unknown, cookies = alex.cookies) => app.inject({ method, url, cookies, payload });
+  const send = (method: 'POST' | 'PUT', url: string, payload: object, cookies = alex.cookies) => app.inject({ method, url, cookies, payload: payload as Record<string, unknown> });
   return { db, app, alex, get, send };
 }
 
