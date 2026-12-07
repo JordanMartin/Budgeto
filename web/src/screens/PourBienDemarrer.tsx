@@ -216,7 +216,7 @@ export function ChargesRepereesDialog({ onClose }: { onClose: (change: boolean) 
     setSaving(true);
     setErr(null);
     try {
-      await api('/api/demarrage/charges', { body: { cles: cochees.map((d) => d.cle) } });
+      await api('/api/demarrage/charges', { body: { cles: cochees.map((d) => d.cle), ignorer: (data ?? []).filter((d) => !cochees.includes(d)).map((d) => d.cle) } });
       onClose(true);
     } catch (e) {
       setErr((e as Error).message);
@@ -250,12 +250,12 @@ export function ChargesRepereesDialog({ onClose }: { onClose: (change: boolean) 
         {err ? <Alert tone="danger" title="Non enregistré">{err}</Alert> : null}
         <div className="row row-between">
           <span className="caption">
-            {cochees.length ? `${cochees.length} cochée${cochees.length > 1 ? 's' : ''}${parMois ? `, ${formatCents(parMois)} par mois` : ''}. Elles iront dans Budget › Charges fixes.` : 'Aucune cochée.'}
+            {cochees.length ? `${cochees.length} cochée${cochees.length > 1 ? 's' : ''}${parMois ? `, ${formatCents(parMois)} par mois` : ''}. Elles iront dans Budget › Charges fixes${exclues.size ? ', les autres ne seront plus proposées' : ''}.` : 'Aucune cochée : elles ne seront plus proposées.'}
           </span>
           <span className="row">
             <Button variant="quiet" onClick={() => onClose(false)}>Plus tard</Button>
-            <Button variant="primary" onClick={save} disabled={saving || !cochees.length}>
-              {saving ? 'Enregistrement…' : `Suivre ${cochees.length > 1 ? `les ${cochees.length} charges` : 'cette charge'}`}
+            <Button variant="primary" onClick={save} disabled={saving || !data?.length}>
+              {saving ? 'Enregistrement…' : !cochees.length ? 'Ne plus les proposer' : `Suivre ${cochees.length > 1 ? `les ${cochees.length} charges` : 'cette charge'}`}
             </Button>
           </span>
         </div>

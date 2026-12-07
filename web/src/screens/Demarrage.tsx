@@ -104,7 +104,7 @@ function EtapeFoyer({ onDone }: { onDone: () => void }) {
     ? ''
     : mode === 'foyer' && liste.length
       ? `Foyer de ${liste.length + 1} personnes : ${[prenom.trim(), ...liste].join(', ').replace(/, ([^,]*)$/, ' et $1')}`
-      : `Budgeto pour ${prenom.trim()} seul : aucune notion de foyer à l’écran`;
+      : `Budgeto pour ${prenom.trim()} uniquement : aucune notion de foyer à l’écran`;
 
   return (
     <form className="onb-card" onSubmit={(e) => (e.preventDefault(), save())}>
@@ -116,7 +116,7 @@ function EtapeFoyer({ onDone }: { onDone: () => void }) {
       <fieldset className="onb-fieldset">
         <legend className="bd-field-label">Qui suit ses finances ici ?</legend>
         <div className="onb-choices onb-choices-2">
-          <ChoiceCard icon="user" title="Moi seul" text="Vos comptes et votre budget. Vous pourrez ajouter un foyer plus tard." on={mode === 'seul'} onClick={() => setMode('seul')} />
+          <ChoiceCard icon="user" title="Juste moi" text="Vos comptes et votre budget. Vous pourrez ajouter un foyer plus tard." on={mode === 'seul'} onClick={() => setMode('seul')} />
           <ChoiceCard icon="users" title="Mon foyer" text="Plusieurs personnes, des comptes à chacun, souvent un compte commun." on={mode === 'foyer'} onClick={() => setMode('foyer')} />
         </div>
       </fieldset>

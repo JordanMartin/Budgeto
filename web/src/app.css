@@ -1328,3 +1328,5 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
   .pbd-lignes > li { flex-wrap: wrap; }
   .pbd-lignes > li > :last-child:not(.pbd-text) { margin-left: 36px; }
 }
+.pbd a.bd-btn { text-decoration: none; }
+.pbd-head-text { flex: 1; }

@@ -6,7 +6,7 @@ import { createPersonne, setTitulaires, titulairesByAccount } from './personnes.
 import { reconcile } from './reconcile.js';
 import { categorize } from './marchands.js';
 import { aValider, groupesARevoir } from './revue.js';
-import { createRecurring, detectRecurring } from './recurring.js';
+import { createRecurring, detectRecurring, ignoreDetected } from './recurring.js';
 import { qontoCredentials } from './qonto.js';
 
 /**
@@ -291,9 +291,13 @@ function partsEgales(noms: string[]): Record<string, number> | null {
   return Object.fromEntries(noms.map((p, i) => [p, i === 0 ? Math.round((100 - part * (noms.length - 1)) * 100) / 100 : part]));
 }
 
-/** Suit d'un coup les charges fixes détectées choisies, avec les valeurs proposées par la détection. */
-export function adopterCharges(db: DB, cles: string[]): number {
+/**
+ * Suit d'un coup les charges fixes détectées choisies, avec les valeurs proposées par la détection.
+ * Les détections décochées (`ignorer`) ne sont plus proposées.
+ */
+export function adopterCharges(db: DB, cles: string[], ignorer: string[] = []): number {
   const voulues = new Set(cles);
+  for (const cle of ignorer) if (!voulues.has(cle)) ignoreDetected(db, cle);
   const noms = new Map((db.prepare('SELECT id, nom FROM personne').all() as { id: number; nom: string }[]).map((p) => [p.id, p.nom]));
   const titulaires = titulairesByAccount(db);
   let n = 0;

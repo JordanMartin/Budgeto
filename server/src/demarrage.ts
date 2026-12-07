@@ -88,5 +88,7 @@ export function registerDemarrageRoutes(app: FastifyInstance, db: DB) {
     }
   });
 
-  app.post<{ Body: { cles?: string[] } }>('/api/demarrage/charges', async (req) => ({ creees: adopterCharges(db, (req.body?.cles ?? []).map(String)) }));
+  app.post<{ Body: { cles?: string[]; ignorer?: string[] } }>('/api/demarrage/charges', async (req) => ({
+    creees: adopterCharges(db, (req.body?.cles ?? []).map(String), (req.body?.ignorer ?? []).map(String)),
+  }));
 }

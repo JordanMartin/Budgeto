@@ -110,7 +110,11 @@ describe('Premier lancement guidé', () => {
     const detectees = await get('/api/recurring/detect');
     const loyer = detectees.find((d: { motif: string }) => /FONCIA/.test(d.motif));
     expect(loyer).toBeTruthy();
-    expect((await send('POST', '/api/demarrage/charges', { cles: [loyer.cle] })).json().creees).toBe(1);
+    const autres = detectees.filter((d: { cle: string }) => d.cle !== loyer.cle).map((d: { cle: string }) => d.cle);
+    expect((await send('POST', '/api/demarrage/charges', { cles: [loyer.cle], ignorer: autres })).json().creees).toBe(1);
+    // Les décochées ne sont plus proposées : la ligne est faite.
+    expect(await get('/api/recurring/detect')).toEqual([]);
+    expect((await get('/api/demarrage')).liste.lignes.find((l: { id: string }) => l.id === 'charges').fait).toBe(true);
     const r = db.prepare("SELECT nom, montant_attendu, repartition FROM recurring WHERE libelle_valeur LIKE '%FONCIA%'").get() as { montant_attendu: number; repartition: string };
     expect(r.montant_attendu).toBe(96000);
     expect(JSON.parse(r.repartition)).toEqual({ Alex: 50, Sam: 50 });
