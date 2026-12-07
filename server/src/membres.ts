@@ -3,6 +3,7 @@ import type { DB } from './db.js';
 import type { Config } from './config.js';
 import { createInvitation } from './auth.js';
 import { comptesDe } from './domain/stats.js';
+import { etapeDemarrage } from './domain/demarrage.js';
 
 /**
  * Membres du foyer : qui a une connexion, invitations, rôle « gestion » (inviter, retirer, donner ce rôle),
@@ -66,7 +67,9 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
       : [];
     // Comptes dont la personne est seule titulaire : le périmètre de la vue Moi (voir domain/perimetre.ts).
     const comptes = u.personne_id == null ? [] : comptesDe(db, u.personne_id).siens;
-    return { id: u.id, personne_id: u.personne_id, personne: nom, gestion: u.gestion, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes };
+    // Parcours de premier lancement à montrer (null : fini ou passé).
+    const demarrage = etapeDemarrage(db, u);
+    return { id: u.id, personne_id: u.personne_id, personne: nom, gestion: u.gestion, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes, demarrage };
   });
 
   app.patch<{ Body: { vue?: string; personne_id?: number } }>('/api/moi', async (req, reply) => {

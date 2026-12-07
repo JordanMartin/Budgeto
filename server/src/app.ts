@@ -10,6 +10,7 @@ import { registerApiRoutes } from './routes.js';
 import { registerMembresRoutes } from './membres.js';
 import { avecPortee } from './acces.js';
 import { registerSourcesRoutes } from './sources.js';
+import { registerDemarrageRoutes } from './demarrage.js';
 import type { Fetcher } from './domain/enablebanking.js';
 
 /** `ebFetcher` : faux serveur Enable Banking des tests. */
@@ -28,6 +29,7 @@ export async function buildApp(db: DB, config: Config, { ebFetcher }: { ebFetche
     registerApiRoutes(api, db);
     registerMembresRoutes(api, db, config);
     registerSourcesRoutes(api, db, config, ebFetcher);
+    registerDemarrageRoutes(api, db);
   });
 
   if (config.webDist && existsSync(config.webDist)) {
