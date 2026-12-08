@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
@@ -12,9 +12,21 @@ import { avecPortee } from './acces.js';
 import { registerSourcesRoutes } from './sources.js';
 import type { Fetcher } from './domain/enablebanking.js';
 
+/** Adresse sans les jetons qu'elle peut contenir (invitation). */
+export const masquerJetons = (url: string) => url.replace(/(\/api\/auth\/invitation\/)[^/?#]+/, '$1***');
+
 /** `ebFetcher` : faux serveur Enable Banking des tests. */
 export async function buildApp(db: DB, config: Config, { ebFetcher }: { ebFetcher?: Fetcher } = {}): Promise<FastifyInstance> {
-  const app = Fastify({ logger: process.env.NODE_ENV !== 'test', bodyLimit: 50 * 1024 * 1024 });
+  const app = Fastify({
+    logger:
+      process.env.NODE_ENV !== 'test' && {
+        // Le jeton d'une invitation est dans l'adresse : il ne doit pas finir dans les logs.
+        serializers: {
+          req: (req: FastifyRequest) => ({ method: req.method, url: masquerJetons(req.url), remoteAddress: req.ip }),
+        },
+      },
+    bodyLimit: 50 * 1024 * 1024,
+  });
   await app.register(cookie);
 
   app.get('/api/health', async () => ({ ok: true }));

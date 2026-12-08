@@ -66,6 +66,7 @@ const invitationToken = () => window.location.hash.match(/^#\/?invitation\/([\w-
 
 export function App() {
   const [auth, setAuth] = useState<AuthState>('loading');
+  const [setupCode, setSetupCode] = useState(false);
   const [route, setRoute] = useState(readRoute);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [theme, setTheme] = useState(currentTheme);
@@ -95,7 +96,8 @@ export function App() {
   }, []);
 
   const checkAuth = useCallback(async () => {
-    const s = await api<{ authenticated: boolean; setupRequired: boolean }>('/api/auth/status');
+    const s = await api<{ authenticated: boolean; setupRequired: boolean; setupCodeRequired?: boolean }>('/api/auth/status');
+    setSetupCode(!!s.setupCodeRequired);
     setAuth(s.authenticated ? 'ok' : s.setupRequired ? 'setup' : 'login');
   }, []);
 
@@ -172,7 +174,7 @@ export function App() {
         }}
       />
     );
-  if (auth !== 'ok') return <Login setup={auth === 'setup'} onDone={() => setAuth('ok')} />;
+  if (auth !== 'ok') return <Login setup={auth === 'setup'} setupCode={setupCode} onDone={() => setAuth('ok')} />;
   // Bascule proposée dès que le foyer compte au moins deux personnes.
   const multi = (meta?.personnes.length ?? 0) > 1;
 

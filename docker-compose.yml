@@ -11,6 +11,14 @@ services:
       # de session passe en Secure dès qu'elle est en https.
       ORIGIN: ${ORIGIN:-http://localhost:8080}
       RP_ID: ${RP_ID:-}
+      # Code exigé pour créer le premier compte ; vide : un code est tiré au démarrage et écrit dans les logs.
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      # Identifiants bancaires : en variables, ils ne sont pas stockés dans la base (ni dans ses sauvegardes).
+      QONTO_LOGIN: ${QONTO_LOGIN:-}
+      QONTO_SECRET_KEY: ${QONTO_SECRET_KEY:-}
+      ENABLE_BANKING_APP_ID: ${ENABLE_BANKING_APP_ID:-}
+      ENABLE_BANKING_PRIVATE_KEY: ${ENABLE_BANKING_PRIVATE_KEY:-}
+      TZ: ${TZ:-Europe/Paris}
     volumes:
       - sqlite-data:/data/db
     networks: [internal]
