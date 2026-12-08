@@ -15,6 +15,7 @@
  * du code d'opération ISO 20022 fourni par la banque, puis suit le même chemin qu'un import de fichier.
  */
 import { ESPACE_INSTANCE, espaceCourant } from '../acces.js';
+import { chiffrer, dechiffrer } from '../secrets.js';
 import { createPrivateKey, createSign, randomBytes, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { DB } from '../db.js';
@@ -63,7 +64,8 @@ export function ebApplication(db: DB, env = process.env): (EbApplication & { sou
   if (env.ENABLE_BANKING_APP_ID && envKey && espaceCourant(db) === ESPACE_INSTANCE) return { appId: env.ENABLE_BANKING_APP_ID, privateKey: envKey, source: 'env' };
   const get = db.prepare('SELECT value FROM setting WHERE key = ?').pluck();
   const appId = get.get('enablebanking_app_id') as string | undefined;
-  const privateKey = get.get('enablebanking_private_key') as string | undefined;
+  const chiffre = get.get('enablebanking_private_key') as string | undefined;
+  const privateKey = chiffre ? dechiffrer(chiffre) : undefined;
   return appId && privateKey ? { appId, privateKey, source: 'config' } : null;
 }
 
@@ -73,7 +75,7 @@ export function saveEbApplication(db: DB, a: EbApplication | null): void {
     if (!a) db.prepare("DELETE FROM main.setting WHERE key IN ('enablebanking_app_id', 'enablebanking_private_key')").run();
     else {
       set.run('enablebanking_app_id', a.appId.trim());
-      set.run('enablebanking_private_key', a.privateKey.trim() + '\n');
+      set.run('enablebanking_private_key', chiffrer(a.privateKey.trim() + '\n'));
     }
   })();
 }

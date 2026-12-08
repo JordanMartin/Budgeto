@@ -10,6 +10,7 @@
  * qu'un import de fichier.
  */
 import { ESPACE_INSTANCE, espaceCourant } from '../acces.js';
+import { chiffrer, dechiffrer } from '../secrets.js';
 import type { DB } from '../db.js';
 import { qontoIgnores } from './suppression.js';
 import type { CsvRow, NatureOperation } from './csv.js';
@@ -74,7 +75,8 @@ export function qontoCredentials(db: DB, env = process.env): (QontoCredentials &
   if (env.QONTO_LOGIN && env.QONTO_SECRET_KEY && espaceCourant(db) === ESPACE_INSTANCE) return { login: env.QONTO_LOGIN, secret: env.QONTO_SECRET_KEY, source: 'env' };
   const get = db.prepare('SELECT value FROM setting WHERE key = ?').pluck();
   const login = get.get('qonto_login') as string | undefined;
-  const secret = get.get('qonto_secret') as string | undefined;
+  const chiffre = get.get('qonto_secret') as string | undefined;
+  const secret = chiffre ? dechiffrer(chiffre) : undefined;
   return login && secret ? { login, secret, source: 'config' } : null;
 }
 
@@ -84,7 +86,7 @@ export function saveQontoCredentials(db: DB, c: QontoCredentials | null): void {
     if (!c) db.prepare("DELETE FROM main.setting WHERE key IN ('qonto_login', 'qonto_secret')").run();
     else {
       set.run('qonto_login', c.login.trim());
-      set.run('qonto_secret', c.secret.trim());
+      set.run('qonto_secret', chiffrer(c.secret.trim()));
     }
   })();
 }
