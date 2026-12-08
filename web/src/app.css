@@ -1232,3 +1232,10 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .espace-nom .caption { font-size: 11px; line-height: 14px; color: var(--ink-muted); }
 .espace-nom b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .espace-liste { min-width: 260px; }
+.nav-consultation { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border-radius: var(--radius-md); background: var(--surface-sunken); color: var(--ink-muted); }
+.nav-consultation svg { flex: none; margin-top: 2px; }
+.membre-role { height: 32px; font-size: 13px; background-position: calc(100% - 17px) 13px, calc(100% - 12px) 13px; }
+.role-choix { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; }
+.role-choix:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
+.role-choix > span { display: flex; flex-direction: column; gap: 2px; }
+.role-choix input { margin-top: 3px; }

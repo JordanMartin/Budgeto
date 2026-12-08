@@ -39,6 +39,8 @@ export interface Moi {
   personne_id: number | null;
   personne: string | null;
   gestion: number;
+  /** 1 : invité en consultation (lecture seule) dans l'espace ouvert. */
+  consultation: number;
   vue: 'moi' | 'foyer';
   /** Personnes sans connexion, quand l'utilisateur n'a pas encore choisi la sienne. */
   libres: { id: number; nom: string }[];

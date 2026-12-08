@@ -152,11 +152,11 @@ export function SansEspace({ onLogout }: { onLogout: () => void }) {
 
 /** Connecté avec un lien d'invitation : rejoindre l'espace avec sa connexion existante, sans en créer une seconde. */
 export function RejoindreEspace({ invitation, onDone }: { invitation: string; onDone: () => void }) {
-  const [info, setInfo] = useState<{ personne: string; espace?: string } | null>(null);
+  const [info, setInfo] = useState<{ personne: string; espace?: string; consultation?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api<{ personne: string; espace?: string }>(`/api/auth/invitation/${encodeURIComponent(invitation)}`)
+    api<{ personne: string; espace?: string; consultation?: boolean }>(`/api/auth/invitation/${encodeURIComponent(invitation)}`)
       .then(setInfo)
       .catch((e) => setError((e as Error).message));
   }, [invitation]);
@@ -181,7 +181,7 @@ export function RejoindreEspace({ invitation, onDone }: { invitation: string; on
           <div className="stack">
             {info ? (
               <p className="muted" style={{ margin: 0 }}>
-                Vous êtes invité en tant que « {info.personne} ». L’espace s’ajoutera à ceux que vous voyez déjà, avec la même connexion : vous passerez de l’un à l’autre depuis le menu.
+                Vous êtes invité en tant que « {info.personne} »{info.consultation ? ', en consultation : vous verrez ce qui est partagé avec vous, sans pouvoir le modifier' : ''}. L’espace s’ajoutera à ceux que vous voyez déjà, avec la même connexion : vous passerez de l’un à l’autre depuis le menu.
               </p>
             ) : null}
             {error ? <Alert tone="danger" title="Invitation inutilisable">{error}</Alert> : null}
