@@ -112,6 +112,7 @@ interface CompteAConfirmer {
 }
 
 const COMMUN = 'commun';
+const EXCLURE = 'exclure';
 
 export function AQuiDialog({ meta, onClose }: { meta: Meta | null; onClose: (change: boolean) => void }) {
   const { data, error } = useApi<CompteAConfirmer[]>('/api/demarrage/comptes');
@@ -123,7 +124,11 @@ export function AQuiDialog({ meta, onClose }: { meta: Meta | null; onClose: (cha
   const valeur = (c: CompteAConfirmer) => choix[c.id] ?? (c.titulaires.length > 1 ? COMMUN : String(c.titulaires[0] ?? ''));
   const nom = (id: number) => personnes.find((p) => p.id === id)?.nom ?? '';
   const autres = (id: number) => personnes.filter((p) => p.id !== id).map((p) => p.nom).join(' et ');
+  const seul = personnes.length <= 1;
+  const exclus = data?.filter((c) => valeur(c) === EXCLURE).length ?? 0;
   const effet = (v: string) => {
+    if (v === EXCLURE) return 'Ni ce compte ni ses opérations ne seront suivis : ils sont retirés, et aucun import ne les reprendra. Vous pourrez le suivre de nouveau depuis Importer.';
+    if (seul) return 'Suivi : ses opérations comptent dans vos dépenses et votre budget.';
     if (v === COMMUN) return `Compte commun, vu en entier par ${personnes.map((p) => p.nom).join(' et ')}. Ses dépenses font le budget du foyer ; ce que chacun y vire compte comme « versé au commun ».`;
     const p = Number(v);
     return `Compte de ${nom(p)}. ${separe ? `${autres(p)} n’en ${personnes.length > 2 ? 'voient' : 'voit'} que les totaux` : `${autres(p)} le ${personnes.length > 2 ? 'voient' : 'voit'} en entier`} ; ses dépenses comptent dans la vue de ${nom(p)}.`;
@@ -136,7 +141,13 @@ export function AQuiDialog({ meta, onClose }: { meta: Meta | null; onClose: (cha
     try {
       await api('/api/demarrage/comptes', {
         method: 'PUT',
-        body: { comptes: data.map((c) => ({ id: c.id, titulaires: valeur(c) === COMMUN ? personnes.map((p) => p.id) : [Number(valeur(c))] })) },
+        body: {
+          comptes: data.map((c) => {
+            const v = valeur(c);
+            if (v === EXCLURE) return { id: c.id, exclure: true };
+            return { id: c.id, titulaires: v === COMMUN ? personnes.map((p) => p.id) : [Number(v)] };
+          }),
+        },
       });
       onClose(true);
     } catch (e) {
@@ -145,15 +156,18 @@ export function AQuiDialog({ meta, onClose }: { meta: Meta | null; onClose: (cha
     }
   };
   return (
-    <Modal title="À qui sont ces comptes ?" subtitle="Une question par compte. Le reste se règle tout seul, et reste modifiable dans Comptes." large onClose={() => onClose(false)}>
+    <Modal
+      title={seul ? 'Quels comptes suivre ?' : 'À qui sont ces comptes ?'}
+      subtitle={seul ? 'Écartez les comptes que vous ne voulez pas voir dans Budgeto.' : 'Une question par compte. Le reste se règle tout seul, et reste modifiable dans Comptes.'}
+      large onClose={() => onClose(false)}>
       <div className="stack">
         {error ? <Alert tone="danger" title="Comptes indisponibles">{error}</Alert> : null}
-        {data && !data.length ? <p className="muted">Tous vos comptes ont déjà leurs titulaires.</p> : null}
+        {data && !data.length ? <p className="muted">Tous vos comptes sont réglés.</p> : null}
         <div className="aqui-liste">
           {data?.map((c) => {
             const v = valeur(c);
             return (
-              <div key={c.id} className="aqui-compte">
+              <div key={c.id} className={`aqui-compte${v === EXCLURE ? ' aqui-compte-exclu' : ''}`}>
                 <div className="aqui-head">
                   <span className="aqui-nom">
                     <b>{c.nom}</b> <span className="raw caption">{fin(c.numero)}</span>
@@ -161,15 +175,20 @@ export function AQuiDialog({ meta, onClose }: { meta: Meta | null; onClose: (cha
                       {[c.institution, c.solde != null ? `solde ${formatCents(c.solde)}` : null, `${c.operations.toLocaleString('fr-FR')} opérations`].filter(Boolean).join(' · ')}
                     </span>
                   </span>
-                  <span className="bd-seg" role="group" aria-label={`À qui est ${c.nom}`}>
-                    {[...personnes.map((p) => ({ value: String(p.id), label: p.nom })), { value: COMMUN, label: 'Commun' }].map((o) => (
+                  <span className="bd-seg" role="group" aria-label={seul ? `Suivre ${c.nom}` : `À qui est ${c.nom}`}>
+                    {[
+                      ...(seul
+                        ? [{ value: String(personnes[0]?.id ?? c.titulaires[0] ?? ''), label: 'Suivre' }]
+                        : [...personnes.map((p) => ({ value: String(p.id), label: p.nom })), { value: COMMUN, label: 'Commun' }]),
+                      { value: EXCLURE, label: 'Ne pas suivre' },
+                    ].map((o) => (
                       <button key={o.value} type="button" aria-pressed={v === o.value} onClick={() => setChoix({ ...choix, [c.id]: o.value })}>
                         {o.label}
                       </button>
                     ))}
                   </span>
                 </div>
-                {v ? <p className="aqui-effet caption">{effet(v)}</p> : null}
+                {v ? <p className={`aqui-effet caption${v === EXCLURE ? ' aqui-exclu' : ''}`}>{effet(v)}</p> : null}
               </div>
             );
           })}
@@ -177,7 +196,7 @@ export function AQuiDialog({ meta, onClose }: { meta: Meta | null; onClose: (cha
         {err ? <Alert tone="danger" title="Non enregistré">{err}</Alert> : null}
         <div className="row row-end">
           <Button variant="quiet" onClick={() => onClose(false)}>Plus tard</Button>
-          <Button variant="primary" onClick={save} disabled={saving || !data?.length || data.some((c) => !valeur(c))}>{saving ? 'Enregistrement…' : 'Enregistrer'}</Button>
+          <Button variant="primary" onClick={save} disabled={saving || !data?.length || data.some((c) => !valeur(c))}>{saving ? 'Enregistrement…' : exclus ? `Enregistrer et retirer ${exclus > 1 ? `${exclus} comptes` : '1 compte'}` : 'Enregistrer'}</Button>
         </div>
       </div>
     </Modal>

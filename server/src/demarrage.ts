@@ -4,8 +4,11 @@ import { acces } from './acces.js';
 import { previewImport, type UploadedFile } from './domain/importer.js';
 import { previewQonto, QontoError } from './domain/qonto.js';
 import { titulairesByAccount } from './domain/personnes.js';
+import { comptesExclus, normNumero, retirerExclu } from './domain/exclus.js';
+import { listConnexions, setCompteIgnore } from './domain/enablebanking.js';
+import { setQontoIgnore } from './domain/suppression.js';
 import {
-  adopterCharges, comptesAConfirmer, configurerConnexion, configurerInconnus, confirmerTitulaires, decrireFoyer, DemarrageError, etapeDemarrage, finirDemarrage,
+  adopterCharges, comptesAConfirmer, configurerConnexion, configurerInconnus, confirmerTitulaires, decrireFoyer, DemarrageError, etapeDemarrage, exclureCompte, finirDemarrage,
   listeDemarrage, masquerListe,
 } from './domain/demarrage.js';
 
@@ -74,20 +77,38 @@ export function registerDemarrageRoutes(app: FastifyInstance, db: DB) {
 
   app.get('/api/demarrage/comptes', async (req) => comptesAConfirmer(db, peutRegler(req)));
 
-  /** Titulaires des comptes confirmés : `titulaires` vide n'est pas accepté (un compte est à quelqu'un). */
-  app.put<{ Body: { comptes?: { id: number; titulaires: number[] }[] } }>('/api/demarrage/comptes', async (req, reply) => {
+  /**
+   * Comptes vérifiés : ses titulaires (`titulaires` vide n'est pas accepté, un compte est à quelqu'un), ou
+   * `exclure` : ne pas le suivre (compte et opérations retirés, plus repris par aucune source).
+   */
+  app.put<{ Body: { comptes?: { id: number; titulaires?: number[]; exclure?: boolean }[] } }>('/api/demarrage/comptes', async (req, reply) => {
     const regler = peutRegler(req);
     const comptes = req.body?.comptes ?? [];
     for (const c of comptes) {
-      if (acces(c.id) < 2 || !regler(c.id)) return reply.code(403).send({ error: 'Seuls les titulaires du compte, ou un membre qui gère le foyer, changent ses titulaires.' });
-      if (!Array.isArray(c.titulaires) || !c.titulaires.length) return reply.code(400).send({ error: 'Choisissez à qui est chaque compte.' });
+      if (acces(c.id) < 2 || !regler(c.id)) return reply.code(403).send({ error: 'Seuls les titulaires du compte, ou un membre qui gère le foyer, règlent ce compte.' });
+      if (!c.exclure && (!Array.isArray(c.titulaires) || !c.titulaires.length)) return reply.code(400).send({ error: 'Choisissez à qui est chaque compte.' });
     }
     try {
-      for (const c of comptes) confirmerTitulaires(db, c.id, c.titulaires.map(Number));
+      for (const c of comptes) {
+        if (c.exclure) exclureCompte(db, Number(c.id));
+        else confirmerTitulaires(db, c.id, c.titulaires!.map(Number));
+      }
       return { ok: true };
     } catch (e) {
       return fail(reply, e);
     }
+  });
+
+  /** Comptes et cartes exclus (« ne pas suivre ») : la liste, et les suivre de nouveau au prochain import. */
+  app.get('/api/comptes-exclus', async (req) => (gestion(req) ? comptesExclus(db) : []));
+  app.delete<{ Querystring: { numero?: string } }>('/api/comptes-exclus', async (req, reply) => {
+    if (!gestion(req)) return reply.code(403).send({ error: 'Réservé aux membres qui gèrent l’espace.' });
+    const numero = String(req.query.numero ?? '');
+    retirerExclu(db, numero);
+    // Banques : le compte n'est plus ignoré par la connexion.
+    for (const c of listConnexions(db)) if (c.comptes_ignores.some((x) => normNumero(x) === normNumero(numero))) setCompteIgnore(db, c.id, numero, false);
+    setQontoIgnore(db, numero, false);
+    return { ok: true };
   });
 
   app.post<{ Body: { cles?: string[]; ignorer?: string[] } }>('/api/demarrage/charges', async (req) => ({

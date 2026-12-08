@@ -4,6 +4,7 @@ import { categorize } from './marchands.js';
 import { bilanImport } from './revue.js';
 import { appliquerCorrespondances, codeCategorie } from './correspondances.js';
 import { reconcile } from './reconcile.js';
+import { normNumero, numerosExclus } from './exclus.js';
 
 export interface UploadedFile {
   name: string;
@@ -72,7 +73,14 @@ interface Analysed {
 const ACCOUNT_BY_NUMERO = `SELECT id, nom FROM account WHERE numero = @n
   OR (@n <> '' AND UPPER(REPLACE(iban, ' ', '')) = @n) ORDER BY numero = @n DESC LIMIT 1`;
 
-function analyse(db: DB, sources: ImportSource[]): { analysed: Analysed[]; preview: ImportPreview } {
+function analyse(db: DB, toutes: ImportSource[]): { analysed: Analysed[]; preview: ImportPreview } {
+  // Comptes et cartes exclus (« ne pas suivre ») : leurs lignes sont laissées de côté, quelle que soit la source.
+  const exclus = numerosExclus(db);
+  const sources = exclus.size
+    ? toutes
+        .map((s) => ({ ...s, parsed: { ...s.parsed, rows: s.parsed.rows.filter((r) => !exclus.has(normNumero(r.numero))) } }))
+        .filter((s, i) => s.parsed.rows.length > 0 || toutes[i].parsed.rows.length === 0)
+    : toutes;
   const accountByNumero = db.prepare(ACCOUNT_BY_NUMERO);
   const cardByNumero = db.prepare('SELECT id, nom FROM card WHERE numero_masque = ?');
   const printExists = db.prepare('SELECT 1 FROM "transaction" WHERE empreinte = ?').pluck();

@@ -1,7 +1,9 @@
 import type { DB } from '../db.js';
 import { acces } from '../acces.js';
 import type { ImportPreview } from './importer.js';
-import { comptesConnexion, getConnexion, listConnexions, setCarteLiee } from './enablebanking.js';
+import { comptesConnexion, getConnexion, listConnexions, setCarteLiee, setCompteIgnore } from './enablebanking.js';
+import { ajouterExclus, normNumero, type CompteExclu } from './exclus.js';
+import { supprimerCompte } from './suppression.js';
 import { createPersonne, setTitulaires, titulairesByAccount } from './personnes.js';
 import { reconcile } from './reconcile.js';
 import { categorize } from './marchands.js';
@@ -130,8 +132,8 @@ function defauts(db: DB, personneId: number | null) {
     titulaires,
     // « Chacun ses comptes » : un compte personnel ne partage que ses totaux.
     visibilite: separe && personnes.length > 1 ? 'totaux' : 'tout',
-    // Un seul membre : rien à confirmer.
-    aConfirmer: personnes.length > 1 ? 1 : 0,
+    // À vérifier depuis l'accueil : à qui il est (foyer de plusieurs personnes), ou s'il faut le suivre.
+    aConfirmer: 1,
   };
 }
 
@@ -347,6 +349,34 @@ export function adopterCharges(db: DB, cles: string[], ignorer: string[] = []): 
   return n;
 }
 
+/**
+ * « Ne pas suivre » : le compte, ses cartes et leurs opérations sont retirés, et aucune source ne les reprend
+ * (liste des comptes exclus ; comptes ignorés de la connexion bancaire ou de Qonto).
+ */
+export function exclureCompte(db: DB, accountId: number): boolean {
+  const a = db.prepare('SELECT nom, numero, iban FROM account WHERE id = ?').get(accountId) as { nom: string; numero: string | null; iban: string | null } | undefined;
+  if (!a) return false;
+  const cartes = db.prepare('SELECT id, numero_masque, nom FROM card WHERE account_id = ?').all(accountId) as { id: number; numero_masque: string; nom: string | null }[];
+  const numeros = new Set([a.numero, a.iban].map(normNumero).filter(Boolean));
+  const idsCartes = new Set(cartes.map((c) => c.id));
+  const exclus: CompteExclu[] = [
+    ...[...new Set([a.numero, a.iban].filter((x): x is string => !!x))].map((numero) => ({ numero, nom: a.nom })),
+    ...cartes.map((c) => ({ numero: c.numero_masque, nom: c.nom ?? `Carte ${c.numero_masque.slice(-4)}`, carte: true })),
+  ];
+  db.transaction(() => {
+    // Banques : le compte et ses cartes deviennent des comptes ignorés de la connexion.
+    for (const c of listConnexions(db))
+      for (const x of comptesConnexion(db, c))
+        if (x.carte ? x.cardId != null && idsCartes.has(x.cardId) : numeros.has(normNumero(x.numero))) {
+          setCompteIgnore(db, c.id, x.numero, true);
+          if (x.carte) exclus.push({ numero: x.numero, nom: x.nom ?? 'Carte', carte: true });
+        }
+    ajouterExclus(db, exclus);
+  })();
+  supprimerCompte(db, accountId, { ignorerQonto: true });
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Liste « Pour bien démarrer »
 
@@ -406,17 +436,20 @@ export function listeDemarrage(
     action: comptes.length ? undefined : { label: 'Connecter', href: '#/import' },
   });
 
-  // 3. À qui sont les comptes (foyer de plusieurs personnes)
-  if (foyer) {
+  // 3. À qui sont les comptes (foyer), ou lesquels suivre (seul) : les comptes créés à l'import sont à vérifier.
+  {
     const aConfirmer = comptesAConfirmer(db, peutRegler);
-    if (aConfirmer.length || comptes.length)
+    const k = aConfirmer.length;
+    if (k || (foyer && comptes.length))
       lignes.push({
-        id: 'a-qui', groupe: 'justes', fait: aConfirmer.length === 0,
-        titre: 'Dire à qui sont vos comptes',
-        detail: aConfirmer.length
-          ? `${aConfirmer.length > 1 ? `Vos ${n(aConfirmer.length)} comptes sont comptés` : 'Ce compte est compté'} comme les vôtres. Indiquez ${aConfirmer.length > 1 ? 'ceux que vous partagez' : 's’il est partagé'}.`
-          : 'Chaque compte a ses titulaires.',
-        action: aConfirmer.length ? { label: 'Préciser', ouvrir: 'a-qui' } : undefined,
+        id: 'a-qui', groupe: 'justes', fait: k === 0,
+        titre: foyer ? 'Dire à qui sont vos comptes' : 'Vérifier vos comptes',
+        detail: !k
+          ? foyer ? 'Chaque compte a ses titulaires.' : 'Vos comptes sont vérifiés.'
+          : foyer
+            ? `${k > 1 ? `Vos ${n(k)} comptes sont comptés` : 'Ce compte est compté'} comme les vôtres. Indiquez ${k > 1 ? 'ceux que vous partagez' : 's’il est partagé'}, ou ceux à ne pas suivre.`
+            : `${k > 1 ? `${n(k)} comptes sont arrivés` : 'Un compte est arrivé'}. Écartez ceux que vous ne voulez pas suivre.`,
+        action: k ? { label: foyer ? 'Préciser' : 'Vérifier', ouvrir: 'a-qui' } : undefined,
       });
   }
 

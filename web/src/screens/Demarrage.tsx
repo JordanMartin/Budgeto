@@ -387,7 +387,7 @@ function EtapeArrivee({ arrivee: a, foyer, moi, onFini }: { arrivee: Arrivee; fo
             ))}
           </ul>
           <p className="caption" style={{ margin: '10px 0 0' }}>
-            {foyer ? `Tous les comptes sont à ${moi.personne} pour l’instant. Si l’un est partagé, vous le direz en un clic depuis l’accueil. ` : ''}
+            {foyer ? `Tous les comptes sont à ${moi.personne} pour l’instant. Si l’un est partagé, ou si vous ne voulez pas le suivre, vous le direz en un clic depuis l’accueil. ` : 'Un compte que vous ne voulez pas suivre s’écarte en un clic depuis l’accueil. '}
             {a.conf.restants ? `${a.conf.restants > 1 ? `${a.conf.restants} cartes restent` : 'Une carte reste'} à rattacher à son compte : l’accueil vous le rappellera. ` : ''}
             Les livrets n’arrivent généralement pas par la connexion bancaire : vous les ajouterez plus tard par fichier.
           </p>

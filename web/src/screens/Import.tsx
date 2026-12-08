@@ -478,6 +478,8 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
         </Panel>
       ) : null}
 
+      {gestion ? <ComptesExclus /> : null}
+
       <Panel icon="history" title="Historique des imports" flush>
         {history.data?.length ? (
           <div className="bd-table-wrap">
@@ -1338,4 +1340,27 @@ function ConfigureDialog({
 function titleCase(s: string) {
   const l = s.toLowerCase();
   return l.charAt(0).toUpperCase() + l.slice(1).replace(/\b(a|b)\b/g, (m) => m.toUpperCase());
+}
+
+/** Comptes et cartes que l'espace ne suit pas (« ne pas suivre ») : aucune source ne les importe. */
+function ComptesExclus() {
+  const { data, reload } = useApi<{ numero: string; nom: string; carte?: boolean }[]>('/api/comptes-exclus');
+  if (!data?.length) return null;
+  const fin = (x: string) => `… ${x.replace(/\s/g, '').slice(-4)}`;
+  return (
+    <Panel icon="eye" title="Comptes non suivis" subtitle="Aucun import ne les reprend. Suivi de nouveau, un compte revient au prochain import, avec son historique.">
+      <div className="stack" style={{ gap: 6 }}>
+        {data.map((c) => (
+          <div key={c.numero} className="source-compte">
+            <span className="source-compte-text">
+              {c.carte ? 'Carte ' : ''}{c.nom} <span className="raw caption">{fin(c.numero)}</span>
+            </span>
+            <Button size="sm" variant="quiet" onClick={async () => (await api(`/api/comptes-exclus?numero=${encodeURIComponent(c.numero)}`, { method: 'DELETE' }), reload())}>
+              Suivre de nouveau
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
 }
