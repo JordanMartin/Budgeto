@@ -10,11 +10,11 @@ import { RecoveryCodes } from './RecoveryCodes';
  */
 export function Login({ setup, setupCode, onDone, invitation, onCancel }: { setup: boolean; setupCode?: boolean; onDone: () => void; invitation?: string; onCancel?: () => void }) {
   const [installCode, setInstallCode] = useState('');
-  const [invite, setInvite] = useState<{ personne: string; expires_at: string } | null>(null);
+  const [invite, setInvite] = useState<{ personne: string; espace?: string; consultation?: boolean; expires_at: string } | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
   useEffect(() => {
     if (!invitation) return;
-    api<{ personne: string; expires_at: string }>(`/api/auth/invitation/${encodeURIComponent(invitation)}`)
+    api<{ personne: string; espace?: string; consultation?: boolean; expires_at: string }>(`/api/auth/invitation/${encodeURIComponent(invitation)}`)
       .then(setInvite)
       .catch((e) => setInviteError((e as Error).message));
   }, [invitation]);
@@ -83,10 +83,11 @@ export function Login({ setup, setupCode, onDone, invitation, onCancel }: { setu
               </div>
             </Panel>
           ) : invite ? (
-            <Panel title={`Bienvenue, ${invite.personne}`} subtitle="Vous êtes invité à rejoindre le foyer sur Budgeto.">
+            <Panel title={`Bienvenue, ${invite.personne}`} subtitle={`Vous êtes invité à rejoindre l’espace « ${invite.espace ?? 'Budgeto'} »${invite.consultation ? ', en consultation' : ''}.`}>
               <div className="stack">
                 <p className="muted" style={{ margin: 0 }}>
-                  Créez votre passkey : elle vous connecte avec votre propre accès. Vous verrez vos opérations en vue « {invite.personne} », et celles du foyer en vue « Foyer ». Des codes de récupération s’afficheront juste après.
+                  Créez votre passkey : elle vous connecte avec votre propre accès.{' '}
+                  {invite.consultation ? 'Vous verrez les comptes partagés avec vous et leur budget, sans pouvoir les modifier.' : `Vous verrez vos opérations en vue « ${invite.personne} », et celles partagées en vue « Foyer ».`} Des codes de récupération s’afficheront juste après.
                 </p>
                 {error ? <Alert tone="danger" title="Passkey non créée">{error}</Alert> : null}
                 <Button variant="primary" onClick={register} disabled={busy}>Créer ma passkey</Button>

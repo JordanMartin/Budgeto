@@ -216,6 +216,12 @@ export function App() {
         top={
           <div className="nav-top">
             {moi ? <EspaceMenu moi={moi} /> : null}
+            {moi?.consultation ? (
+              <div className="nav-consultation caption" role="note">
+                <Icon name="eye" />
+                <span>Consultation : vous voyez ce qui est partagé avec vous, sans rien modifier.</span>
+              </div>
+            ) : null}
             {multi && moi ? (
               moi.personne_id != null ? (
                 <div className="nav-vue">
@@ -240,13 +246,13 @@ export function App() {
               <span>Rechercher</span>
               <kbd>{MAC ? '⌘ K' : 'Ctrl K'}</kbd>
             </button>
-            <button type="button" className="nav-import" aria-current={route.screen === 'import' ? 'page' : undefined} onClick={() => navigate('import')}>
+            {moi?.consultation ? null : <button type="button" className="nav-import" aria-current={route.screen === 'import' ? 'page' : undefined} onClick={() => navigate('import')}>
               <Icon name="upload" />
               <span className="nav-import-text">
                 Importer des relevés
                 <span className="caption">{lastImportLabel(meta?.dernierImport)}</span>
               </span>
-            </button>
+            </button>}
           </div>
         }
         footer={

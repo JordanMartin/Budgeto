@@ -514,10 +514,10 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (e instanceof ImportError) return reply.code(409).send({ error: e.message });
     throw e;
   };
-  app.get('/api/qonto', async () => {
+  app.get('/api/qonto', async (req) => {
     const c = qontoCredentials(db);
     const derniere = db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE format = 'qonto-api' AND statut = 'imported'").pluck().get() as string | null;
-    return { connecte: !!c, source: c?.source ?? null, login: c?.login ?? null, derniereSynchro: derniere ?? null, ignores: qontoIgnores(db) };
+    return { connecte: !!c, source: c?.source ?? null, login: estGestion(req) ? (c?.login ?? null) : null, derniereSynchro: derniere ?? null, ignores: qontoIgnores(db) };
   });
   // Comptes Qonto laissés de côté par la synchronisation (compte supprimé de Budgeto, compte sans intérêt).
   app.post<{ Body: { iban?: string } }>('/api/qonto/ignores', async (req, reply) => {

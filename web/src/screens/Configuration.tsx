@@ -151,8 +151,8 @@ function EspaceCard({ moi, onChange }: { moi: Moi; onChange: () => void }) {
 interface Membre {
   id: number;
   nom: string;
-  utilisateur: { id: number; gestion: number; passkeys: number; derniere_connexion: string | null } | null;
-  invitation: { id: number; expires_at: string } | null;
+  utilisateur: { id: number; gestion: number; consultation: number; passkeys: number; derniere_connexion: string | null } | null;
+  invitation: { id: number; expires_at: string; consultation: number } | null;
 }
 
 /** Durée restante d'une invitation (« 47 h », « 20 min »). */
@@ -163,22 +163,38 @@ function restant(utc: string) {
   return h >= 1 ? `${h} h` : `${Math.max(1, Math.round(ms / 60000))} min`;
 }
 
+type RoleInvite = 'consultation' | 'membre';
+const ROLES_INVITE: { value: RoleInvite; label: string; aide: string }[] = [
+  { value: 'consultation', label: 'Consultation', aide: 'Voit les comptes partagés avec lui et leur budget, sans rien pouvoir modifier.' },
+  { value: 'membre', label: 'Membre', aide: 'Voit les comptes partagés et modifie ce qu’il voit (catégories, budget, imports de ses comptes).' },
+];
+const ROLES = [
+  { value: 'consultation', label: 'Consultation' },
+  { value: 'membre', label: 'Membre' },
+  { value: 'gestion', label: 'Gère l’espace' },
+];
+const roleDe = (u: { gestion: number; consultation: number }) => (u.gestion ? 'gestion' : u.consultation ? 'consultation' : 'membre');
+
 function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; personnes: Personne[]; organisation: 'commun' | 'separe'; onChange: () => void }) {
   const membres = useApi<{ moi: number; gestion: number; membres: Membre[] }>(`/api/foyer/membres?n=${personnes.length}`);
   const [lien, setLien] = useState<{ nom: string; lien: string; expires_at: string } | null>(null);
   const [copie, setCopie] = useState(false);
   const [retirer, setRetirer] = useState<Membre | null>(null);
   const [choix, setChoix] = useState('');
+  // Invitation en préparation : la personne et le rôle qu'elle aura.
+  const [aInviter, setAInviter] = useState<{ membre: Membre; role: RoleInvite } | null>(null);
   const { error, run } = useSave(() => (membres.reload(), onChange()));
   const gestion = !!membres.data?.gestion;
   const nbGestion = membres.data?.membres.filter((m) => m.utilisateur?.gestion).length ?? 0;
 
-  const inviter = (m: Membre) =>
+  const inviter = (m: Membre, role: RoleInvite) =>
     run(async () => {
-      const r = await api<{ lien: string; expires_at: string }>('/api/foyer/invitations', { body: { personne_id: m.id } });
+      const r = await api<{ lien: string; expires_at: string }>('/api/foyer/invitations', { body: { personne_id: m.id, role } });
       setCopie(false);
+      setAInviter(null);
       setLien({ nom: m.nom, ...r });
     });
+  const changerRole = (u: NonNullable<Membre['utilisateur']>, role: string) => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { role } }));
   const copier = async () => {
     try {
       await navigator.clipboard.writeText(lien!.lien);
@@ -226,20 +242,32 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
                     {u.derniere_connexion ? ` · connecté le ${formatDate(u.derniere_connexion.slice(0, 10))}` : ''}
                   </span>
                 ) : m.invitation ? (
-                  <span className="caption">Invitation envoyée, valable encore {restant(m.invitation.expires_at)}</span>
+                  <span className="caption">
+                    Invitation {m.invitation.consultation ? 'en consultation ' : ''}envoyée, valable encore {restant(m.invitation.expires_at)}
+                  </span>
                 ) : (
                   <span className="caption">Pas de connexion</span>
                 )}
               </div>
               <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                {u?.gestion ? <Badge tone="brand">Gère le foyer</Badge> : u ? <Badge tone="credit">Connecté</Badge> : m.invitation ? <Badge tone="warning">Invité</Badge> : null}
                 {gestion && u && !vous ? (
                   <>
-                    <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { gestion: !u.gestion } }))}>
-                      {u.gestion ? 'Retirer la gestion' : 'Donner la gestion'}
-                    </Button>
+                    <select
+                      className="bd-input membre-role"
+                      aria-label={`Rôle de ${m.nom}`}
+                      value={roleDe(u)}
+                      onChange={(e) => changerRole(u, e.target.value)}
+                    >
+                      {ROLES.map((r) => (
+                        <option key={r.value} value={r.value}>{r.label}</option>
+                      ))}
+                    </select>
                     <Button size="sm" variant="quiet" onClick={() => setRetirer(m)}>Retirer l’accès</Button>
                   </>
+                ) : u ? (
+                  <Badge tone={u.gestion ? 'brand' : u.consultation ? 'neutral' : 'credit'}>{ROLES.find((r) => r.value === roleDe(u))!.label}</Badge>
+                ) : m.invitation ? (
+                  <Badge tone="warning">Invité</Badge>
                 ) : null}
                 {gestion && vous && u?.gestion && nbGestion > 1 ? (
                   <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { gestion: false } }))}>
@@ -251,7 +279,7 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
                     {m.invitation ? (
                       <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/invitations/${m.invitation!.id}`, { method: 'DELETE' }))}>Annuler</Button>
                     ) : null}
-                    <Button size="sm" icon="send" onClick={() => inviter(m)}>{m.invitation ? 'Nouveau lien' : 'Inviter'}</Button>
+                    <Button size="sm" icon="send" onClick={() => setAInviter({ membre: m, role: 'consultation' })}>{m.invitation ? 'Nouveau lien' : 'Inviter'}</Button>
                   </>
                 ) : null}
               </div>
@@ -286,12 +314,33 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
         ) : null}
         {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
       </div>
+      {aInviter ? (
+        <Modal title={`Inviter ${aInviter.membre.nom}`} subtitle="Un lien à usage unique, à lui envoyer. Ce rôle se change ensuite à tout moment." onClose={() => setAInviter(null)}>
+          <div className="stack">
+            <div className="stack" role="radiogroup" aria-label="Rôle">
+              {ROLES_INVITE.map((r) => (
+                <label key={r.value} className="role-choix">
+                  <input type="radio" name="role" checked={aInviter.role === r.value} onChange={() => setAInviter({ ...aInviter, role: r.value })} />
+                  <span>
+                    <b>{r.label}</b>
+                    <span className="caption">{r.aide}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="row row-end">
+              <Button variant="quiet" onClick={() => setAInviter(null)}>Annuler</Button>
+              <Button variant="primary" icon="send" onClick={() => inviter(aInviter.membre, aInviter.role)}>Créer le lien</Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
       {lien ? (
         <Modal title={`Inviter ${lien.nom}`} subtitle={`Lien à usage unique, valable ${restant(lien.expires_at)}. Envoyez-le à ${lien.nom} par le moyen de votre choix.`} onClose={() => setLien(null)}>
           <div className="stack">
             <Field label="Lien d’invitation" value={lien.lien} readOnly onFocus={(e) => e.target.select()} />
             <p className="caption" style={{ margin: 0 }}>
-              En l’ouvrant, {lien.nom} crée sa passkey et arrive dans le foyer. Un nouveau lien remplace celui-ci.
+              En l’ouvrant, {lien.nom} crée sa passkey, ou se connecte avec la sienne s’il utilise déjà Budgeto, et rejoint cet espace. Un nouveau lien remplace celui-ci.
             </p>
             <div className="row row-end">
               <Button variant="quiet" onClick={() => setLien(null)}>Fermer</Button>
@@ -301,7 +350,7 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
         </Modal>
       ) : null}
       {retirer ? (
-        <Modal title={`Retirer l’accès de ${retirer.nom} ?`} subtitle="Ses passkeys et ses sessions sont supprimées. La personne, ses comptes et ses opérations restent dans le foyer." onClose={() => setRetirer(null)}>
+        <Modal title={`Retirer l’accès de ${retirer.nom} ?`} subtitle="Il ne voit plus cet espace ; sa connexion et ses autres espaces restent. La personne, ses comptes et ses opérations restent ici." onClose={() => setRetirer(null)}>
           <div className="row row-end">
             <Button variant="quiet" onClick={() => setRetirer(null)}>Annuler</Button>
             <Button variant="danger" onClick={() => run(async () => (await api(`/api/foyer/membres/${retirer.utilisateur!.id}`, { method: 'DELETE' }), setRetirer(null)))}>
