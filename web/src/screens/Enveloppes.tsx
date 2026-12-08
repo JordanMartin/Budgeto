@@ -188,10 +188,10 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
                         Moyenne des 3 mois précédents : {formatCents(l.moyenne3)} · depuis {formatMonth(l.depuis)}
                       </span>
                       <span className="row">
-                        <Button size="sm" variant="quiet" onClick={() => setEdit({ categoryId: String(l.categoryId), montant: euros(l.budget) })}>
+                        <Button data-ecriture size="sm" variant="quiet" onClick={() => setEdit({ categoryId: String(l.categoryId), montant: euros(l.budget) })}>
                           Modifier
                         </Button>
-                        <Button size="sm" variant="quiet" onClick={() => save(l.categoryId, 0)} aria-label={`Arrêter l’enveloppe ${l.nom}`}>
+                        <Button data-ecriture size="sm" variant="quiet" onClick={() => save(l.categoryId, 0)} aria-label={`Arrêter l’enveloppe ${l.nom}`}>
                           Arrêter
                         </Button>
                       </span>
@@ -203,7 +203,7 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
           ) : (
             <div className="empty">
               <p>Aucune enveloppe pour {formatMonth(mois)}.</p>
-              <Button variant="primary" icon="plus" onClick={() => setEdit({ categoryId: '', montant: '' })}>
+              <Button data-ecriture variant="primary" icon="plus" onClick={() => setEdit({ categoryId: '', montant: '' })}>
                 Ajouter une enveloppe
               </Button>
             </div>
@@ -241,11 +241,11 @@ export const EnveloppesSection = forwardRef<EnveloppesHandle, { mois: string; da
                       <td className="bd-num">{formatCents(h.depense)}</td>
                       <td className="bd-num">
                         {h.categoryId != null ? (
-                          <Button size="sm" onClick={() => setEdit({ categoryId: String(h.categoryId), montant: euros(roundUp(h.depense)) })}>
+                          <Button data-ecriture size="sm" onClick={() => setEdit({ categoryId: String(h.categoryId), montant: euros(roundUp(h.depense)) })}>
                             Poser une enveloppe
                           </Button>
                         ) : (
-                          <Button size="sm" variant="quiet" onClick={() => navigate('categories', { voir: 'revue' })}>
+                          <Button data-ecriture size="sm" variant="quiet" onClick={() => navigate('categories', { voir: 'revue' })}>
                             Catégoriser
                           </Button>
                         )}

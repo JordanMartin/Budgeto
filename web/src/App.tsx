@@ -6,6 +6,7 @@ import { api, setUnauthorizedHandler, type Meta, type Moi } from './api';
 import { AppNav, Button, Icon, Segmented, type AppNavItem } from './ds';
 import { currentTheme, toggleTheme } from './theme';
 import { Login } from './screens/Login';
+import { LectureSeule } from './lecture';
 import { EspaceMenu, RejoindreEspace, SansEspace } from './screens/Espaces';
 import { Transactions } from './screens/Transactions';
 import { Accueil } from './screens/Accueil';
@@ -164,6 +165,11 @@ export function App() {
     setRoute((r) => ({ ...readRoute(), n: r.n + 1 }));
   };
 
+  // Consultation : la classe est posée sur <body>, pour couvrir aussi les menus et fenêtres affichés hors de l'application.
+  useEffect(() => {
+    document.body.classList.toggle('lecture-seule', !!moi?.consultation);
+  }, [moi?.consultation]);
+
   setIconRegistry(meta);
   if (auth === 'loading') return null;
   const finInvitation = () => {
@@ -225,8 +231,9 @@ export function App() {
     { id: 'comptes', label: 'Comptes', icon: 'wallet', section: 'Patrimoine' },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined, section: 'Gérer' },
     // Les catégories se règlent depuis Configuration (carte de synthèse).
-    { id: 'configuration', label: 'Configuration', icon: 'settings', count: meta?.aValider || undefined, subs: [
-      ...(meta?.aValider ? [{ label: `À valider (${meta.aValider.toLocaleString('fr-FR')})`, href: '#/categories?voir=revue' }] : []),
+    // En consultation, la revue des catégories (à valider) appartient à qui gère l'espace.
+    { id: 'configuration', label: 'Configuration', icon: 'settings', count: (!moi?.consultation && meta?.aValider) || undefined, subs: [
+      ...(meta?.aValider && !moi?.consultation ? [{ label: `À valider (${meta.aValider.toLocaleString('fr-FR')})`, href: '#/categories?voir=revue' }] : []),
       { label: 'Foyer', href: '#/configuration?voir=foyer' },
       { label: 'Membres', href: '#/configuration?voir=membres' },
       { label: 'Catégories', href: '#/categories' },
@@ -237,6 +244,7 @@ export function App() {
 
   const props = { meta, refreshMeta, params: route.params, moi, refreshMoi, setVue };
   return (
+    <LectureSeule.Provider value={!!moi?.consultation}>
     <div className="app">
       <AppNav
         items={items}
@@ -309,6 +317,7 @@ export function App() {
       {route.screen === 'categories' && <Categories key={route.n} {...props} />}
       </>}
     </div>
+    </LectureSeule.Provider>
   );
 }
 

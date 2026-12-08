@@ -109,8 +109,8 @@ export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCour
             <Amount cents={compte.total} variant="balance" size="lg" />
           </div>
           <div className="row">
-            <Button size="sm" onClick={onCours} disabled={nb === 0}>Mettre à jour les cours</Button>
-            <Button size="sm" variant="primary" icon="plus" onClick={onAdd}>Ajouter une ligne</Button>
+            <Button data-ecriture size="sm" onClick={onCours} disabled={nb === 0}>Mettre à jour les cours</Button>
+            <Button data-ecriture size="sm" variant="primary" icon="plus" onClick={onAdd}>Ajouter une ligne</Button>
           </div>
         </div>
         <div className="bd-table-wrap">
@@ -151,7 +151,7 @@ export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCour
                     <Amount cents={l.valeur} variant="balance" />
                   </td>
                   <td className="bd-num">
-                    <Button size="sm" variant="quiet" onClick={() => onEdit(l)}>
+                    <Button data-ecriture size="sm" variant="quiet" onClick={() => onEdit(l)}>
                       Modifier
                     </Button>
                   </td>
@@ -168,7 +168,7 @@ export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCour
                   <Amount cents={compte.liquidites} variant="balance" />
                 </td>
                 <td className="bd-num">
-                  <Button size="sm" variant="quiet" onClick={onCash}>
+                  <Button data-ecriture size="sm" variant="quiet" onClick={onCash}>
                     Modifier
                   </Button>
                 </td>
@@ -178,7 +178,7 @@ export function PositionsDialog({ compte, onClose, onAdd, onEdit, onCash, onCour
         </div>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <span className="caption">Le compte repasse alors en suivi par relevé ; les actifs et leurs cours sont gardés.</span>
-          <Button size="sm" variant="quiet" icon="undo" onClick={onStop}>
+          <Button data-ecriture size="sm" variant="quiet" icon="undo" onClick={onStop}>
             Arrêter le suivi par positions
           </Button>
         </div>
@@ -262,7 +262,7 @@ export function LigneDialog({
         ) : edit ? (
           <p className="caption">
             {details(edit.instrument)}{' '}
-            <button type="button" className="link-btn" onClick={() => setEditTitre(true)}>
+            <button data-ecriture type="button" className="link-btn" onClick={() => setEditTitre(true)}>
               Modifier l’actif
             </button>
           </p>
@@ -450,8 +450,8 @@ export function ActifsDialog({ instruments, onClose, onAdd, onEdit, onCours }: {
             <Amount cents={total} variant="balance" size="lg" />
           </div>
           <div className="row">
-            <Button size="sm" onClick={onCours} disabled={held.length === 0}>Mettre à jour les cours</Button>
-            <Button size="sm" variant="primary" icon="plus" onClick={onAdd}>Ajouter un actif</Button>
+            <Button data-ecriture size="sm" onClick={onCours} disabled={held.length === 0}>Mettre à jour les cours</Button>
+            <Button data-ecriture size="sm" variant="primary" icon="plus" onClick={onAdd}>Ajouter un actif</Button>
           </div>
         </div>
         {sorted.length ? (
@@ -493,7 +493,7 @@ export function ActifsDialog({ instruments, onClose, onAdd, onEdit, onCours }: {
                       <Amount cents={i.valeur} variant="balance" />
                     </td>
                     <td className="bd-num">
-                      <Button size="sm" variant="quiet" onClick={(e) => (e.stopPropagation(), onEdit(i))}>
+                      <Button data-ecriture size="sm" variant="quiet" onClick={(e) => (e.stopPropagation(), onEdit(i))}>
                         Modifier
                       </Button>
                     </td>

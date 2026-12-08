@@ -370,7 +370,7 @@ export const ChargesSection = forwardRef<
           foldable={dues.length > 0}
           actions={
             detectes.length ? (
-              <Button size="sm" variant="quiet" icon="sparkles" onClick={() => setDetOpen(true)} aria-label={`${T.detectes} : ${detectes.length}`}>
+              <Button data-ecriture size="sm" variant="quiet" icon="sparkles" onClick={() => setDetOpen(true)} aria-label={`${T.detectes} : ${detectes.length}`}>
                 {T.detectes} <Badge tone="neutral">{detectes.length}</Badge>
               </Button>
             ) : null
@@ -496,8 +496,8 @@ export const ChargesSection = forwardRef<
               {charges.length ? null : <p className="caption">{T.videAide}</p>}
               {charges.length ? null : (
                 <div className="row empty-actions">
-                  <Button size="sm" icon="plus" onClick={add}>{T.declarer}</Button>
-                  {detectes.length ? <Button size="sm" variant="quiet" icon="sparkles" onClick={() => setDetOpen(true)}>{`Voir ${T.detectes.toLowerCase()} (${detectes.length})`}</Button> : null}
+                  <Button data-ecriture size="sm" icon="plus" onClick={add}>{T.declarer}</Button>
+                  {detectes.length ? <Button data-ecriture size="sm" variant="quiet" icon="sparkles" onClick={() => setDetOpen(true)}>{`Voir ${T.detectes.toLowerCase()} (${detectes.length})`}</Button> : null}
                 </div>
               )}
             </div>
@@ -1009,12 +1009,12 @@ function ChargeForm({
             confirmDelete ? (
               <>
                 <span className="caption">Ses opérations ne seront plus rattachées.</span>
-                <Button variant="danger" onClick={remove}>
+                <Button data-ecriture variant="danger" onClick={remove}>
                   Supprimer définitivement
                 </Button>
               </>
             ) : (
-              <Button variant="quiet" onClick={() => setConfirmDelete(true)}>
+              <Button data-ecriture variant="quiet" onClick={() => setConfirmDelete(true)}>
                 {revenu ? 'Supprimer le revenu' : 'Supprimer la charge'}
               </Button>
             )
@@ -1023,7 +1023,7 @@ function ChargeForm({
           <Button variant="quiet" onClick={onClose}>
             Annuler
           </Button>
-          <Button variant="primary" onClick={save} disabled={busy}>
+          <Button data-ecriture variant="primary" onClick={save} disabled={busy}>
             {isNew ? (revenu ? 'Suivre ce revenu' : 'Suivre cette charge') : revenu ? 'Enregistrer le revenu' : 'Enregistrer la charge'}
           </Button>
         </div>

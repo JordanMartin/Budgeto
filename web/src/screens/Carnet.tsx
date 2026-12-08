@@ -91,7 +91,7 @@ export function CarnetPanel({ meta, marchands, onChanged }: { meta: Meta | null;
         <Button size="sm" variant="quiet" icon="list" onClick={() => setAnnuaire(true)}>
           Consulter l’annuaire
         </Button>
-        <Button size="sm" icon="plus" onClick={() => setEdition('nouveau')}>
+        <Button data-ecriture size="sm" icon="plus" onClick={() => setEdition('nouveau')}>
           Ajouter un marchand
         </Button>
       </div>
@@ -147,7 +147,7 @@ export function CarnetPanel({ meta, marchands, onChanged }: { meta: Meta | null;
                     </td>
                     <td className="bd-num">{m.operations ? <Amount cents={m.total} /> : null}</td>
                     <td className="bd-num">
-                      <Button size="sm" variant="quiet" onClick={() => setEdition(m)}>
+                      <Button data-ecriture size="sm" variant="quiet" onClick={() => setEdition(m)}>
                         Modifier
                       </Button>
                     </td>
