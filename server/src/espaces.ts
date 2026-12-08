@@ -5,6 +5,8 @@ import { ajouterMembre, ouvrirEspace } from './auth.js';
 import { installerCategoriesParDefaut } from './domain/categories-defaut.js';
 import { categorize, convertirRegles } from './domain/marchands.js';
 import { reconcile } from './domain/reconcile.js';
+import { TABLES_ESPACE } from './schema-espaces.js';
+import { REGLAGES_SECRETS } from './secrets.js';
 
 /**
  * Espaces : chacun a ses comptes, ses opérations et toute leur organisation. Un utilisateur peut être membre de
@@ -97,6 +99,21 @@ export function registerEspacesRoutes(app: FastifyInstance, db: DB) {
   });
 
   /** Renomme l'espace ouvert. */
+  /**
+   * Export de l'espace ouvert (gestion) : toutes ses tables en JSON, sans les secrets bancaires. Les comptes privés
+   * d'autres membres en font partie : c'est la sauvegarde de l'espace, réservée à qui le gère.
+   */
+  app.get('/api/espaces/courant/export', { preHandler: requireGestion }, async (req, reply) => {
+    const espace = db.prepare('SELECT id, nom, created_at FROM espace WHERE id = ?').get(req.utilisateur!.espace_id) as { id: number; nom: string };
+    const tables: Record<string, unknown[]> = {};
+    // Lecture de toutes les lignes de l'espace, quelle que soit leur visibilité pour la personne qui exporte.
+    for (const t of TABLES_ESPACE) tables[t] = db.prepare(`SELECT * FROM main."${t}" WHERE espace_id = ? ORDER BY rowid`).all(espace.id);
+    tables.setting = (tables.setting as { key: string }[]).filter((s) => !(REGLAGES_SECRETS as readonly string[]).includes(s.key));
+    const nomFichier = `budgeto-${espace.nom.normalize('NFD').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'espace'}-${new Date().toISOString().slice(0, 10)}.json`;
+    reply.header('content-disposition', `attachment; filename="${nomFichier}"`);
+    return { format: 'budgeto-espace', version: 1, exporte_le: new Date().toISOString(), espace, tables };
+  });
+
   app.patch<{ Body: { nom?: string } }>('/api/espaces/courant', { preHandler: requireGestion }, async (req, reply) => {
     const nom = nomValide(req.body?.nom);
     if (!nom) return reply.code(400).send({ error: `Donnez un nom à l’espace (${NOM_MAX} caractères au plus).` });

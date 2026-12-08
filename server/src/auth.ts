@@ -1,3 +1,4 @@
+import { creerEspace } from './espaces.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -36,6 +37,8 @@ export interface Utilisateur {
   /** Ce qui suit vaut pour l'espace ouvert. */
   personne_id: number | null;
   gestion: number;
+  /** 1 : administrateur de l'instance (liens d'inscription, liste et suppression des espaces). */
+  admin: number;
   /** 1 : rôle « consultation » (lecture seule dans l'espace ouvert). */
   consultation: number;
   vue: 'moi' | 'foyer';
@@ -82,10 +85,10 @@ export function currentUser(db: DB, req: FastifyRequest): Utilisateur | null {
   if (!sid) return null;
   const s = db
     .prepare(
-      `SELECT s.id AS sid, s.espace_id AS session_espace, u.id, u.espace_id AS dernier_espace FROM session s JOIN utilisateur u ON u.id = s.utilisateur_id
+      `SELECT s.id AS sid, s.espace_id AS session_espace, u.id, u.admin, u.espace_id AS dernier_espace FROM session s JOIN utilisateur u ON u.id = s.utilisateur_id
        WHERE s.id = ? AND s.expires_at > datetime('now')`,
     )
-    .get(sha256(sid)) as { sid: string; session_espace: number | null; id: number; dernier_espace: number | null } | undefined;
+    .get(sha256(sid)) as { sid: string; session_espace: number | null; id: number; admin: number; dernier_espace: number | null } | undefined;
   if (!s) return null;
   // Espace de la session, sinon le dernier utilisé, sinon le premier dont il est membre.
   const candidats = [s.session_espace, s.dernier_espace].filter((e): e is number => e != null);
@@ -93,7 +96,7 @@ export function currentUser(db: DB, req: FastifyRequest): Utilisateur | null {
   espaceId ??= (db.prepare('SELECT espace_id FROM membre WHERE utilisateur_id = ? ORDER BY created_at, espace_id LIMIT 1').pluck().get(s.id) as number | undefined) ?? null;
   if (espaceId !== s.session_espace) db.prepare('UPDATE session SET espace_id = ? WHERE id = ?').run(espaceId, s.sid);
   const m = espaceId == null ? undefined : appartenance(db, espaceId, s.id);
-  return { id: s.id, espace_id: espaceId, personne_id: m?.personne_id ?? null, gestion: m?.gestion ?? 0, consultation: m?.consultation ?? 0, vue: m?.vue ?? 'foyer' };
+  return { id: s.id, admin: s.admin, espace_id: espaceId, personne_id: m?.personne_id ?? null, gestion: m?.gestion ?? 0, consultation: m?.consultation ?? 0, vue: m?.vue ?? 'foyer' };
 }
 
 export function isAuthenticated(db: DB, req: FastifyRequest): boolean {
@@ -136,7 +139,10 @@ function createUtilisateur(db: DB, entree: { premier: true } | { espaceId: numbe
     // Foyer d'une seule personne : le premier utilisateur la représente d'office.
     personneId = (db.prepare('SELECT MIN(id) FROM main.personne WHERE espace_id = ? HAVING COUNT(*) = 1').pluck().get(espaceId) as number | undefined) ?? null;
   } else ({ espaceId, personneId } = entree);
-  const id = Number(db.prepare('INSERT INTO utilisateur (nom, espace_id) VALUES (?, ?)').run(nomPersonne(db, personneId), espaceId).lastInsertRowid);
+  // Le tout premier utilisateur administre l'instance.
+  const id = Number(
+    db.prepare('INSERT INTO utilisateur (nom, espace_id, admin) VALUES (?, ?, ?)').run(nomPersonne(db, personneId), espaceId, 'premier' in entree ? 1 : 0).lastInsertRowid,
+  );
   ajouterMembre(db, espaceId, id, personneId, 'premier' in entree);
   return id;
 }
@@ -181,6 +187,34 @@ export function createInvitation(db: DB, personneId: number, parId: number, cons
   const expires_at = db.prepare('SELECT expires_at FROM invitation WHERE token_hash = ?').pluck().get(sha256(token)) as string;
   return { token, expires_at };
 }
+
+const INSCRIPTION_JOURS = 7;
+const NOM_MAX = 60;
+
+/** Lien d'inscription valide (non utilisé, non expiré), ou null. */
+export function findInscription(db: DB, token: unknown): { id: number } | null {
+  if (typeof token !== 'string' || !token || token === 'libre') return null;
+  return (
+    (db.prepare("SELECT id FROM inscription WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')").get(sha256(token)) as { id: number } | undefined) ?? null
+  );
+}
+
+/** Crée un lien d'inscription : renvoie le jeton (montré une seule fois). */
+export function createInscription(db: DB, parId: number, note: string | null): { token: string; expires_at: string; id: number } {
+  const token = randomBytes(24).toString('base64url');
+  const id = Number(
+    db
+      .prepare(`INSERT INTO inscription (token_hash, note, cree_par, expires_at) VALUES (?, ?, ?, datetime('now', '+${INSCRIPTION_JOURS} days'))`)
+      .run(sha256(token), note, parId).lastInsertRowid,
+  );
+  const expires_at = db.prepare('SELECT expires_at FROM inscription WHERE id = ?').pluck().get(id) as string;
+  return { token, expires_at, id };
+}
+
+const texte = (v: unknown) => {
+  const t = typeof v === 'string' ? v.trim() : '';
+  return t && t.length <= NOM_MAX ? t : null;
+};
 
 function startSession(db: DB, reply: FastifyReply, config: Config, utilisateurId: number, espaceId: number | null = null) {
   const sid = randomBytes(32).toString('base64url');
@@ -235,20 +269,35 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     authenticated: isAuthenticated(db, req),
     setupRequired: !hasCredentials(db),
     setupCodeRequired: !hasCredentials(db) && !!config.setupToken,
+    inscriptionLibre: config.inscriptionLibre && hasCredentials(db),
   }));
+
+  /** Lien d'inscription : encore valable ? (page d'inscription) */
+  app.get<{ Params: { token: string } }>('/api/auth/inscription/:token', async (req, reply) => {
+    if (bloque(req, reply)) return;
+    if (findInscription(db, req.params.token)) return { ok: true };
+    echec(req);
+    return reply.code(404).send({ error: 'Lien d’inscription invalide, expiré ou déjà utilisé.' });
+  });
 
   /**
    * Pour qui la passkey est créée : l'utilisateur connecté, l'invité (jeton d'invitation valide),
    * ou le tout premier utilisateur quand aucune passkey n'existe encore.
    */
-  const registrant = (req: FastifyRequest, invitation: unknown, setupCode: unknown) => {
+  const registrant = (req: FastifyRequest, invitation: unknown, setupCode: unknown, inscription?: unknown) => {
     const me = currentUser(db, req);
     if (me) return { kind: 'self' as const, me };
     const inv = findInvitation(db, invitation);
     if (inv) return { kind: 'invitation' as const, inv };
-    if (!hasCredentials(db) && codeInstallationOk(setupCode)) return { kind: 'first' as const };
+    if (!hasCredentials(db)) return codeInstallationOk(setupCode) ? { kind: 'first' as const } : null;
+    // Nouveau compte, avec son propre espace : sur lien de l'administrateur, ou librement si l'instance l'ouvre.
+    const ins = findInscription(db, inscription);
+    if (ins) return { kind: 'inscription' as const, ins };
+    if (inscription === 'libre' && config.inscriptionLibre) return { kind: 'inscription' as const, ins: null };
     return null;
   };
+  // Inscriptions libres : 5 par adresse et 50 au total par heure, contre la création de comptes en masse.
+  const inscriptions = new Limiteur(5, 50, 60 * 60_000);
   /** Refus de création de passkey : compte comme un échec, avec un message adapté au premier lancement. */
   const refusInscription = (req: FastifyRequest, reply: FastifyReply) => {
     echec(req);
@@ -280,16 +329,20 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     return { ok: true, espace_id: inv.espace_id };
   });
 
-  app.post<{ Body: { invitation?: string; setupCode?: string } | undefined }>('/api/auth/register/options', async (req, reply) => {
+  app.post<{ Body: { invitation?: string; setupCode?: string; inscription?: string; prenom?: string } | undefined }>('/api/auth/register/options', async (req, reply) => {
     if (bloque(req, reply)) return;
-    const who = registrant(req, req.body?.invitation, req.body?.setupCode);
+    const who = registrant(req, req.body?.invitation, req.body?.setupCode, req.body?.inscription);
     if (!who) return refusInscription(req, reply);
+    if (who.kind === 'inscription' && !who.ins && inscriptions.bloque(ipClient(req)))
+      return reply.code(429).send({ error: 'Trop d’inscriptions depuis cette adresse. Réessayez plus tard.' });
     const nom =
       who.kind === 'self'
         ? (db.prepare('SELECT nom FROM utilisateur WHERE id = ?').pluck().get(who.me.id) as string | null)
         : who.kind === 'invitation'
           ? who.inv.nom
-          : null;
+          : who.kind === 'inscription'
+            ? texte(req.body?.prenom)
+            : null;
     // Le premier utilisateur garde l'identifiant historique (passkeys créées avant le multi-utilisateur) ; un nouvel
     // utilisateur reçoit un identifiant aléatoire (il n'a pas encore de numéro).
     const key =
@@ -315,10 +368,14 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     return options;
   });
 
-  app.post<{ Body: { response: any; nom?: string; invitation?: string; setupCode?: string } }>('/api/auth/register/verify', async (req, reply) => {
+  app.post<{ Body: { response: any; nom?: string; invitation?: string; setupCode?: string; inscription?: string; prenom?: string; espace?: string } }>(
+    '/api/auth/register/verify',
+    async (req, reply) => {
     if (bloque(req, reply)) return;
-    const who = registrant(req, req.body.invitation, req.body.setupCode);
+    const who = registrant(req, req.body.invitation, req.body.setupCode, req.body.inscription);
     if (!who) return refusInscription(req, reply);
+    const prenom = texte(req.body.prenom);
+    if (who.kind === 'inscription' && !prenom) return reply.code(400).send({ error: 'Votre prénom est obligatoire (60 caractères au plus).' });
     const expectedChallenge = takeChallenge(req);
     if (!expectedChallenge) return reply.code(400).send({ error: 'Demande expirée, recommencez.' });
     let verification;
@@ -336,13 +393,19 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     if (!verification.verified || !verification.registrationInfo) return reply.code(400).send({ error: 'Passkey refusée.' });
     const { credential } = verification.registrationInfo;
     // Revérifié après l'attente WebAuthn : une invitation ne sert qu'une fois, la première passkey aussi.
-    const now = registrant(req, req.body.invitation, req.body.setupCode);
+    const now = registrant(req, req.body.invitation, req.body.setupCode, req.body.inscription);
     if (!now || now.kind !== who.kind) return reply.code(409).send({ error: 'Demande dépassée, recommencez.' });
+    let nouvelEspace: number | null = null;
     const utilisateurId = db.transaction(() => {
       let id: number;
       if (who.kind === 'self') id = who.me.id;
       else if (who.kind === 'first') id = createUtilisateur(db, { premier: true });
-      else {
+      else if (who.kind === 'inscription') {
+        id = Number(db.prepare('INSERT INTO utilisateur (nom) VALUES (?)').run(prenom).lastInsertRowid);
+        nouvelEspace = creerEspace(db, id, texte(req.body.espace) ?? `Espace de ${prenom}`, prenom);
+        db.prepare('UPDATE utilisateur SET espace_id = ? WHERE id = ?').run(nouvelEspace, id);
+        if (who.ins) db.prepare("UPDATE inscription SET used_at = datetime('now'), utilisateur_id = ? WHERE id = ?").run(id, who.ins.id);
+      } else {
         id = Number(db.prepare('INSERT INTO utilisateur (nom, espace_id) VALUES (?, ?)').run(who.inv.nom, who.inv.espace_id).lastInsertRowid);
         utiliserInvitation(db, who.inv, id);
       }
@@ -358,9 +421,11 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     })();
     const fresh = who.kind !== 'self';
     const recoveryCodes = fresh ? newRecoveryCodes(db, utilisateurId) : undefined;
-    if (fresh) startSession(db, reply, config, utilisateurId, who.kind === 'invitation' ? who.inv.espace_id : null);
+    if (who.kind === 'inscription' && !who.ins) inscriptions.echec(ipClient(req));
+    if (fresh) startSession(db, reply, config, utilisateurId, who.kind === 'invitation' ? who.inv.espace_id : nouvelEspace);
     return { ok: true, recoveryCodes };
-  });
+    },
+  );
 
   app.post('/api/auth/login/options', async (_req, reply) => {
     const options = await generateAuthenticationOptions({ rpID: config.rpId, userVerification: 'required' });
@@ -452,10 +517,10 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
  * Écritures permises en consultation : sa connexion (passkeys, codes, déconnexion), ses espaces (en créer un, passer
  * de l'un à l'autre, quitter celui-ci) et ses préférences dans l'espace (sa personne, sa vue).
  */
-const ECRITURES_CONSULTATION = [/^\/api\/auth\//, /^\/api\/espaces(\?|$)/, /^\/api\/espaces\/\d+\/ouvrir(\?|$)/, /^\/api\/espaces\/courant\/moi(\?|$)/, /^\/api\/moi(\?|$)/];
+const ECRITURES_CONSULTATION = [/^\/api\/auth\//, /^\/api\/admin\//, /^\/api\/espaces(\?|$)/, /^\/api\/espaces\/\d+\/ouvrir(\?|$)/, /^\/api\/espaces\/courant\/moi(\?|$)/, /^\/api\/moi(\?|$)/];
 
 /** Routes utilisables sans espace ouvert (utilisateur membre d'aucun espace) : les siennes et la création d'un espace. */
-const SANS_ESPACE = [/^\/api\/auth\//, /^\/api\/espaces(\/|$|\?)/, /^\/api\/moi(\?|$)/];
+const SANS_ESPACE = [/^\/api\/auth\//, /^\/api\/admin\//, /^\/api\/espaces(\/|$|\?)/, /^\/api\/moi(\?|$)/];
 
 /**
  * Exige une session ; l'utilisateur connecté est alors disponible dans `req.utilisateur`, et la requête travaille

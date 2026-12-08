@@ -273,7 +273,7 @@ describe('rôle consultation', () => {
     expect(moi).toMatchObject({ espace: { id: 1 }, consultation: 1, gestion: 0 });
     const avant = photoA(f.db);
     // Restent permis : sa connexion, ses espaces, ses préférences.
-    const permises = /^\/api\/(auth\/|espaces(\/:id\/ouvrir|\/courant\/moi)?$|moi$)/;
+    const permises = /^\/api\/(auth\/|admin\/|espaces(\/:id\/ouvrir|\/courant\/moi)?$|moi$)/;
     const ecritures = f.routes.filter((r) => r.method !== 'GET' && !permises.test(r.url));
     expect(ecritures.length).toBeGreaterThan(60);
     for (const r of ecritures) {

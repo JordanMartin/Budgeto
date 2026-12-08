@@ -76,7 +76,7 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
     // Comptes dont la personne est seule titulaire : le périmètre de la vue Moi (voir domain/perimetre.ts).
     const comptes = u.personne_id == null ? [] : comptesDe(db, u.personne_id).siens;
     const espace = u.espace_id == null ? null : (db.prepare('SELECT id, nom FROM espace WHERE id = ?').get(u.espace_id) as { id: number; nom: string });
-    return { id: u.id, espace, personne_id: u.personne_id, personne: nom, gestion: u.gestion, consultation: u.consultation, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes };
+    return { id: u.id, admin: u.admin, espace, personne_id: u.personne_id, personne: nom, gestion: u.gestion, consultation: u.consultation, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes };
   });
 
   app.patch<{ Body: { vue?: string; personne_id?: number } }>('/api/moi', async (req, reply) => {

@@ -64,6 +64,8 @@ type AuthState = 'loading' | 'setup' | 'login' | 'ok';
 
 /** Lien d'invitation : #/invitation/<jeton>. */
 const invitationToken = () => window.location.hash.match(/^#\/?invitation\/([\w-]+)/)?.[1] ?? null;
+/** Lien d'inscription de l'administrateur : #/inscription/<jeton>. */
+const inscriptionToken = () => window.location.hash.match(/^#\/?inscription\/([\w-]+)/)?.[1] ?? null;
 
 export function App() {
   const [auth, setAuth] = useState<AuthState>('loading');
@@ -74,6 +76,8 @@ export function App() {
   const [palette, setPalette] = useState(false);
   const [moi, setMoi] = useState<Moi | null>(null);
   const [invitation, setInvitation] = useState(invitationToken);
+  const [inscription, setInscription] = useState(inscriptionToken);
+  const [inscriptionLibre, setInscriptionLibre] = useState(false);
   // Lien d'invitation ouvert par quelqu'un qui a déjà une connexion : il se connecte, puis rejoint l'espace.
   const [dejaInscrit, setDejaInscrit] = useState(false);
 
@@ -99,8 +103,9 @@ export function App() {
   }, []);
 
   const checkAuth = useCallback(async () => {
-    const s = await api<{ authenticated: boolean; setupRequired: boolean; setupCodeRequired?: boolean }>('/api/auth/status');
+    const s = await api<{ authenticated: boolean; setupRequired: boolean; setupCodeRequired?: boolean; inscriptionLibre?: boolean }>('/api/auth/status');
     setSetupCode(!!s.setupCodeRequired);
+    setInscriptionLibre(!!s.inscriptionLibre);
     setAuth(s.authenticated ? 'ok' : s.setupRequired ? 'setup' : 'login');
   }, []);
 
@@ -143,6 +148,14 @@ export function App() {
     else setMoi(null);
   }, [auth, refreshMoi]);
 
+  // Lien d'inscription ouvert déjà connecté : il ne sert pas.
+  useEffect(() => {
+    if (auth === 'ok' && inscription) {
+      setInscription(null);
+      navigate('accueil');
+    }
+  }, [auth, inscription]);
+
   /** Bascule Moi / Foyer : mémorisée pour l'utilisateur, l'écran est rechargé avec la nouvelle vue. */
   const setVue = async (vue: 'moi' | 'foyer') => {
     if (!moi || moi.vue === vue) return;
@@ -171,7 +184,23 @@ export function App() {
         onCancel={() => setDejaInscrit(true)}
       />
     );
-  if (auth !== 'ok') return <Login setup={auth === 'setup'} setupCode={setupCode} onDone={() => setAuth('ok')} />;
+  if (inscription && auth === 'login')
+    return (
+      <Login
+        setup={false}
+        inscription={inscription}
+        onDone={() => {
+          setInscription(null);
+          navigate('accueil');
+          setAuth('ok');
+        }}
+        onCancel={() => {
+          setInscription(null);
+          navigate('accueil');
+        }}
+      />
+    );
+  if (auth !== 'ok') return <Login setup={auth === 'setup'} setupCode={setupCode} inscriptionLibre={inscriptionLibre} onDone={() => setAuth('ok')} />;
   const logout = async () => {
     await api('/api/auth/logout', { method: 'POST' });
     setAuth('login');
@@ -202,6 +231,7 @@ export function App() {
       { label: 'Membres', href: '#/configuration?voir=membres' },
       { label: 'Catégories', href: '#/categories' },
       { label: 'Sécurité', href: '#/configuration?voir=securite' },
+      ...(moi?.admin ? [{ label: 'Instance', href: '#/configuration?voir=instance' }] : []),
     ] },
   ];
 

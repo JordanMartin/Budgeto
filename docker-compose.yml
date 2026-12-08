@@ -13,6 +13,7 @@ services:
       RP_ID: ${RP_ID:-}
       # Code exigé pour créer le premier compte ; vide : un code est tiré au démarrage et écrit dans les logs.
       SETUP_TOKEN: ${SETUP_TOKEN:-}
+      SECRETS_KEY: ${SECRETS_KEY:-}
       # Identifiants bancaires : en variables, ils ne sont pas stockés dans la base (ni dans ses sauvegardes).
       QONTO_LOGIN: ${QONTO_LOGIN:-}
       QONTO_SECRET_KEY: ${QONTO_SECRET_KEY:-}
