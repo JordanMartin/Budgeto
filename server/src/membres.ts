@@ -13,8 +13,8 @@ import { comptesDe } from './domain/stats.js';
 export interface Membre {
   id: number;
   nom: string;
-  utilisateur: { id: number; gestion: number; passkeys: number; derniere_connexion: string | null } | null;
-  invitation: { id: number; expires_at: string } | null;
+  utilisateur: { id: number; gestion: number; consultation: number; passkeys: number; derniere_connexion: string | null } | null;
+  invitation: { id: number; expires_at: string; consultation: number } | null;
 }
 
 export function listMembres(db: DB): Membre[] {
@@ -23,20 +23,21 @@ export function listMembres(db: DB): Membre[] {
     (
       db
         .prepare(
-          `SELECT m.utilisateur_id AS id, m.personne_id, m.gestion,
+          `SELECT m.utilisateur_id AS id, m.personne_id, m.gestion, m.consultation,
             (SELECT COUNT(*) FROM credential c WHERE c.utilisateur_id = m.utilisateur_id) AS passkeys,
             (SELECT MAX(datetime(s.expires_at, '-30 days')) FROM session s WHERE s.utilisateur_id = m.utilisateur_id) AS derniere_connexion
            FROM membre m WHERE m.espace_id = espace() AND m.personne_id IS NOT NULL`,
         )
-        .all() as { id: number; personne_id: number; gestion: number; passkeys: number; derniere_connexion: string | null }[]
+        .all() as { id: number; personne_id: number; gestion: number; consultation: number; passkeys: number; derniere_connexion: string | null }[]
     ).map((u) => [u.personne_id, u]),
   );
   const invitations = new Map(
     (
-      db.prepare("SELECT id, personne_id, expires_at FROM invitation WHERE used_at IS NULL AND expires_at > datetime('now')").all() as {
+      db.prepare("SELECT id, personne_id, expires_at, consultation FROM invitation WHERE used_at IS NULL AND expires_at > datetime('now')").all() as {
         id: number;
         personne_id: number;
         expires_at: string;
+        consultation: number;
       }[]
     ).map((i) => [i.personne_id, i]),
   );
@@ -45,11 +46,14 @@ export function listMembres(db: DB): Membre[] {
     const i = invitations.get(p.id);
     return {
       ...p,
-      utilisateur: u ? { id: u.id, gestion: u.gestion, passkeys: u.passkeys, derniere_connexion: u.derniere_connexion } : null,
-      invitation: !u && i ? { id: i.id, expires_at: i.expires_at } : null,
+      utilisateur: u ? { id: u.id, gestion: u.gestion, consultation: u.consultation, passkeys: u.passkeys, derniere_connexion: u.derniere_connexion } : null,
+      invitation: !u && i ? { id: i.id, expires_at: i.expires_at, consultation: i.consultation } : null,
     };
   });
 }
+
+const ROLES = ['gestion', 'membre', 'consultation'] as const;
+type Role = (typeof ROLES)[number];
 
 export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Config) {
   const requireGestion = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -72,7 +76,7 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
     // Comptes dont la personne est seule titulaire : le périmètre de la vue Moi (voir domain/perimetre.ts).
     const comptes = u.personne_id == null ? [] : comptesDe(db, u.personne_id).siens;
     const espace = u.espace_id == null ? null : (db.prepare('SELECT id, nom FROM espace WHERE id = ?').get(u.espace_id) as { id: number; nom: string });
-    return { id: u.id, espace, personne_id: u.personne_id, personne: nom, gestion: u.gestion, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes };
+    return { id: u.id, espace, personne_id: u.personne_id, personne: nom, gestion: u.gestion, consultation: u.consultation, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes };
   });
 
   app.patch<{ Body: { vue?: string; personne_id?: number } }>('/api/moi', async (req, reply) => {
@@ -109,12 +113,15 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
   // ---------------------------------------------------------------- Membres
   app.get('/api/foyer/membres', async (req) => ({ moi: req.utilisateur!.id, gestion: req.utilisateur!.gestion, membres: listMembres(db) }));
 
-  app.post<{ Body: { personne_id?: number } }>('/api/foyer/invitations', { preHandler: requireGestion }, async (req, reply) => {
+  /** Invitation d'une personne ; par défaut en consultation (elle voit ce qui est partagé, sans rien modifier). */
+  app.post<{ Body: { personne_id?: number; role?: string } }>('/api/foyer/invitations', { preHandler: requireGestion }, async (req, reply) => {
     const pid = Number(req.body?.personne_id);
     if (!db.prepare('SELECT 1 FROM personne WHERE id = ?').get(pid)) return reply.code(400).send({ error: 'Personne inconnue.' });
     if (db.prepare('SELECT 1 FROM membre WHERE espace_id = espace() AND personne_id = ?').get(pid))
       return reply.code(400).send({ error: 'Cette personne a déjà sa connexion.' });
-    const { token, expires_at } = createInvitation(db, pid, req.utilisateur!.id);
+    const role = req.body?.role ?? 'consultation';
+    if (role !== 'consultation' && role !== 'membre') return reply.code(400).send({ error: 'Rôle inconnu.' });
+    const { token, expires_at } = createInvitation(db, pid, req.utilisateur!.id, role === 'consultation');
     return { lien: `${config.origin}/#/invitation/${token}`, expires_at };
   });
 
@@ -123,13 +130,16 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
     return { ok: true };
   });
 
-  app.patch<{ Params: { id: string }; Body: { gestion?: boolean } }>('/api/foyer/membres/:id', { preHandler: requireGestion }, async (req, reply) => {
+  /** Rôle d'un membre : gestion (règle l'espace, invite), membre (modifie ce qu'il voit), consultation (lecture seule). */
+  app.patch<{ Params: { id: string }; Body: { gestion?: boolean; role?: string } }>('/api/foyer/membres/:id', { preHandler: requireGestion }, async (req, reply) => {
     const id = Number(req.params.id);
     const m = membre(id);
     if (!m) return reply.code(404).send({ error: 'Membre inconnu.' });
-    const g = req.body?.gestion ? 1 : 0;
+    const role = req.body?.role ?? (req.body?.gestion ? 'gestion' : 'membre');
+    if (!ROLES.includes(role as Role)) return reply.code(400).send({ error: 'Rôle inconnu.' });
+    const g = role === 'gestion' ? 1 : 0;
     if (m.gestion === 1 && g === 0 && gestionnaires() <= 1) return reply.code(400).send({ error: 'Il faut au moins un membre qui gère l’espace.' });
-    db.prepare('UPDATE membre SET gestion = ? WHERE espace_id = espace() AND utilisateur_id = ?').run(g, id);
+    db.prepare('UPDATE membre SET gestion = ?, consultation = ? WHERE espace_id = espace() AND utilisateur_id = ?').run(g, role === 'consultation' ? 1 : 0, id);
     return { ok: true };
   });
 

@@ -256,3 +256,72 @@ describe('identifiants bancaires de l’instance', () => {
     expect(avecEspace(2, () => ebApplication(f.db, env))).toBeNull();
   });
 });
+
+describe('rôle consultation', () => {
+  /** Bob rejoint l'espace A par l'invitation, en consultation (rôle par défaut d'une invitation). */
+  async function consultation() {
+    const f = await deuxEspaces();
+    const token = f.lien.split('/').pop()!;
+    expect((await f.app.inject({ method: 'GET', url: `/api/auth/invitation/${token}` })).json()).toMatchObject({ consultation: true });
+    expect((await f.app.inject({ method: 'POST', url: `/api/auth/invitation/${token}/accepter`, cookies: f.bob.cookies })).statusCode).toBe(200);
+    return f;
+  }
+
+  it('l’invité ne peut rien modifier : toute écriture est refusée, quelle que soit la route', async () => {
+    const f = await consultation();
+    const moi = (await f.app.inject({ method: 'GET', url: '/api/moi', cookies: f.bob.cookies })).json();
+    expect(moi).toMatchObject({ espace: { id: 1 }, consultation: 1, gestion: 0 });
+    const avant = photoA(f.db);
+    // Restent permis : sa connexion, ses espaces, ses préférences.
+    const permises = /^\/api\/(auth\/|espaces(\/:id\/ouvrir|\/courant\/moi)?$|moi$)/;
+    const ecritures = f.routes.filter((r) => r.method !== 'GET' && !permises.test(r.url));
+    expect(ecritures.length).toBeGreaterThan(60);
+    for (const r of ecritures) {
+      const url = r.url.replace(/:(\w+)/g, '1');
+      const res = await f.app.inject({ method: r.method as 'POST', url, cookies: f.bob.cookies, payload: { nom: 'Pirate', montant: 1, ids: [1] } });
+      expect(res.statusCode, `${r.method} ${url}`).toBe(403);
+      expect(res.json().code, `${r.method} ${url}`).toBe('consultation');
+    }
+    // Les lectures n'écrivent rien non plus.
+    for (const r of f.routes.filter((r) => r.method === 'GET')) {
+      const res = await f.app.inject({ method: 'GET', url: r.url.replace(/:(\w+)/g, '1'), cookies: f.bob.cookies });
+      expect(res.statusCode, `GET ${r.url}`).toBeLessThan(500);
+    }
+    expect(photoA(f.db)).toEqual(avant);
+    // Ce qui reste permis fonctionne.
+    expect((await f.app.inject({ method: 'PATCH', url: '/api/moi', cookies: f.bob.cookies, payload: { vue: 'moi' } })).statusCode).toBe(200);
+    expect((await f.app.inject({ method: 'POST', url: '/api/espaces/2/ouvrir', cookies: f.bob.cookies })).statusCode).toBe(200);
+    // Dans son propre espace, Bob écrit normalement.
+    expect((await f.app.inject({ method: 'POST', url: '/api/personnes', cookies: f.bob.cookies, payload: { nom: 'Camille' } })).statusCode).toBe(200);
+  });
+
+  it('l’invité voit les comptes partagés, pas les comptes privés', async () => {
+    const f = await consultation();
+    const comptes = async () => ((await f.app.inject({ method: 'GET', url: '/api/meta', cookies: f.bob.cookies })).json().accounts as { id: number }[]).map((a) => a.id);
+    f.db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(f.ids.compte);
+    expect(await comptes()).not.toContain(f.ids.compte);
+    const tx = await f.app.inject({ method: 'GET', url: '/api/transactions?from=2026-11-01&to=2026-11-30', cookies: f.bob.cookies });
+    expect(tx.body).not.toContain('ZORGLUB-ACHAT');
+    f.db.prepare("UPDATE main.account SET visibilite = 'tout' WHERE id = ?").run(f.ids.compte);
+    expect(await comptes()).toContain(f.ids.compte);
+    const tx2 = await f.app.inject({ method: 'GET', url: '/api/transactions?from=2026-11-01&to=2026-11-30', cookies: f.bob.cookies });
+    expect(tx2.body).toContain('ZORGLUB-ACHAT');
+  });
+
+  it('le gestionnaire choisit le rôle à l’invitation et peut le changer', async () => {
+    const f = await deuxEspaces();
+    const post = (url: string, payload: object) => f.app.inject({ method: 'POST', url, cookies: f.alice.cookies, payload });
+    const p = (await post('/api/personnes', { nom: 'Sam' })).json().id as number;
+    expect((await post('/api/foyer/invitations', { personne_id: p, role: 'pirate' })).statusCode).toBe(400);
+    const lien = (await post('/api/foyer/invitations', { personne_id: p, role: 'membre' })).json().lien as string;
+    await f.app.inject({ method: 'POST', url: `/api/auth/invitation/${lien.split('/').pop()}/accepter`, cookies: f.bob.cookies });
+    expect((await f.app.inject({ method: 'GET', url: '/api/moi', cookies: f.bob.cookies })).json()).toMatchObject({ consultation: 0, gestion: 0 });
+    const membres = (await f.app.inject({ method: 'GET', url: '/api/foyer/membres', cookies: f.alice.cookies })).json().membres;
+    expect(membres.find((m: { id: number }) => m.id === p).utilisateur).toMatchObject({ consultation: 0, gestion: 0 });
+    const role = (r: string) => f.app.inject({ method: 'PATCH', url: `/api/foyer/membres/${f.bob.uid}`, cookies: f.alice.cookies, payload: { role: r } });
+    expect((await role('consultation')).statusCode).toBe(200);
+    expect((await f.app.inject({ method: 'POST', url: '/api/personnes', cookies: f.bob.cookies, payload: { nom: 'X' } })).statusCode).toBe(403);
+    expect((await role('gestion')).statusCode).toBe(200);
+    expect((await f.app.inject({ method: 'GET', url: '/api/moi', cookies: f.bob.cookies })).json()).toMatchObject({ consultation: 0, gestion: 1 });
+  });
+});
