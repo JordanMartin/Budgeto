@@ -7,6 +7,7 @@
  */
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
+import { definirEspaceParDefaut } from '../src/acces.js';
 import { openDb } from '../src/db.js';
 import { installerCategoriesParDefaut } from '../src/domain/categories-defaut.js';
 import { commitImport } from '../src/domain/importer.js';
@@ -16,6 +17,7 @@ import { createAccount, csvBrut, personneId, type Line } from '../test/helpers.j
 const file = process.argv[2] ?? 'capture.db';
 rmSync(file, { force: true });
 const db = openDb(file);
+definirEspaceParDefaut(db, 1);
 installerCategoriesParDefaut(db);
 
 const PERSO = '00040000051';
@@ -65,7 +67,8 @@ db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = '
 categorize(db);
 
 for (const nom of ['Alex']) {
-  const uid = Number(db.prepare('INSERT INTO utilisateur (personne_id, gestion) VALUES (?, 1)').run(personneId(db, nom)).lastInsertRowid);
+  const uid = Number(db.prepare('INSERT INTO utilisateur (nom, espace_id) VALUES (?, 1)').run(nom).lastInsertRowid);
+  db.prepare('INSERT INTO membre (espace_id, utilisateur_id, personne_id, gestion) VALUES (1, ?, ?, 1)').run(uid, personneId(db, nom));
   for (let i = 0; i < 300; i++) {
     const code = `capture${nom.toLowerCase()}${i || ''}`;
     db.prepare('INSERT INTO recovery_code (hash, utilisateur_id) VALUES (?, ?)').run(createHash('sha256').update(code).digest('hex'), uid);

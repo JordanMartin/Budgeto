@@ -49,6 +49,7 @@ export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: Sc
             <p className="muted" style={{ margin: 0 }}>Les personnes du foyer sont titulaires des comptes, porteuses des cartes et ont leur part des charges fixes. Chaque opération est rattachée à une personne, ce qui permet de filtrer ses dépenses et ses revenus.</p>
           </div>
         </header>
+        {moi?.espace ? <EspaceCard moi={moi} onChange={refreshMoi} /> : null}
         <Personnes personnes={personnes.data ?? []} onChange={refresh} gestion={!!moi?.gestion} />
         <Rattachement multi={(personnes.data?.length ?? 0) > 1} />
       </section>
@@ -84,6 +85,66 @@ export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: Sc
         <Security />
       </div>
     </main>
+  );
+}
+
+/** Espace ouvert : son nom (modifiable par qui le gère) et la possibilité de le quitter. */
+function EspaceCard({ moi, onChange }: { moi: Moi; onChange: () => void }) {
+  const [nom, setNom] = useState(moi.espace?.nom ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [quitter, setQuitter] = useState(false);
+  const modifie = nom.trim() !== '' && nom.trim() !== moi.espace?.nom;
+  const run = async (fn: () => Promise<void>) => {
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const renommer = () =>
+    run(async () => {
+      await api('/api/espaces/courant', { method: 'PATCH', body: { nom: nom.trim() } });
+      onChange();
+    });
+  const partir = () =>
+    run(async () => {
+      await api('/api/espaces/courant/moi', { method: 'DELETE' });
+      window.location.hash = '#/accueil';
+      window.location.reload();
+    });
+  return (
+    <Panel title="Espace" icon="layers" subtitle="Comptes, catégories et budget de cet espace. Vous passez d’un espace à l’autre depuis le haut du menu.">
+      <div className="stack">
+        {moi.gestion ? (
+          <form className="row" style={{ alignItems: 'flex-end' }} onSubmit={(e) => (e.preventDefault(), renommer())}>
+            <Field label="Nom de l’espace" value={nom} onChange={(e) => setNom(e.target.value)} maxLength={60} />
+            <Button type="submit" disabled={!modifie}>Renommer</Button>
+          </form>
+        ) : (
+          <p style={{ margin: 0 }}><b>{moi.espace?.nom}</b></p>
+        )}
+        {error ? <Alert tone="danger" title="Action refusée">{error}</Alert> : null}
+        {quitter ? (
+          <Alert
+            tone="warning"
+            title="Quitter cet espace ?"
+            action={
+              <div className="row">
+                <Button variant="quiet" onClick={() => setQuitter(false)}>Annuler</Button>
+                <Button onClick={partir}>Quitter</Button>
+              </div>
+            }
+          >
+            Vous ne le verrez plus ; il faudra une nouvelle invitation pour y revenir. Votre connexion et vos autres espaces sont conservés.
+          </Alert>
+        ) : (
+          <div>
+            <Button variant="quiet" size="sm" icon="logout" onClick={() => setQuitter(true)}>Quitter cet espace</Button>
+          </div>
+        )}
+      </div>
+    </Panel>
   );
 }
 
