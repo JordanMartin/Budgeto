@@ -11,6 +11,7 @@ import { registerMembresRoutes } from './membres.js';
 import { avecPortee } from './acces.js';
 import { registerSourcesRoutes } from './sources.js';
 import { registerEspacesRoutes } from './espaces.js';
+import { registerAdminRoutes } from './admin.js';
 import type { Fetcher } from './domain/enablebanking.js';
 
 /** Adresse sans les jetons qu'elle peut contenir (invitation). */
@@ -48,6 +49,7 @@ export async function buildApp(
     registerMembresRoutes(api, db, config);
     registerSourcesRoutes(api, db, config, ebFetcher);
     registerEspacesRoutes(api, db);
+    registerAdminRoutes(api, db, config);
   });
 
   if (config.webDist && existsSync(config.webDist)) {

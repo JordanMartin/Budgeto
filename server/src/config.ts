@@ -15,6 +15,8 @@ export interface Config {
    * démarrage et écrit dans les logs de l'API.
    */
   setupToken: string | null;
+  /** Inscription sans lien (INSCRIPTION_LIBRE=1) : chacun peut créer son compte et son espace. Sinon, sur lien de l'administrateur. */
+  inscriptionLibre: boolean;
 }
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -30,5 +32,6 @@ export function loadConfig(env = process.env): Config {
     rpId: env.RP_ID || new URL(origin).hostname,
     webDist: env.WEB_DIST ?? null,
     setupToken,
+    inscriptionLibre: /^(1|true|oui|yes)$/i.test(env.INSCRIPTION_LIBRE ?? ''),
   };
 }

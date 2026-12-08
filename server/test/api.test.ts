@@ -13,7 +13,7 @@ describe('API', () => {
     const post = await app.inject({ method: 'POST', url: '/api/import', payload: { files: [] } });
     expect(post.statusCode).toBe(401);
     const status = await app.inject({ method: 'GET', url: '/api/auth/status' });
-    expect(status.json()).toEqual({ authenticated: false, setupRequired: true, setupCodeRequired: false });
+    expect(status.json()).toEqual({ authenticated: false, setupRequired: true, setupCodeRequired: false, inscriptionLibre: false });
   });
 
   it('ouvre une session avec un code de récupération valide, une seule fois', async () => {
