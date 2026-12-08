@@ -1239,3 +1239,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .role-choix:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
 .role-choix > span { display: flex; flex-direction: column; gap: 2px; }
 .role-choix input { margin-top: 3px; }
+
+/* Consultation : ce qui modifie l'espace est masqué (le serveur le refuse de toute façon). */
+.lecture-seule [data-ecriture] { display: none !important; }
+.drawer-fieldset { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }

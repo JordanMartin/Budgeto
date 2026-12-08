@@ -4,6 +4,7 @@ import { Button, Field, Icon, Panel, RowMenu } from '../ds';
 import { formatCents, formatDate, formatMonth, parseCents } from '../format';
 import { guessIcon, IconBadge, IconGrid, ICON_SET, type IconKey } from '../icons';
 import { Modal } from '../Modal';
+import { useLectureSeule } from '../lecture';
 
 /**
  * Pilotage du mois (écran Budget, vue Mois) : le reste à vivre, d'où vient l'argent et où il va (cinq pots),
@@ -320,10 +321,10 @@ export function PilotageMoisView({
             sub={pots.enveloppes.prevu ? `restent sur ${euros(pots.enveloppes.prevu)}${pots.enveloppes.depassement ? ` · ${euros(pots.enveloppes.depassement)} de dépassement` : ''}` : 'aucune enveloppe'} />
           <Pot label={POTS.projets.label} icon={POTS.projets.icon} color={POTS.projets.color} reste={pots.projets.solde} sur={Math.max(pots.projets.cible, pots.projets.solde)} empty={!projetsActifs.length}
             sub={projetsActifs.length ? `de côté${pots.projets.cible ? ` sur ${euros(pots.projets.cible)}` : ''} · ${euros(pots.projets.part)} ce mois` : 'aucun projet'}
-            action={!projetsActifs.length ? <button type="button" className="link-btn caption" onClick={() => setProjet('new')}>Créer un projet</button> : undefined} />
+            action={!projetsActifs.length ? <button data-ecriture type="button" className="link-btn caption" onClick={() => setProjet('new')}>Créer un projet</button> : undefined} />
           <Pot label={POTS.epargne.label} icon={POTS.epargne.icon} color={POTS.epargne.color} reste={Math.max(0, pots.epargne.realise)} sur={Math.max(pots.epargne.objectif, pots.epargne.realise)} empty={!pots.epargne.objectif && !pots.epargne.realise}
             sub={<EpargneSub e={pots.epargne} />}
-            action={!pots.epargne.objectif ? <button type="button" className="link-btn caption" onClick={() => setEpargne(true)}>Poser un objectif</button> : undefined} />
+            action={!pots.epargne.objectif ? <button data-ecriture type="button" className="link-btn caption" onClick={() => setEpargne(true)}>Poser un objectif</button> : undefined} />
           <Pot label={POTS.libre.label} icon={POTS.libre.icon} color={POTS.libre.color} reste={pots.libre.reste} sur={Math.max(0, pots.libre.prevu)} empty={pots.libre.prevu <= 0}
             sub={pots.libre.prevu > 0 ? `sur ${euros(pots.libre.prevu)}${pots.libre.horsBudget ? `, ${euros(pots.libre.horsBudget)} hors budget` : ''}` : 'rien de libre ce mois'} />
         </div>
@@ -403,7 +404,7 @@ function ResteAVivre({ data, mois, enCours, futur, onEpargne }: { data: Pilotage
       icon="wallet"
       className="rav"
       actions={
-        <Button size="sm" icon="budget" onClick={onEpargne}>
+        <Button data-ecriture size="sm" icon="budget" onClick={onEpargne}>
           {ep.objectif ? `Épargne visée · ${euros(ep.objectif)}` : 'Objectif d’épargne'}
         </Button>
       }
@@ -484,7 +485,7 @@ function ProjetsPanel({ projets, mois, onNew, onEdit, reload }: { projets: EtatP
       icon="layers"
       subtitle={projets.length ? `${euros(misDeCote)} mis de côté${cible ? ` sur ${euros(cible)} visés` : ''} · ${euros(part)} réservés ce mois` : 'Mettez de côté chaque mois pour les achats ponctuels : cadeaux, vacances, équipement…'}
       actions={
-        <Button size="sm" icon="plus" onClick={onNew}>
+        <Button data-ecriture size="sm" icon="plus" onClick={onNew}>
           Projet
         </Button>
       }
@@ -563,7 +564,7 @@ function ProjetsPanel({ projets, mois, onNew, onEdit, reload }: { projets: EtatP
         </ul>
       ) : (
         <div className="pil-empty">
-          <Button icon="plus" onClick={onNew}>
+          <Button data-ecriture icon="plus" onClick={onNew}>
             Créer un projet
           </Button>
         </div>
@@ -696,9 +697,14 @@ export interface ATraiterAutres {
   anomalies: number;
 }
 
+/** Consultation : les décisions (financer un achat, suivre un débit détecté) reviennent à qui gère l'espace. */
+function pourLecture(data: PilotageMois, lecture: boolean): PilotageMois {
+  return lecture ? { ...data, aTraiter: { ...data.aTraiter, achats: [], detections: { ...data.aTraiter.detections, charges: 0, revenus: 0 } } } : data;
+}
+
 /** Nombre d'éléments à traiter : le même compte sur l'Accueil et sur le Budget. */
-export function nbATraiter(data: PilotageMois, autres: ATraiterAutres): number {
-  const { achats, depassees, detections } = data.aTraiter;
+export function nbATraiter(data: PilotageMois, autres: ATraiterAutres, lecture = false): number {
+  const { achats, depassees, detections } = pourLecture(data, lecture).aTraiter;
   return achats.length + depassees.length + (detections.charges ? 1 : 0) + (detections.revenus ? 1 : 0) + (autres.aVerifier ? 1 : 0) + (autres.anomalies ? 1 : 0);
 }
 
@@ -717,8 +723,9 @@ export function ATraiterListe({
   onAnomalies: () => void;
   extra?: ReactNode;
 }) {
-  const { achats, depassees, detections } = data.aTraiter;
-  const n = nbATraiter(data, autres);
+  const lecture = useLectureSeule();
+  const { achats, depassees, detections } = pourLecture(data, lecture).aTraiter;
+  const n = nbATraiter(data, autres, lecture);
   return (
     <>
       {n || extra ? (
@@ -808,7 +815,7 @@ export function ATraiterListe({
 }
 
 function ATraiter({ data, autres, onAchat, onVoir, onVerifier, onAnomalies }: { data: PilotageMois; autres: ATraiterAutres; onAchat: (a: AchatPonctuel) => void; onVoir: (s: string) => void; onVerifier: () => void; onAnomalies: () => void }) {
-  const n = nbATraiter(data, autres);
+  const n = nbATraiter(data, autres, useLectureSeule());
   return (
     <Panel title="À traiter" icon="inbox" subtitle={n ? `${n} élément${n > 1 ? 's' : ''}` : undefined} flush>
       <ATraiterListe

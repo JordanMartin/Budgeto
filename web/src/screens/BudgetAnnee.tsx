@@ -343,7 +343,7 @@ function EnveloppesAnnee({ enveloppes, reload }: { enveloppes: PilotageAnnee['en
               </span>
               <span className="env-annee-action">
                 {depasses >= Math.max(3, reels.length / 3) && propose > e.budget ? (
-                  <Button size="sm" onClick={() => ajuster(e.categoryId, propose)} title={`À partir de ${formatMonth(courant)}`}>
+                  <Button data-ecriture size="sm" onClick={() => ajuster(e.categoryId, propose)} title={`À partir de ${formatMonth(courant)}`}>
                     Ajuster à {euros(propose)}
                   </Button>
                 ) : null}

@@ -10,6 +10,7 @@ import { GOTO, navigate, type Screen } from './App';
 import { Icon, type IconName } from './ds';
 import { AccountIcon, CategoryIcon } from './icons';
 import { formatCents, formatDate } from './format';
+import { useLectureSeule } from './lecture';
 
 type Item = { key: string; group: string; label: string; hint?: string; icon: ReactNode; run: () => void; right?: string; kbd?: string };
 
@@ -42,6 +43,8 @@ const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCas
 
 export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: Meta | null; open: boolean; onClose: () => void; onToggleTheme: () => void }) {
   const [q, setQ] = useState('');
+  // Consultation : seules restent les actions qui ne modifient rien.
+  const lecture = useLectureSeule();
   const [sel, setSel] = useState(0);
   const [txs, setTxs] = useState<Tx[]>([]);
   const [projets, setProjets] = useState<Projet[]>([]);
@@ -96,7 +99,8 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
       { key: 'a-icones', group: 'Actions', label: 'Modifier les catégories et leurs icônes', icon: badge('tags'), run: go('categories', { voir: 'categories' }) },
       { key: 'a-theme', group: 'Actions', label: 'Changer de thème', icon: badge('moon'), run: () => (onToggleTheme(), onClose()) },
     ];
-    out.push(...actions.filter((a) => match(a.label)));
+    const LECTURE = new Set(['a-carnet', 'a-theme']);
+    out.push(...actions.filter((a) => (!lecture || LECTURE.has(a.key)) && match(a.label)));
     for (const [id, label, icon] of SCREENS) if (match(label)) out.push({ key: 's-' + id, group: 'Aller à', label, icon: badge(icon), run: go(id), kbd: keyOf(id) ? 'G ' + keyOf(id) : undefined });
 
     const cats = meta?.categories ?? [];
@@ -172,7 +176,7 @@ export function CommandPalette({ meta, open, onClose, onToggleTheme }: { meta: M
     }
     // Sans texte saisi : actions et écrans d'abord, puis les catégories principales.
     return query ? out : [...out.filter((i) => i.group === 'Actions').slice(0, 2), ...out.filter((i) => i.group !== 'Actions')];
-  }, [query, meta, txs, projets, enveloppes, onClose, onToggleTheme]);
+  }, [query, meta, txs, projets, enveloppes, onClose, onToggleTheme, lecture]);
 
   // Accolades : un effet ne doit rien renvoyer d'autre qu'une fonction de nettoyage (scrollIntoView peut renvoyer une promesse).
   useEffect(() => {

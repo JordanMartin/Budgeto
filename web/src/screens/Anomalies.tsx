@@ -81,7 +81,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
         );
       case 'transfert_ambigu':
         return (
-          <Alert key={a.id} tone="warning" title="Paire de transferts ambiguë" action={<Button size="sm" onClick={() => setPair(a)}>Choisir la paire</Button>}>
+          <Alert key={a.id} tone="warning" title="Paire de transferts ambiguë" action={<Button data-ecriture size="sm" onClick={() => setPair(a)}>Choisir la paire</Button>}>
             {formatCents(d.sortie.montant)} du {d.sortie.compte.toLowerCase()} le {formatDate(d.sortie.date)} peut correspondre à {d.candidats.length} crédits de {formatCents(-d.sortie.montant)} :{' '}
             {d.candidats.map((c: Leg) => `${c.compte} le ${formatDate(c.date, true)}`).join(' et ')}.
           </Alert>
@@ -92,7 +92,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             key={a.id}
             tone="warning"
             title={d.cours == null ? `Aucun cours pour ${d.nom}` : `Cours de ${d.nom} daté de plus de ${d.jours} jours`}
-            action={<Button size="sm" onClick={() => navigate('comptes', { cours: '1' })}>Mettre à jour les cours</Button>}
+            action={<Button data-ecriture size="sm" onClick={() => navigate('comptes', { cours: '1' })}>Mettre à jour les cours</Button>}
           >
             {d.cours == null ? 'Cet actif est détenu mais compte pour 0 € tant qu’aucun cours n’est saisi.' : `Dernier cours le ${formatDate(a.date)} : ${formatPrice(d.cours)}.`}
           </Alert>
@@ -103,7 +103,7 @@ export function Anomalies({ refreshMeta }: ScreenProps) {
             key={a.id}
             tone="warning"
             title={d.montant == null ? `Aucun relevé pour ${d.compte}` : `Relevé ${de(d.compte)} daté de plus de 3 mois`}
-            action={<Button size="sm" onClick={() => setReleve({ id: d.accountId, nom: d.compte })}>Saisir un relevé</Button>}
+            action={<Button data-ecriture size="sm" onClick={() => setReleve({ id: d.accountId, nom: d.compte })}>Saisir un relevé</Button>}
           >
             {d.montant == null ? 'Saisissez son solde pour qu’il compte dans le patrimoine.' : `Dernier relevé le ${formatDate(a.date)} : ${formatCents(d.montant)}.`}
           </Alert>

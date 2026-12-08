@@ -14,6 +14,7 @@ import { SimpleTable, useSave } from './Tables';
 import { RevuePanel, RevueSummary, type Revue } from './Revue';
 import { CarnetPanel, CarnetSummary, type Marchand } from './Carnet';
 import { CorrespondancesSummary, CorrespondancesTable, type Correspondances } from './Correspondances';
+import { useLectureSeule } from '../lecture';
 
 interface Overview {
   compteurs: Record<string, number>;
@@ -29,6 +30,8 @@ const COLORS = Array.from({ length: 16 }, (_, i) => ({ value: `var(--chart-${i +
  * les correspondances d'import et les catégories elles-mêmes, repliés par défaut.
  */
 export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
+  // Consultation : pas de revue (elle valide des catégories pour tout l'espace).
+  const lecture = useLectureSeule();
   const voir = params.get('voir');
   useEffect(() => {
     if (voir) document.getElementById(voir)?.scrollIntoView({ block: 'start' });
@@ -89,6 +92,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
         <Stat label="Sans catégorie" value={<span className="amount-lg">{c.aucune ?? 0}</span>} hint={pct(c.aucune, total)} />
       </div>
 
+      {lecture ? null : (
       <FoldPanel
         id="revue"
         icon="todo"
@@ -100,6 +104,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
       >
         <RevuePanel meta={meta} onChanged={refresh} />
       </FoldPanel>
+      )}
 
       <FoldPanel
         id="carnet"
@@ -130,7 +135,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
         title="Catégories"
         icon="tags"
         subtitle="Deux niveaux. Une base neuve démarre avec des catégories par défaut ; elles sont à vous : renommez, fusionnez, supprimez."
-        actions={<Button size="sm" icon="plus" onClick={() => setEditCategory({ parent_id: null })}>Ajouter une catégorie</Button>}
+        actions={<Button data-ecriture size="sm" icon="plus" onClick={() => setEditCategory({ parent_id: null })}>Ajouter une catégorie</Button>}
         detailLabel="Voir les catégories"
         foldable={cats.length > 0}
         summary={
@@ -152,7 +157,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
                   <CategoryIcon size={parent ? 'sm' : 'md'} id={x.id} name={x.nom} parent={parent?.nom} color={x.couleur ?? parent?.couleur} />
                   <span style={{ fontWeight: parent ? 400 : 600 }}>{x.nom}</span>
                 </span>,
-                <Button size="sm" variant="quiet" onClick={() => setEditCategory(x)}>Modifier</Button>,
+                <Button data-ecriture size="sm" variant="quiet" onClick={() => setEditCategory(x)}>Modifier</Button>,
               ];
             })}
         />

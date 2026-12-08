@@ -4,6 +4,7 @@ import { Alert, Amount, Button, Field, Icon, SelectField, TypeBadge } from '../d
 import { formatCents, formatDate, parseCents } from '../format';
 import { CategoryField, CategoryPicker } from '../CategoryPicker';
 import { foyerOf } from '../personnes';
+import { useLectureSeule } from '../lecture';
 
 const SOURCES: Record<string, string> = {
   manual: 'choisie à la main',
@@ -42,6 +43,8 @@ export function TransactionDrawer({
   /** Modification enregistrée sans fermer le panneau (drapeau « à vérifier »). */
   onChanged?: () => void;
 }) {
+  // Consultation : le détail se lit, rien ne se modifie.
+  const lecture = useLectureSeule();
   // Drapeau « à vérifier » : enregistré aussitôt, sans attendre « Enregistrer ».
   const [flagged, setFlagged] = useState(!!tx.a_verifier);
   const toggleFlag = async () => {
@@ -175,6 +178,7 @@ export function TransactionDrawer({
           <div className="row" style={{ gap: 4, flexShrink: 0 }}>
             <button
               type="button"
+              data-ecriture
               className="tx-flag-toggle"
               aria-pressed={flagged}
               onClick={toggleFlag}
@@ -208,6 +212,7 @@ export function TransactionDrawer({
             ) : null}
           </dl>
 
+          <fieldset className="drawer-fieldset" disabled={lecture}>
           <Field label="Libellé" placeholder={tx.libelle_suggere || tx.libelle_brut} value={libelle} onChange={(e) => setLibelle(e.target.value)} hint="Remplace le libellé affiché." />
           {parts ? null : (
             <div className="stack" style={{ gap: 'var(--space-2)' }}>
@@ -385,11 +390,18 @@ export function TransactionDrawer({
             <label className="bd-field-label" htmlFor="tx-note">Note</label>
             <textarea id="tx-note" className="bd-input" value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
+          </fieldset>
           {error ? <Alert tone="danger" title="Modification non enregistrée">{error}</Alert> : null}
         </div>
         <footer className="drawer-foot">
-          <Button variant="quiet" onClick={onClose}>Annuler</Button>
-          <Button variant="primary" onClick={save} disabled={busy}>Enregistrer la transaction</Button>
+          {lecture ? (
+            <Button onClick={onClose}>Fermer</Button>
+          ) : (
+            <>
+              <Button variant="quiet" onClick={onClose}>Annuler</Button>
+              <Button variant="primary" onClick={save} disabled={busy}>Enregistrer la transaction</Button>
+            </>
+          )}
         </footer>
       </aside>
     </>
