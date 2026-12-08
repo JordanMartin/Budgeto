@@ -143,8 +143,8 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
     if (refuseHorsGestion(req, reply)) return;
     const { code, state, error, error_description } = req.body ?? {};
     if (error || !code || !state) {
-      if (state) db.prepare("DELETE FROM connexion_bancaire WHERE jeton_retour = ? AND session_id IS NULL").run(state);
-      if (state) db.prepare('UPDATE connexion_bancaire SET jeton_retour = NULL WHERE jeton_retour = ?').run(state);
+      if (state) db.prepare("DELETE FROM main.connexion_bancaire WHERE jeton_retour = ? AND session_id IS NULL").run(state);
+      if (state) db.prepare('UPDATE main.connexion_bancaire SET jeton_retour = NULL WHERE jeton_retour = ?').run(state);
       return reply.code(400).send({ error: error_description || error || 'La banque n’a pas autorisé l’accès.' });
     }
     try {
@@ -196,10 +196,10 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
           return reply.code(400).send({ error: 'Porteur inconnu.' });
         const last4 = carte.last4 ?? '';
         const existe = db.prepare('SELECT id FROM card WHERE numero_masque = ?').pluck().get(numero) as number | undefined;
-        const cardId = existe ?? Number(db.prepare('INSERT INTO card (account_id, last4, numero_masque, nom, libelle_compte, porteur_id) VALUES (?, ?, ?, ?, ?, ?)')
+        const cardId = existe ?? Number(db.prepare('INSERT INTO main.card (account_id, last4, numero_masque, nom, libelle_compte, porteur_id) VALUES (?, ?, ?, ?, ?, ?)')
           .run(accountId, last4, numero, String(n.nom || '').trim() || `Carte … ${last4 || ref.nom}`, ref.nom, n.porteur_id ?? null).lastInsertRowid);
         if (!existe)
-          db.prepare('INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(cardId, n.mode === 'immediate' ? 'immediate' : 'deferred', '1900-01-01');
+          db.prepare('INSERT INTO main.card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(cardId, n.mode === 'immediate' ? 'immediate' : 'deferred', '1900-01-01');
         setCarteLiee(db, c.id, numero, cardId);
         return { ok: true, cardId };
       }
@@ -222,7 +222,7 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
   app.post<{ Params: { id: string } }>('/api/enablebanking/connexions/:id/sync', async (req, reply) => {
     try {
       const r = await syncConnexion(db, client(req), Number(req.params.id));
-      const set = db.prepare('UPDATE import_batch SET utilisateur_id = ? WHERE id = ?');
+      const set = db.prepare('UPDATE main.import_batch SET utilisateur_id = ? WHERE id = ?');
       for (const b of r.batches) set.run(req.utilisateur?.id ?? null, b);
       return { nouvelles: r.nouvelles, batches: r.batches, categorisation: r.categorisation };
     } catch (e) {

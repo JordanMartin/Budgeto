@@ -67,7 +67,7 @@ describe('saisie des placements', () => {
 
   it('arrête le suivi par positions d’un compte sans toucher aux actifs ni à leurs cours', () => {
     const { db, pea, cw8 } = setup();
-    db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-01-01', 999999, 'manual')").run(pea);
+    db.prepare("INSERT INTO main.balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-01-01', 999999, 'manual')").run(pea);
     setPosition(db, { account_id: pea, instrument_id: cw8, quantite: 10, date: '2026-11-01' });
     setPrice(db, cw8, '2026-12-01', 520);
     setCash(db, pea, 12345, '2026-12-01');
@@ -83,7 +83,7 @@ describe('saisie des placements', () => {
 describe('vue 360 et anomalies', () => {
   it('remplace le relevé manuel par la valeur des positions et des liquidités', () => {
     const { db, pea, cw8, btc } = setup();
-    db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-01-01', 999999, 'manual')").run(pea);
+    db.prepare("INSERT INTO main.balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-01-01', 999999, 'manual')").run(pea);
     setPosition(db, { account_id: pea, instrument_id: cw8, quantite: 10, date: '2026-11-01' });
     setPrice(db, cw8, '2026-12-01', 520);
     setCash(db, pea, 12345, '2026-12-01');
@@ -120,7 +120,7 @@ describe('vue 360 et anomalies', () => {
     expect(anomalies(db, REF).filter((x) => x.kind === 'cours_ancien')).toHaveLength(0);
     // Une ligne à quantité zéro ne réclame pas de cours.
     setPosition(db, { account_id: pea, instrument_id: btc, quantite: 0, date: REF });
-    db.prepare('DELETE FROM price_quote WHERE instrument_id = ?').run(btc);
+    db.prepare('DELETE FROM main.price_quote WHERE instrument_id = ?').run(btc);
     expect(anomalies(db, REF).filter((x) => x.kind === 'cours_ancien')).toHaveLength(0);
   });
 });

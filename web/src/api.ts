@@ -34,9 +34,15 @@ export const qs = (params: Record<string, unknown>) =>
 /** Utilisateur connecté : sa personne du foyer et sa vue (Moi : ses opérations, Foyer : tout le foyer). */
 export interface Moi {
   id: number;
+  /** 1 : administrateur de l'instance. */
+  admin?: number;
+  /** Espace ouvert (null : connexion rattachée à aucun espace). */
+  espace: { id: number; nom: string } | null;
   personne_id: number | null;
   personne: string | null;
   gestion: number;
+  /** 1 : invité en consultation (lecture seule) dans l'espace ouvert. */
+  consultation: number;
   vue: 'moi' | 'foyer';
   /** Personnes sans connexion, quand l'utilisateur n'a pas encore choisi la sienne. */
   libres: { id: number; nom: string }[];

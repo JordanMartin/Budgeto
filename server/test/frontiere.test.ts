@@ -23,9 +23,9 @@ function foyer() {
   const sam = createAccount(db, { numero: SAM, nom: 'Courant Sam', titulaires: ['Sam'] });
   const joint = createAccount(db, { numero: JOINT, nom: 'Joint', titulaires: ['Alex', 'Sam'] });
   const ldds = createAccount(db, { numero: LDDS, nom: 'LDDS', groupe: 'epargne', type: 'livret', titulaires: ['Alex', 'Sam'] });
-  const pret = Number(db.prepare("INSERT INTO category (nom) VALUES ('Prêt immobilier')").run().lastInsertRowid);
+  const pret = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Prêt immobilier')").run().lastInsertRowid);
   const cera = createAccount(db, { nom: 'Prêt CERA', nature: 'external', motif: 'VIR CERA PRET', titulaires: ['Alex', 'Sam'], passage: true });
-  db.prepare('UPDATE account SET categorie_id = ? WHERE id = ?').run(pret, cera);
+  db.prepare('UPDATE main.account SET categorie_id = ? WHERE id = ?').run(pret, cera);
   const pea = createAccount(db, { nom: 'PEA Alex', nature: 'external', groupe: 'placement', type: 'pea', motif: 'VIR PEA ALEX', titulaires: ['Alex'] });
   commitImport(db, [
     {
@@ -85,7 +85,7 @@ describe('frontière du périmètre', () => {
 
   it('un compte perso privé : son virement au joint est un apport pour l’autre membre, neutre pour son titulaire', async () => {
     const { db, sam } = foyer();
-    db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(sam);
+    db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(sam);
     const app = await buildApp(db, loadConfig({ ORIGIN: 'http://localhost:5173' }));
     const a = await connecter(db, app, 'Alex');
     const s = await connecter(db, app, 'Sam');
@@ -104,7 +104,7 @@ describe('frontière du périmètre', () => {
 
   it('un marchand du carnet passe avant la catégorie du compte de passage', () => {
     const { db } = foyer();
-    const autre = Number(db.prepare("INSERT INTO category (nom) VALUES ('Assurances')").run().lastInsertRowid);
+    const autre = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Assurances')").run().lastInsertRowid);
     createMarchand(db, { alias: ['VIR CERA PRET'], categorie_id: autre });
     reconcile(db);
     categorize(db);
@@ -125,7 +125,7 @@ function foyerAvecAvoir() {
     },
   ]);
   const carte = createCard(f.db, f.alex, '4970XXXXXXXX1234', 'immediate', 'Alex');
-  f.db.prepare("UPDATE \"transaction\" SET card_id = ? WHERE libelle_brut IN ('CB SPORT', 'AVOIR CB SPORT')").run(carte);
+  f.db.prepare("UPDATE main.\"transaction\" SET card_id = ? WHERE libelle_brut IN ('CB SPORT', 'AVOIR CB SPORT')").run(carte);
   return f;
 }
 
@@ -176,7 +176,7 @@ describe('totaux de l’écran Transactions', () => {
 
   it('compte perso privé : pour l’autre membre, son apport au joint est un revenu dans Transactions comme dans l’Analyse', async () => {
     const { db, sam } = foyerAvecAvoir();
-    db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(sam);
+    db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(sam);
     const app = await buildApp(db, loadConfig({ ORIGIN: 'http://localhost:5173' }));
     for (const nom of ['Alex', 'Sam']) {
       const { cookies } = await connecter(db, app, nom);

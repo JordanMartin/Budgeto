@@ -140,7 +140,7 @@ export function BudgetScreen({ meta, refreshMeta, params, moi }: ScreenProps) {
               ) : null}
             </>
           )}
-          <div className="add-menu" ref={addRef}>
+          <div className="add-menu" ref={addRef} data-ecriture>
             <Button variant="primary" icon="plus" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
               Ajouter
             </Button>

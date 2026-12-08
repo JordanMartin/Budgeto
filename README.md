@@ -75,6 +75,8 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 | --- | --- | --- |
 | `ORIGIN` | `http://localhost:5173` | URL exacte vue par le navigateur, vérifiée par WebAuthn. En https, le cookie de session passe en `Secure`. |
 | `RP_ID` | nom d'hôte de `ORIGIN` | Domaine des passkeys. |
+| `SETUP_TOKEN` | tiré au démarrage | Code à saisir pour créer le premier compte (gestionnaire du foyer). Non défini sur un vrai domaine : un code est tiré à chaque démarrage et écrit dans les logs de l'API tant qu'aucune passkey n'existe. Inutile sur localhost. |
+| `SECRETS_KEY` | fichier `secrets.key` à côté de la base | Clé (32 octets en base64, ex. `openssl rand -base64 32`) qui chiffre en base la clé secrète Qonto et la clé privée Enable Banking. À définir et à conserver hors des sauvegardes de la base : sans elle, une sauvegarde ne livre pas ces secrets. La changer oblige à ressaisir ces secrets. |
 | `DB_FILE` | `data/budgeto.db` | Fichier SQLite. |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute de l'API. |
 | `ENABLE_BANKING_APP_ID` + `ENABLE_BANKING_PRIVATE_KEY` (ou `ENABLE_BANKING_PRIVATE_KEY_FILE`) | | Application Enable Banking du foyer (sinon saisie dans l'écran Import). Déclarer l'adresse de retour `ORIGIN/retour-banque` dans l'application (en production Enable Banking n'accepte que https : en local, `npm run dev:https` et `https://localhost:5173/retour-banque` ; si localhost est refusé, `ORIGIN=https://budgeto.localtest.me:5173 npm run dev:https`, nom public qui pointe vers 127.0.0.1). `ENABLE_BANKING_API_URL` pour un faux serveur (`server/scripts/fake-enablebanking.ts`). |
@@ -83,6 +85,14 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 ## Déploiement (Coolify)
 
 `docker-compose.yml` : service `api` (Node, non exposé, volume `sqlite-data`) et service `web` (nginx, sert le front et transmet `/api/`). Un seul domaine, posé sur `web`. Définir `ORIGIN` avec l'URL https publique.
+
+Sécurité de l'instance :
+
+- Premier compte : saisir le code d'installation (`SETUP_TOKEN`, ou celui écrit dans les logs de `api` au démarrage).
+- Identifiants Qonto et Enable Banking : de préférence en variables d'environnement Coolify. Saisis dans l'écran Import, ils sont stockés en clair dans la base, donc dans les sauvegardes.
+- Pas de previews de pull request sur un dépôt public : elles exécuteraient le code de n'importe quelle PR sur le serveur.
+- Les échecs de connexion (passkey, code de récupération, code d'installation, invitation) sont limités à 10 par adresse et 100 au total par quart d'heure.
+- nginx ajoute les en-têtes de sécurité (`deploy/security-headers.conf` : CSP, HSTS, anti-iframe).
 
 Essai local : `docker compose -f docker-compose.yml -f docker-compose.local.yml up --build`, puis http://localhost:8080.
 

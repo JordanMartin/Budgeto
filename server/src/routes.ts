@@ -55,12 +55,12 @@ function pick<T extends readonly string[]>(body: Record<string, unknown>, fields
 function update(db: DB, table: string, id: number, values: Record<string, unknown>) {
   const keys = Object.keys(values);
   if (!keys.length) return;
-  db.prepare(`UPDATE "${table}" SET ${keys.map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...values, id });
+  db.prepare(`UPDATE main."${table}" SET ${keys.map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...values, id });
 }
 
 function insert(db: DB, table: string, values: Record<string, unknown>): number {
   const keys = Object.keys(values);
-  return Number(db.prepare(`INSERT INTO "${table}" (${keys.join(', ')}) VALUES (${keys.map((k) => '@' + k).join(', ')})`).run(values).lastInsertRowid);
+  return Number(db.prepare(`INSERT INTO main."${table}" (${keys.join(', ')}) VALUES (${keys.map((k) => '@' + k).join(', ')})`).run(values).lastInsertRowid);
 }
 
 const list = (v: unknown) =>
@@ -167,7 +167,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       comptes.set(r.batch_id, [...(comptes.get(r.batch_id) ?? []), r.account_id]);
     const rows = db
       .prepare(
-        `SELECT b.*, p.nom AS importe_par FROM import_batch b LEFT JOIN utilisateur u ON u.id = b.utilisateur_id LEFT JOIN personne p ON p.id = u.personne_id
+        `SELECT b.*, p.nom AS importe_par FROM import_batch b LEFT JOIN membre u ON u.utilisateur_id = b.utilisateur_id AND u.espace_id = espace() LEFT JOIN personne p ON p.id = u.personne_id
          ORDER BY b.importe_le DESC, b.id DESC`,
       )
       .all() as (Omit<ImportVu, 'comptes'> & Record<string, unknown>)[];
@@ -304,7 +304,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
           const r = setTitulaires(db, id, req.body.titulaires);
           if ('error' in r) throw new Error(r.error);
           // Titulaires choisis à la main : plus rien à confirmer dans « Pour bien démarrer ».
-          db.prepare('UPDATE account SET titulaires_a_confirmer = 0 WHERE id = ?').run(id);
+          db.prepare('UPDATE main.account SET titulaires_a_confirmer = 0 WHERE id = ?').run(id);
         }
       })();
     } catch (e) {
@@ -342,13 +342,13 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (refuseCompte(reply, Number(req.params.id), 2)) return;
     const montant = typeof req.body.montant === 'number' ? req.body.montant : parseAmountFr(String(req.body.montant));
     if (!/^\d{4}-\d{2}-\d{2}$/.test(req.body.date ?? '')) return reply.code(400).send({ error: 'Date invalide.' });
-    db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, ?, ?, 'manual')
+    db.prepare(`INSERT INTO main.balance_snapshot (account_id, date, montant, source) VALUES (?, ?, ?, 'manual')
       ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`).run(Number(req.params.id), req.body.date, montant);
     return { ok: true };
   });
   app.delete<{ Params: { id: string; sid: string } }>('/api/accounts/:id/balances/:sid', async (req, reply) => {
     if (refuseCompte(reply, Number(req.params.id), 2)) return;
-    db.prepare("DELETE FROM balance_snapshot WHERE id = ? AND account_id = ? AND source = 'manual'").run(Number(req.params.sid), Number(req.params.id));
+    db.prepare("DELETE FROM main.balance_snapshot WHERE id = ? AND account_id = ? AND source = 'manual'").run(Number(req.params.sid), Number(req.params.id));
     return { ok: true };
   });
   app.get('/api/overview', async () => accounts360(db));
@@ -386,7 +386,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       return { ok: true, nb: items.length };
     }),
   );
-  app.delete<{ Params: { id: string } }>('/api/cours/:id', async (req) => (db.prepare('DELETE FROM price_quote WHERE id = ?').run(Number(req.params.id)), { ok: true }));
+  app.delete<{ Params: { id: string } }>('/api/cours/:id', async (req) => (db.prepare('DELETE FROM main.price_quote WHERE id = ?').run(Number(req.params.id)), { ok: true }));
   /** Quantité détenue d'un actif sur un compte ; un cours peut l'accompagner (même date). */
   app.put<{ Body: Record<string, unknown> }>('/api/positions', async (req, reply) =>
     placement(reply, () =>
@@ -415,7 +415,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (!/^\d{4}\*{4,}\d{4}$/.test(numero) || !b.account_id) return reply.code(400).send({ error: 'Numéro de carte masqué et compte obligatoires.' });
     const id = db.transaction(() => {
       const cardId = insert(db, 'card', { ...pick(b, CARD_FIELDS), numero_masque: numero, last4: numero.slice(-4), nom: b.nom || `Carte … ${numero.slice(-4)}`, libelle_compte: b.libelle_compte ?? null });
-      db.prepare('INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(cardId, b.mode === 'immediate' ? 'immediate' : 'deferred', b.date_effet || '1900-01-01');
+      db.prepare('INSERT INTO main.card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(cardId, b.mode === 'immediate' ? 'immediate' : 'deferred', b.date_effet || '1900-01-01');
       return cardId;
     })();
     reconcile(db);
@@ -430,7 +430,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.post<{ Params: { id: string }; Body: { mode: string; date_effet: string } }>('/api/cards/:id/modes', async (req, reply) => {
     if (!['deferred', 'immediate'].includes(req.body.mode) || !/^\d{4}-\d{2}-\d{2}$/.test(req.body.date_effet ?? ''))
       return reply.code(400).send({ error: 'Mode et date d’effet obligatoires.' });
-    db.prepare('INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, ?, ?) ON CONFLICT (card_id, date_effet) DO UPDATE SET mode = excluded.mode').run(
+    db.prepare('INSERT INTO main.card_mode (card_id, mode, date_effet) VALUES (?, ?, ?) ON CONFLICT (card_id, date_effet) DO UPDATE SET mode = excluded.mode').run(
       Number(req.params.id), req.body.mode, req.body.date_effet,
     );
     reconcile(db);
@@ -439,7 +439,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   app.delete<{ Params: { id: string; mid: string } }>('/api/cards/:id/modes/:mid', async (req, reply) => {
     const n = db.prepare('SELECT COUNT(*) FROM card_mode WHERE card_id = ?').pluck().get(Number(req.params.id)) as number;
     if (n <= 1) return reply.code(400).send({ error: 'Une carte garde au moins un mode.' });
-    db.prepare('DELETE FROM card_mode WHERE id = ? AND card_id = ?').run(Number(req.params.mid), Number(req.params.id));
+    db.prepare('DELETE FROM main.card_mode WHERE id = ? AND card_id = ?').run(Number(req.params.mid), Number(req.params.id));
     reconcile(db);
     return { ok: true };
   });
@@ -496,7 +496,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   // ---------------------------------------------------------------- Import
   /** Qui a importé : affiché dans l'historique des imports. */
   const importePar = (batches: number[], utilisateurId: number | undefined) => {
-    const set = db.prepare('UPDATE import_batch SET utilisateur_id = ? WHERE id = ?');
+    const set = db.prepare('UPDATE main.import_batch SET utilisateur_id = ? WHERE id = ?');
     for (const id of batches) set.run(utilisateurId ?? null, id);
   };
   app.post<{ Body: { files: UploadedFile[] } }>('/api/import/preview', async (req) => previewImport(db, req.body.files ?? []));
@@ -516,10 +516,10 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (e instanceof ImportError) return reply.code(409).send({ error: e.message });
     throw e;
   };
-  app.get('/api/qonto', async () => {
+  app.get('/api/qonto', async (req) => {
     const c = qontoCredentials(db);
     const derniere = db.prepare("SELECT MAX(importe_le) FROM import_batch WHERE format = 'qonto-api' AND statut = 'imported'").pluck().get() as string | null;
-    return { connecte: !!c, source: c?.source ?? null, login: c?.login ?? null, derniereSynchro: derniere ?? null, ignores: qontoIgnores(db) };
+    return { connecte: !!c, source: c?.source ?? null, login: estGestion(req) ? (c?.login ?? null) : null, derniereSynchro: derniere ?? null, ignores: qontoIgnores(db) };
   });
   // Comptes Qonto laissés de côté par la synchronisation (compte supprimé de Budgeto, compte sans intérêt).
   app.post<{ Body: { iban?: string } }>('/api/qonto/ignores', async (req, reply) => {
@@ -596,8 +596,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     if (c !== 'auto' && c != null && !db.prepare('SELECT 1 FROM category WHERE id = ?').get(Number(c))) return reply.code(400).send({ error: 'Catégorie introuvable.' });
     const set =
       c === 'auto'
-        ? db.prepare("UPDATE \"transaction\" SET category_source = NULL WHERE id = ?")
-        : db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE id = ?");
+        ? db.prepare("UPDATE main.\"transaction\" SET category_source = NULL WHERE id = ?")
+        : db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'manual' WHERE id = ?");
     db.transaction(() => {
       for (const id of ids) c === 'auto' ? set.run(id) : set.run(c == null ? null : Number(c), id);
     })();
@@ -684,12 +684,12 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
         const motif = typeof b.motif === 'string' ? b.motif.trim() : '';
         if (motif && a.nature === 'external') {
           if (refuseCompte(reply, a.id, 2)) return;
-          db.prepare('UPDATE account SET motif_libelle = ? WHERE id = ?').run(motif, a.id);
+          db.prepare('UPDATE main.account SET motif_libelle = ? WHERE id = ?').run(motif, a.id);
           const norm = (x: string) => x.toUpperCase().replace(/\s/g, '');
           if (norm(t.libelle_brut).includes(norm(motif))) v.contrepartie_manuelle = null;
         }
       }
-      db.prepare('DELETE FROM transfer_link WHERE confirme = 1 AND (tx_out_id = ? OR tx_in_id = ?)').run(id, id);
+      db.prepare('DELETE FROM main.transfer_link WHERE confirme = 1 AND (tx_out_id = ? OR tx_in_id = ?)').run(id, id);
       needsReconcile = true;
       needsCategorize = true;
     }
@@ -1043,7 +1043,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     const o = db.prepare('SELECT montant, account_id FROM "transaction" WHERE id = ?').get(outId) as any;
     const i = db.prepare('SELECT montant, account_id FROM "transaction" WHERE id = ?').get(inId) as any;
     if (!o || !i || o.montant !== -i.montant || o.account_id === i.account_id) return reply.code(400).send({ error: 'Paire invalide.' });
-    db.prepare('INSERT INTO transfer_link (tx_out_id, tx_in_id, confirme) VALUES (?, ?, 1)').run(outId, inId);
+    db.prepare('INSERT INTO main.transfer_link (tx_out_id, tx_in_id, confirme) VALUES (?, ?, 1)').run(outId, inId);
     reconcile(db);
     return { ok: true };
   });

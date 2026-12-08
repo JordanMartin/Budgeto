@@ -29,6 +29,8 @@ export function registerDemarrageRoutes(app: FastifyInstance, db: DB) {
 
   app.get('/api/demarrage', async (req) => {
     const u = req.utilisateur!;
+    // Consultation : rien à régler, pas de liste.
+    if (u.consultation) return { etape: null, liste: { masquee: true, lignes: [], faites: 0 } };
     return { etape: etapeDemarrage(db, u), liste: listeDemarrage(db, u, peutRegler(req)) };
   });
 
@@ -36,7 +38,7 @@ export function registerDemarrageRoutes(app: FastifyInstance, db: DB) {
     const u = req.utilisateur!;
     if (etapeDemarrage(db, u) !== 'foyer') return reply.code(409).send({ error: 'Le foyer est déjà décrit : modifiez-le dans Configuration.' });
     try {
-      return decrireFoyer(db, u.id, req.body ?? {});
+      return decrireFoyer(db, u, req.body ?? {});
     } catch (e) {
       return fail(reply, e);
     }

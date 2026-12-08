@@ -10,6 +10,7 @@ import { useApi } from '../hooks';
 import { AchatModal, ATraiterListe, euros, nbATraiter, POTS, type AchatPonctuel, type PilotageMois } from './Pilotage';
 import { TransactionDrawer } from './TransactionDrawer';
 import { PourBienDemarrer } from './PourBienDemarrer';
+import { useLectureSeule } from '../lecture';
 
 type Tone = 'neutral' | 'brand' | 'credit' | 'warning' | 'danger';
 
@@ -84,8 +85,9 @@ export function Accueil({ meta, params, refreshMeta, moi, setVue }: ScreenProps)
   const parPersonne = (t?.personnes ?? []).filter((p) => p.id != null && p.revenus > 0);
   const pace = Math.round((data?.rythme ?? 0) * 100);
   const enCours = data ? data.rythme > 0 && data.rythme < 1 : false;
+  const lecture = useLectureSeule();
   const autres = { aVerifier: data?.aTraiter.aVerifier.total ?? 0, anomalies: meta?.anomalies ?? 0 };
-  const nbTodo = data ? nbATraiter(data.budget, autres) : 0;
+  const nbTodo = data ? nbATraiter(data.budget, autres, lecture) : 0;
   const fraicheur = data?.derniereOperation
     ? `Données importées jusqu’au ${formatDate(data.derniereOperation)}` +
       (() => {
@@ -419,7 +421,7 @@ function BudgetPanel({ data, enCours, pace }: { data: Dashboard; enCours: boolea
       {vide ? (
         <div className="dash-empty row">
           <span className="muted">Ni revenu fixe, ni charge fixe, ni enveloppe sur ce mois.</span>
-          <Button size="sm" onClick={() => navigate('budget', { mois: data.mois })}>
+          <Button data-ecriture size="sm" onClick={() => navigate('budget', { mois: data.mois })}>
             Préparer le budget
           </Button>
         </div>
@@ -512,7 +514,7 @@ function BudgetPanel({ data, enCours, pace }: { data: Dashboard; enCours: boolea
             ) : (
               <div className="row">
                 <span className="muted">Aucune enveloppe sur ce mois.</span>
-                <Button size="sm" onClick={() => navigate('budget', { mois: data.mois, voir: 'enveloppes' })}>
+                <Button data-ecriture size="sm" onClick={() => navigate('budget', { mois: data.mois, voir: 'enveloppes' })}>
                   Poser une enveloppe
                 </Button>
               </div>

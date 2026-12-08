@@ -6,6 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
+import { definirEspaceParDefaut } from '../src/acces.js';
 import { openDb } from '../src/db.js';
 import { commitImport } from '../src/domain/importer.js';
 import { categorize } from '../src/domain/rules.js';
@@ -18,6 +19,7 @@ import { createAccount, createCard, csvBrut, personneId, type Line } from '../te
 const file = process.argv[2] ?? 'capture.db';
 rmSync(file, { force: true });
 const db = openDb(file);
+definirEspaceParDefaut(db, 1);
 
 const ALEX = '00040000031';
 const SAM = '00040000032';
@@ -30,8 +32,8 @@ const samPerso = createAccount(db, { numero: SAM2, nom: 'Compte perso Sam', titu
 const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', titulaires: ['Alex', 'Sam'] });
 createAccount(db, { numero: LDDS, nom: 'LDDS commun', groupe: 'epargne', type: 'livret', titulaires: ['Alex', 'Sam'] });
 // Courant Sam : visible en totaux seulement ; Compte perso Sam : privé.
-db.prepare("UPDATE account SET visibilite = 'totaux' WHERE id = ?").run(sam);
-db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(samPerso);
+db.prepare("UPDATE main.account SET visibilite = 'totaux' WHERE id = ?").run(sam);
+db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(samPerso);
 createCard(db, joint, '4810********6565', 'immediate', 'Alex');
 
 const lines: Record<string, Line[]> = { [ALEX]: [], [SAM]: [], [JOINT]: [], [LDDS]: [], [SAM2]: [] };
@@ -85,7 +87,8 @@ createRecurring(db, { nom: 'Salaire Alex', libelle_op: 'contient', libelle_valeu
 createRecurring(db, { nom: 'Salaire Sam', libelle_op: 'contient', libelle_valeur: 'SALAIRE GLOBEX', account_id: sam, montant_attendu: 260000, jour: 1, sens: 'credit' });
 
 for (const nom of ['Alex', 'Sam']) {
-  const uid = Number(db.prepare('INSERT INTO utilisateur (personne_id, gestion) VALUES (?, 1)').run(personneId(db, nom)).lastInsertRowid);
+  const uid = Number(db.prepare('INSERT INTO utilisateur (nom, espace_id) VALUES (?, 1)').run(nom).lastInsertRowid);
+  db.prepare('INSERT INTO membre (espace_id, utilisateur_id, personne_id, gestion) VALUES (1, ?, ?, 1)').run(uid, personneId(db, nom));
   for (let i = 0; i < 300; i++) {
     const code = `capture${nom.toLowerCase()}${i || ''}`;
     db.prepare('INSERT INTO recovery_code (hash, utilisateur_id) VALUES (?, ?)').run(createHash('sha256').update(code).digest('hex'), uid);

@@ -48,9 +48,17 @@ describe('Premier lancement guidé', () => {
     expect((await send('POST', '/api/demarrage/foyer', { prenom: 'Alex' })).statusCode).toBe(409);
     const liste = (await get('/api/demarrage')).liste;
     expect(liste.lignes.map((l: { id: string }) => l.id)).toEqual(['foyer', 'source', 'budget', 'epargne']);
-    expect(liste.lignes[0]).toMatchObject({ fait: true, detail: 'Alex, seul' });
+    expect(liste.lignes[0]).toMatchObject({ fait: true, detail: 'Alex uniquement, sans foyer' });
     await send('POST', '/api/demarrage/fin', {});
     expect((await get('/api/moi')).demarrage).toBeNull();
+
+    // Un nouvel espace (comme à l'inscription) : la personne existe déjà à son nom, le parcours reprend au foyer.
+    const espace = await send('POST', '/api/espaces', { nom: 'Espace de test' });
+    expect(espace.statusCode).toBe(200);
+    const moi = await get('/api/moi');
+    expect(moi).toMatchObject({ personne: 'Alex', demarrage: 'foyer', espace: { nom: 'Espace de test' } });
+    expect((await send('POST', '/api/demarrage/foyer', { prenom: 'Alexandre', autres: ['Sam'], organisation: 'commun' })).statusCode).toBe(200);
+    expect(await get('/api/moi')).toMatchObject({ personne: 'Alexandre', demarrage: 'source', vue: 'moi' });
   });
 
   it('foyer : comptes et carte créés sans question à l’import, puis « à qui » et charges fixes depuis la liste', async () => {

@@ -6,6 +6,8 @@ import { api, setUnauthorizedHandler, type Meta, type Moi } from './api';
 import { AppNav, Button, Icon, Segmented, type AppNavItem } from './ds';
 import { currentTheme, toggleTheme } from './theme';
 import { Login } from './screens/Login';
+import { LectureSeule } from './lecture';
+import { EspaceMenu, RejoindreEspace, SansEspace } from './screens/Espaces';
 import { Transactions } from './screens/Transactions';
 import { Accueil } from './screens/Accueil';
 import { Comptes } from './screens/Comptes';
@@ -64,15 +66,22 @@ type AuthState = 'loading' | 'setup' | 'login' | 'ok';
 
 /** Lien d'invitation : #/invitation/<jeton>. */
 const invitationToken = () => window.location.hash.match(/^#\/?invitation\/([\w-]+)/)?.[1] ?? null;
+/** Lien d'inscription de l'administrateur : #/inscription/<jeton>. */
+const inscriptionToken = () => window.location.hash.match(/^#\/?inscription\/([\w-]+)/)?.[1] ?? null;
 
 export function App() {
   const [auth, setAuth] = useState<AuthState>('loading');
+  const [setupCode, setSetupCode] = useState(false);
   const [route, setRoute] = useState(readRoute);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [theme, setTheme] = useState(currentTheme);
   const [palette, setPalette] = useState(false);
   const [moi, setMoi] = useState<Moi | null>(null);
   const [invitation, setInvitation] = useState(invitationToken);
+  const [inscription, setInscription] = useState(inscriptionToken);
+  const [inscriptionLibre, setInscriptionLibre] = useState(false);
+  // Lien d'invitation ouvert par quelqu'un qui a déjà une connexion : il se connecte, puis rejoint l'espace.
+  const [dejaInscrit, setDejaInscrit] = useState(false);
 
   // Ctrl K / ⌘ K : recherche rapide. « G » puis une lettre : aller à un écran (hors champs de saisie).
   useEffect(() => {
@@ -96,7 +105,9 @@ export function App() {
   }, []);
 
   const checkAuth = useCallback(async () => {
-    const s = await api<{ authenticated: boolean; setupRequired: boolean }>('/api/auth/status');
+    const s = await api<{ authenticated: boolean; setupRequired: boolean; setupCodeRequired?: boolean; inscriptionLibre?: boolean }>('/api/auth/status');
+    setSetupCode(!!s.setupCodeRequired);
+    setInscriptionLibre(!!s.inscriptionLibre);
     setAuth(s.authenticated ? 'ok' : s.setupRequired ? 'setup' : 'login');
   }, []);
 
@@ -139,13 +150,13 @@ export function App() {
     else setMoi(null);
   }, [auth, refreshMoi]);
 
-  // Déjà connecté : le lien d'invitation ne sert pas.
+  // Lien d'inscription ouvert déjà connecté : il ne sert pas.
   useEffect(() => {
-    if (auth === 'ok' && invitation) {
-      setInvitation(null);
+    if (auth === 'ok' && inscription) {
+      setInscription(null);
       navigate('accueil');
     }
-  }, [auth, invitation]);
+  }, [auth, inscription]);
 
   /** Bascule Moi / Foyer : mémorisée pour l'utilisateur, l'écran est rechargé avec la nouvelle vue. */
   const setVue = async (vue: 'moi' | 'foyer') => {
@@ -155,9 +166,19 @@ export function App() {
     setRoute((r) => ({ ...readRoute(), n: r.n + 1 }));
   };
 
+  // Consultation : la classe est posée sur <body>, pour couvrir aussi les menus et fenêtres affichés hors de l'application.
+  useEffect(() => {
+    document.body.classList.toggle('lecture-seule', !!moi?.consultation);
+  }, [moi?.consultation]);
+
   setIconRegistry(meta);
   if (auth === 'loading') return null;
-  if (invitation && auth !== 'ok')
+  const finInvitation = () => {
+    setInvitation(null);
+    navigate('accueil');
+  };
+  if (invitation && auth === 'ok') return <RejoindreEspace invitation={invitation} onDone={finInvitation} />;
+  if (invitation && auth !== 'ok' && !dejaInscrit)
     return (
       <Login
         setup={false}
@@ -167,13 +188,32 @@ export function App() {
           navigate('accueil');
           setAuth('ok');
         }}
+        onCancel={() => setDejaInscrit(true)}
+      />
+    );
+  if (inscription && auth === 'login')
+    return (
+      <Login
+        setup={false}
+        inscription={inscription}
+        onDone={() => {
+          setInscription(null);
+          navigate('accueil');
+          setAuth('ok');
+        }}
         onCancel={() => {
-          setInvitation(null);
+          setInscription(null);
           navigate('accueil');
         }}
       />
     );
-  if (auth !== 'ok') return <Login setup={auth === 'setup'} onDone={() => setAuth('ok')} />;
+  if (auth !== 'ok') return <Login setup={auth === 'setup'} setupCode={setupCode} inscriptionLibre={inscriptionLibre} onDone={() => setAuth('ok')} />;
+  const logout = async () => {
+    await api('/api/auth/logout', { method: 'POST' });
+    setAuth('login');
+  };
+  // Connexion rattachée à aucun espace : en créer un.
+  if (moi && !moi.espace) return <SansEspace onLogout={logout} />;
   // Premier lancement : foyer puis première source, avant l'application.
   if (moi?.demarrage) return <Demarrage moi={moi} meta={meta} refreshMoi={refreshMoi} refreshMeta={refreshMeta} />;
   // Bascule proposée dès que le foyer compte au moins deux personnes.
@@ -194,22 +234,20 @@ export function App() {
     { id: 'comptes', label: 'Comptes', icon: 'wallet', section: 'Patrimoine' },
     { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined, section: 'Gérer' },
     // Les catégories se règlent depuis Configuration (carte de synthèse).
-    { id: 'configuration', label: 'Configuration', icon: 'settings', count: meta?.aValider || undefined, subs: [
-      ...(meta?.aValider ? [{ label: `À valider (${meta.aValider.toLocaleString('fr-FR')})`, href: '#/categories?voir=revue' }] : []),
+    // En consultation, la revue des catégories (à valider) appartient à qui gère l'espace.
+    { id: 'configuration', label: 'Configuration', icon: 'settings', count: (!moi?.consultation && meta?.aValider) || undefined, subs: [
+      ...(meta?.aValider && !moi?.consultation ? [{ label: `À valider (${meta.aValider.toLocaleString('fr-FR')})`, href: '#/categories?voir=revue' }] : []),
       { label: 'Foyer', href: '#/configuration?voir=foyer' },
       { label: 'Membres', href: '#/configuration?voir=membres' },
       { label: 'Catégories', href: '#/categories' },
       { label: 'Sécurité', href: '#/configuration?voir=securite' },
+      ...(moi?.admin ? [{ label: 'Instance', href: '#/configuration?voir=instance' }] : []),
     ] },
   ];
 
-  const logout = async () => {
-    await api('/api/auth/logout', { method: 'POST' });
-    setAuth('login');
-  };
-
   const props = { meta, refreshMeta, params: route.params, moi, refreshMoi, setVue };
   return (
+    <LectureSeule.Provider value={!!moi?.consultation}>
     <div className="app">
       <AppNav
         items={items}
@@ -218,6 +256,13 @@ export function App() {
         onSelect={(id) => navigate(id as Screen)}
         top={
           <div className="nav-top">
+            {moi ? <EspaceMenu moi={moi} /> : null}
+            {moi?.consultation ? (
+              <div className="nav-consultation caption" role="note">
+                <Icon name="eye" />
+                <span>Consultation : vous voyez ce qui est partagé avec vous, sans rien modifier.</span>
+              </div>
+            ) : null}
             {multi && moi ? (
               moi.personne_id != null ? (
                 <div className="nav-vue">
@@ -242,13 +287,13 @@ export function App() {
               <span>Rechercher</span>
               <kbd>{MAC ? '⌘ K' : 'Ctrl K'}</kbd>
             </button>
-            <button type="button" className="nav-import" aria-current={route.screen === 'import' ? 'page' : undefined} onClick={() => navigate('import')}>
+            {moi?.consultation ? null : <button type="button" className="nav-import" aria-current={route.screen === 'import' ? 'page' : undefined} onClick={() => navigate('import')}>
               <Icon name="upload" />
               <span className="nav-import-text">
                 Importer des relevés
                 <span className="caption">{lastImportLabel(meta?.dernierImport)}</span>
               </span>
-            </button>
+            </button>}
           </div>
         }
         footer={
@@ -275,6 +320,7 @@ export function App() {
       {route.screen === 'categories' && <Categories key={route.n} {...props} />}
       </>}
     </div>
+    </LectureSeule.Provider>
   );
 }
 

@@ -49,6 +49,7 @@ export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: Sc
             <p className="muted" style={{ margin: 0 }}>Les personnes du foyer sont titulaires des comptes, porteuses des cartes et ont leur part des charges fixes. Chaque opération est rattachée à une personne, ce qui permet de filtrer ses dépenses et ses revenus.</p>
           </div>
         </header>
+        {moi?.espace ? <EspaceCard moi={moi} onChange={refreshMoi} /> : null}
         <Personnes personnes={personnes.data ?? []} onChange={refresh} gestion={!!moi?.gestion} />
         <Rattachement multi={(personnes.data?.length ?? 0) > 1} />
       </section>
@@ -83,15 +84,95 @@ export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: Sc
       <div id="securite">
         <Security />
       </div>
+
+      {moi?.admin ? (
+        <section id="instance" className="stack-lg" aria-labelledby="titre-instance">
+          <header className="config-section-head">
+            <div>
+              <h2 id="titre-instance" className="section-title">Instance</h2>
+              <p className="muted" style={{ margin: 0 }}>Vous administrez cette installation de Budgeto : qui peut s’inscrire, et les espaces qu’elle héberge.</p>
+            </div>
+          </header>
+          <Instance moi={moi} />
+        </section>
+      ) : null}
     </main>
+  );
+}
+
+/** Espace ouvert : son nom (modifiable par qui le gère) et la possibilité de le quitter. */
+function EspaceCard({ moi, onChange }: { moi: Moi; onChange: () => void }) {
+  const [nom, setNom] = useState(moi.espace?.nom ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [quitter, setQuitter] = useState(false);
+  const modifie = nom.trim() !== '' && nom.trim() !== moi.espace?.nom;
+  const run = async (fn: () => Promise<void>) => {
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const renommer = () =>
+    run(async () => {
+      await api('/api/espaces/courant', { method: 'PATCH', body: { nom: nom.trim() } });
+      onChange();
+    });
+  const partir = () =>
+    run(async () => {
+      await api('/api/espaces/courant/moi', { method: 'DELETE' });
+      window.location.hash = '#/accueil';
+      window.location.reload();
+    });
+  return (
+    <Panel title="Espace" icon="layers" subtitle="Comptes, catégories et budget de cet espace. Vous passez d’un espace à l’autre depuis le haut du menu.">
+      <div className="stack">
+        {moi.gestion ? (
+          <form className="row" style={{ alignItems: 'flex-end' }} onSubmit={(e) => (e.preventDefault(), renommer())}>
+            <Field label="Nom de l’espace" value={nom} onChange={(e) => setNom(e.target.value)} maxLength={60} />
+            <Button type="submit" disabled={!modifie}>Renommer</Button>
+          </form>
+        ) : (
+          <p style={{ margin: 0 }}><b>{moi.espace?.nom}</b></p>
+        )}
+        {moi.gestion ? (
+          <div className="row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+            <a className="bd-btn bd-btn-secondary bd-btn-sm" href="/api/espaces/courant/export" download style={{ textDecoration: 'none' }}>
+              <Icon name="download" /> Exporter l’espace
+            </a>
+            <span className="caption">Toutes ses données en JSON, sans les clés bancaires.</span>
+          </div>
+        ) : null}
+        {error ? <Alert tone="danger" title="Action refusée">{error}</Alert> : null}
+        {quitter ? (
+          <Alert
+            tone="warning"
+            title="Quitter cet espace ?"
+            action={
+              <div className="row">
+                <Button variant="quiet" onClick={() => setQuitter(false)}>Annuler</Button>
+                <Button onClick={partir}>Quitter</Button>
+              </div>
+            }
+          >
+            Vous ne le verrez plus ; il faudra une nouvelle invitation pour y revenir. Votre connexion et vos autres espaces sont conservés.
+          </Alert>
+        ) : (
+          <div>
+            <Button variant="quiet" size="sm" icon="logout" onClick={() => setQuitter(true)}>Quitter cet espace</Button>
+          </div>
+        )}
+      </div>
+    </Panel>
   );
 }
 
 interface Membre {
   id: number;
   nom: string;
-  utilisateur: { id: number; gestion: number; passkeys: number; derniere_connexion: string | null } | null;
-  invitation: { id: number; expires_at: string } | null;
+  utilisateur: { id: number; gestion: number; consultation: number; passkeys: number; derniere_connexion: string | null } | null;
+  invitation: { id: number; expires_at: string; consultation: number } | null;
 }
 
 /** Durée restante d'une invitation (« 47 h », « 20 min »). */
@@ -102,22 +183,38 @@ function restant(utc: string) {
   return h >= 1 ? `${h} h` : `${Math.max(1, Math.round(ms / 60000))} min`;
 }
 
+type RoleInvite = 'consultation' | 'membre';
+const ROLES_INVITE: { value: RoleInvite; label: string; aide: string }[] = [
+  { value: 'consultation', label: 'Consultation', aide: 'Voit les comptes partagés avec lui et leur budget, sans rien pouvoir modifier.' },
+  { value: 'membre', label: 'Membre', aide: 'Voit les comptes partagés et modifie ce qu’il voit (catégories, budget, imports de ses comptes).' },
+];
+const ROLES = [
+  { value: 'consultation', label: 'Consultation' },
+  { value: 'membre', label: 'Membre' },
+  { value: 'gestion', label: 'Gère l’espace' },
+];
+const roleDe = (u: { gestion: number; consultation: number }) => (u.gestion ? 'gestion' : u.consultation ? 'consultation' : 'membre');
+
 function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; personnes: Personne[]; organisation: 'commun' | 'separe'; onChange: () => void }) {
   const membres = useApi<{ moi: number; gestion: number; membres: Membre[] }>(`/api/foyer/membres?n=${personnes.length}`);
   const [lien, setLien] = useState<{ nom: string; lien: string; expires_at: string } | null>(null);
   const [copie, setCopie] = useState(false);
   const [retirer, setRetirer] = useState<Membre | null>(null);
   const [choix, setChoix] = useState('');
+  // Invitation en préparation : la personne et le rôle qu'elle aura.
+  const [aInviter, setAInviter] = useState<{ membre: Membre; role: RoleInvite } | null>(null);
   const { error, run } = useSave(() => (membres.reload(), onChange()));
   const gestion = !!membres.data?.gestion;
   const nbGestion = membres.data?.membres.filter((m) => m.utilisateur?.gestion).length ?? 0;
 
-  const inviter = (m: Membre) =>
+  const inviter = (m: Membre, role: RoleInvite) =>
     run(async () => {
-      const r = await api<{ lien: string; expires_at: string }>('/api/foyer/invitations', { body: { personne_id: m.id } });
+      const r = await api<{ lien: string; expires_at: string }>('/api/foyer/invitations', { body: { personne_id: m.id, role } });
       setCopie(false);
+      setAInviter(null);
       setLien({ nom: m.nom, ...r });
     });
+  const changerRole = (u: NonNullable<Membre['utilisateur']>, role: string) => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { role } }));
   const copier = async () => {
     try {
       await navigator.clipboard.writeText(lien!.lien);
@@ -165,20 +262,32 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
                     {u.derniere_connexion ? ` · connecté le ${formatDate(u.derniere_connexion.slice(0, 10))}` : ''}
                   </span>
                 ) : m.invitation ? (
-                  <span className="caption">Invitation envoyée, valable encore {restant(m.invitation.expires_at)}</span>
+                  <span className="caption">
+                    Invitation {m.invitation.consultation ? 'en consultation ' : ''}envoyée, valable encore {restant(m.invitation.expires_at)}
+                  </span>
                 ) : (
                   <span className="caption">Pas de connexion</span>
                 )}
               </div>
               <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                {u?.gestion ? <Badge tone="brand">Gère le foyer</Badge> : u ? <Badge tone="credit">Connecté</Badge> : m.invitation ? <Badge tone="warning">Invité</Badge> : null}
                 {gestion && u && !vous ? (
                   <>
-                    <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { gestion: !u.gestion } }))}>
-                      {u.gestion ? 'Retirer la gestion' : 'Donner la gestion'}
-                    </Button>
+                    <select
+                      className="bd-input membre-role"
+                      aria-label={`Rôle de ${m.nom}`}
+                      value={roleDe(u)}
+                      onChange={(e) => changerRole(u, e.target.value)}
+                    >
+                      {ROLES.map((r) => (
+                        <option key={r.value} value={r.value}>{r.label}</option>
+                      ))}
+                    </select>
                     <Button size="sm" variant="quiet" onClick={() => setRetirer(m)}>Retirer l’accès</Button>
                   </>
+                ) : u ? (
+                  <Badge tone={u.gestion ? 'brand' : u.consultation ? 'neutral' : 'credit'}>{ROLES.find((r) => r.value === roleDe(u))!.label}</Badge>
+                ) : m.invitation ? (
+                  <Badge tone="warning">Invité</Badge>
                 ) : null}
                 {gestion && vous && u?.gestion && nbGestion > 1 ? (
                   <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { gestion: false } }))}>
@@ -190,7 +299,7 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
                     {m.invitation ? (
                       <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/invitations/${m.invitation!.id}`, { method: 'DELETE' }))}>Annuler</Button>
                     ) : null}
-                    <Button size="sm" icon="send" onClick={() => inviter(m)}>{m.invitation ? 'Nouveau lien' : 'Inviter'}</Button>
+                    <Button size="sm" icon="send" onClick={() => setAInviter({ membre: m, role: 'consultation' })}>{m.invitation ? 'Nouveau lien' : 'Inviter'}</Button>
                   </>
                 ) : null}
               </div>
@@ -225,12 +334,33 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
         ) : null}
         {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
       </div>
+      {aInviter ? (
+        <Modal title={`Inviter ${aInviter.membre.nom}`} subtitle="Un lien à usage unique, à lui envoyer. Ce rôle se change ensuite à tout moment." onClose={() => setAInviter(null)}>
+          <div className="stack">
+            <div className="stack" role="radiogroup" aria-label="Rôle">
+              {ROLES_INVITE.map((r) => (
+                <label key={r.value} className="role-choix">
+                  <input type="radio" name="role" checked={aInviter.role === r.value} onChange={() => setAInviter({ ...aInviter, role: r.value })} />
+                  <span>
+                    <b>{r.label}</b>
+                    <span className="caption">{r.aide}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="row row-end">
+              <Button variant="quiet" onClick={() => setAInviter(null)}>Annuler</Button>
+              <Button variant="primary" icon="send" onClick={() => inviter(aInviter.membre, aInviter.role)}>Créer le lien</Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
       {lien ? (
         <Modal title={`Inviter ${lien.nom}`} subtitle={`Lien à usage unique, valable ${restant(lien.expires_at)}. Envoyez-le à ${lien.nom} par le moyen de votre choix.`} onClose={() => setLien(null)}>
           <div className="stack">
             <Field label="Lien d’invitation" value={lien.lien} readOnly onFocus={(e) => e.target.select()} />
             <p className="caption" style={{ margin: 0 }}>
-              En l’ouvrant, {lien.nom} crée sa passkey et arrive dans le foyer. Un nouveau lien remplace celui-ci.
+              En l’ouvrant, {lien.nom} crée sa passkey, ou se connecte avec la sienne s’il utilise déjà Budgeto, et rejoint cet espace. Un nouveau lien remplace celui-ci.
             </p>
             <div className="row row-end">
               <Button variant="quiet" onClick={() => setLien(null)}>Fermer</Button>
@@ -240,7 +370,7 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
         </Modal>
       ) : null}
       {retirer ? (
-        <Modal title={`Retirer l’accès de ${retirer.nom} ?`} subtitle="Ses passkeys et ses sessions sont supprimées. La personne, ses comptes et ses opérations restent dans le foyer." onClose={() => setRetirer(null)}>
+        <Modal title={`Retirer l’accès de ${retirer.nom} ?`} subtitle="Il ne voit plus cet espace ; sa connexion et ses autres espaces restent. La personne, ses comptes et ses opérations restent ici." onClose={() => setRetirer(null)}>
           <div className="row row-end">
             <Button variant="quiet" onClick={() => setRetirer(null)}>Annuler</Button>
             <Button variant="danger" onClick={() => run(async () => (await api(`/api/foyer/membres/${retirer.utilisateur!.id}`, { method: 'DELETE' }), setRetirer(null)))}>
@@ -396,6 +526,131 @@ function Rattachement({ multi }: { multi: boolean }) {
           : 'Ajoutez une deuxième personne pour voir le filtre Personne dans Transactions et Analyse.'}
       </p>
     </Panel>
+  );
+}
+
+interface EspaceInstance { id: number; nom: string; created_at: string; membres: number; gestionnaires: string | null; operations: number }
+interface LienInscription { id: number; note: string | null; expires_at: string; used_at: string | null; inscrit: string | null; etat: 'actif' | 'utilise' | 'expire' }
+
+/** Administration de l'instance : liens d'inscription et espaces hébergés. */
+function Instance({ moi }: { moi: Moi }) {
+  const espaces = useApi<{ inscriptionLibre: boolean; espaces: EspaceInstance[] }>('/api/admin/espaces');
+  const liens = useApi<LienInscription[]>('/api/admin/inscriptions');
+  const [note, setNote] = useState('');
+  const [lien, setLien] = useState<{ lien: string; expires_at: string } | null>(null);
+  const [copie, setCopie] = useState(false);
+  const [supprimer, setSupprimer] = useState<EspaceInstance | null>(null);
+  const [confirmation, setConfirmation] = useState('');
+  const { error, run } = useSave(() => (espaces.reload(), liens.reload()));
+  const creer = () =>
+    run(async () => {
+      setLien(await api<{ lien: string; expires_at: string }>('/api/admin/inscriptions', { body: { note: note.trim() || undefined } }));
+      setCopie(false);
+      setNote('');
+    });
+  const ETATS = { actif: 'Valable', utilise: 'Utilisé', expire: 'Expiré' } as const;
+
+  return (
+    <>
+      <Panel
+        title="Inscription"
+        icon="key"
+        subtitle={
+          espaces.data?.inscriptionLibre
+            ? 'Inscription libre ouverte (INSCRIPTION_LIBRE) : chacun peut créer son compte depuis la page de connexion. Les liens restent utilisables.'
+            : 'Sur lien seulement : chaque lien crée un compte et son espace, une seule fois, pendant 7 jours. L’inscription libre s’active par INSCRIPTION_LIBRE=1.'
+        }
+      >
+        <div className="stack">
+          <form className="row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }} onSubmit={(e) => (e.preventDefault(), creer())}>
+            <Field label="Pour qui (note pour vous)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={80} placeholder="Camille" />
+            <Button type="submit" icon="plus">Créer un lien d’inscription</Button>
+          </form>
+          {lien ? (
+            <Alert tone="success" title="Lien créé, à envoyer">
+              <div className="stack" style={{ marginTop: 8 }}>
+                <Field label="Lien d’inscription" value={lien.lien} readOnly onFocus={(e) => e.target.select()} />
+                <div>
+                  <Button
+                    size="sm"
+                    icon={copie ? 'check' : 'copy'}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(lien.lien);
+                        setCopie(true);
+                      } catch {
+                        /* le lien reste affiché */
+                      }
+                    }}
+                  >
+                    {copie ? 'Lien copié' : 'Copier le lien'}
+                  </Button>
+                </div>
+              </div>
+            </Alert>
+          ) : null}
+          {(liens.data ?? []).map((l) => (
+            <div key={l.id} className="row config-line">
+              <div className="stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                <b>{l.note || 'Lien sans note'}</b>
+                <span className="caption">
+                  {l.etat === 'utilise' ? `Utilisé par ${l.inscrit ?? 'un compte supprimé'}` : l.etat === 'actif' ? `Valable encore ${restant(l.expires_at)}` : 'Expiré'}
+                </span>
+              </div>
+              <Badge tone={l.etat === 'actif' ? 'brand' : l.etat === 'utilise' ? 'credit' : 'neutral'}>{ETATS[l.etat]}</Badge>
+              {l.etat === 'actif' ? (
+                <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/admin/inscriptions/${l.id}`, { method: 'DELETE' }))}>Annuler</Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </Panel>
+      <Panel title="Espaces" icon="layers" subtitle="Les espaces de l’instance. Vous ne voyez pas leurs données, seulement leur volume.">
+        <div className="stack">
+          {(espaces.data?.espaces ?? []).map((e) => (
+            <div key={e.id} className="row config-line">
+              <div className="stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                <b>
+                  {e.nom}
+                  {e.id === moi.espace?.id ? ' (ouvert)' : ''}
+                </b>
+                <span className="caption">
+                  {e.gestionnaires ? `Géré par ${e.gestionnaires}` : 'Sans gestionnaire'} · {e.membres} membre{e.membres > 1 ? 's' : ''} ·{' '}
+                  {e.operations.toLocaleString('fr-FR')} opération{e.operations > 1 ? 's' : ''} · créé le {formatDate(e.created_at.slice(0, 10))}
+                </span>
+              </div>
+              <Button size="sm" variant="quiet" icon="trash" onClick={() => (setSupprimer(e), setConfirmation(''))}>Supprimer</Button>
+            </div>
+          ))}
+          {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
+        </div>
+      </Panel>
+      {supprimer ? (
+        <Modal
+          title={`Supprimer « ${supprimer.nom} » ?`}
+          subtitle="Ses comptes, opérations, catégories et budget sont effacés définitivement. Ses membres gardent leur connexion et leurs autres espaces."
+          onClose={() => setSupprimer(null)}
+        >
+          <form
+            className="stack"
+            onSubmit={(ev) => (
+              ev.preventDefault(),
+              run(async () => {
+                await api(`/api/admin/espaces/${supprimer.id}`, { method: 'DELETE', body: { confirmation } });
+                setSupprimer(null);
+                if (supprimer.id === moi.espace?.id) window.location.reload();
+              })
+            )}
+          >
+            <Field label={`Saisissez « ${supprimer.nom} » pour confirmer`} value={confirmation} onChange={(ev) => setConfirmation(ev.target.value)} autoComplete="off" />
+            <div className="row row-end">
+              <Button variant="quiet" onClick={() => setSupprimer(null)}>Annuler</Button>
+              <Button variant="danger" type="submit" disabled={confirmation.trim() !== supprimer.nom}>Supprimer l’espace</Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+    </>
   );
 }
 

@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
+import { definirEspaceParDefaut } from '../src/acces.js';
 import { openDb } from '../src/db.js';
 import { commitImport } from '../src/domain/importer.js';
 import { categorize } from '../src/domain/rules.js';
@@ -14,6 +15,7 @@ import { createAccount, createCard, csvBrut, personneId, type Line } from '../te
 const file = process.argv[2] ?? 'capture.db';
 rmSync(file, { force: true });
 const db = openDb(file);
+definirEspaceParDefaut(db, 1);
 
 const ALEX = '00040000031';
 const SAM = '00040000032';
@@ -23,17 +25,17 @@ createAccount(db, { numero: ALEX, nom: 'Courant Alex', titulaires: ['Alex'] });
 const sam = createAccount(db, { numero: SAM, nom: 'Courant Sam', titulaires: ['Sam'] });
 const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', titulaires: ['Alex', 'Sam'] });
 createAccount(db, { numero: LDDS, nom: 'LDDS commun', groupe: 'epargne', type: 'livret', titulaires: ['Alex', 'Sam'] });
-db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(sam);
+db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(sam);
 createCard(db, joint, '4810********6565', 'deferred', 'Alex');
 
 const cat = (nom: string, parent?: number, couleur?: string) =>
-  Number(db.prepare('INSERT INTO category (nom, parent_id, couleur) VALUES (?, ?, ?)').run(nom, parent ?? null, couleur ?? null).lastInsertRowid);
+  Number(db.prepare('INSERT INTO main.category (nom, parent_id, couleur) VALUES (?, ?, ?)').run(nom, parent ?? null, couleur ?? null).lastInsertRowid);
 const logement = cat('Logement', undefined, '#3340c7');
 const pret = cat('Prêt immobilier', logement);
 const cera = createAccount(db, { nom: 'Prêt CERA', nature: 'external', motif: 'VIR CERA PRET', titulaires: ['Alex', 'Sam'], passage: true });
-db.prepare("UPDATE account SET categorie_id = ?, institution = 'Crédit Agricole' WHERE id = ?").run(pret, cera);
+db.prepare("UPDATE main.account SET categorie_id = ?, institution = 'Crédit Agricole' WHERE id = ?").run(pret, cera);
 createAccount(db, { nom: 'PEA Alex', nature: 'external', groupe: 'placement', type: 'pea', motif: 'VIR PEA ALEX', titulaires: ['Alex'] });
-db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES ((SELECT id FROM account WHERE nom = 'PEA Alex'), '2026-11-15', 320000, 'manual')").run();
+db.prepare("INSERT INTO main.balance_snapshot (account_id, date, montant, source) VALUES ((SELECT id FROM account WHERE nom = 'PEA Alex'), '2026-11-15', 320000, 'manual')").run();
 
 const lines: Record<string, Line[]> = { [ALEX]: [], [SAM]: [], [JOINT]: [], [LDDS]: [] };
 const add = (num: string, op: string, lib: string, amount: number, cat = '', parent = '') =>
@@ -63,7 +65,8 @@ reconcile(db);
 categorize(db);
 
 for (const nom of ['Alex', 'Sam']) {
-  const uid = Number(db.prepare('INSERT INTO utilisateur (personne_id, gestion) VALUES (?, 1)').run(personneId(db, nom)).lastInsertRowid);
+  const uid = Number(db.prepare('INSERT INTO utilisateur (nom, espace_id) VALUES (?, 1)').run(nom).lastInsertRowid);
+  db.prepare('INSERT INTO membre (espace_id, utilisateur_id, personne_id, gestion) VALUES (1, ?, ?, 1)').run(uid, personneId(db, nom));
   const code = `capture${nom.toLowerCase()}`;
   db.prepare('INSERT INTO recovery_code (hash, utilisateur_id) VALUES (?, ?)').run(createHash('sha256').update(code).digest('hex'), uid);
   // Passkey factice : l'application sort de l'écran de premier lancement.

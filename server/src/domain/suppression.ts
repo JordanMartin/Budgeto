@@ -89,8 +89,8 @@ export function setQontoIgnore(db: DB, iban: string, ignore: boolean) {
   const list = new Set(qontoIgnores(db));
   if (ignore) list.add(n);
   else list.delete(n);
-  if (list.size) db.prepare('INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(QONTO_IGNORES, JSON.stringify([...list]));
-  else db.prepare('DELETE FROM setting WHERE key = ?').run(QONTO_IGNORES);
+  if (list.size) db.prepare('INSERT INTO main.setting (key, value) VALUES (?, ?) ON CONFLICT (espace_id, key) DO UPDATE SET value = excluded.value').run(QONTO_IGNORES, JSON.stringify([...list]));
+  else db.prepare('DELETE FROM main.setting WHERE key = ?').run(QONTO_IGNORES);
 }
 
 // ---------------------------------------------------------------------------
@@ -114,24 +114,24 @@ export function supprimerCompte(db: DB, accountId: number, { ignorerQonto = fals
       .all(accountId) as number[];
 
     // Liens qui pointent vers ce compte ou ses opérations (les opérations des autres comptes restent).
-    db.prepare('DELETE FROM transfer_link WHERE external_account_id = ?').run(accountId);
-    db.exec(`DELETE FROM transfer_link WHERE tx_out_id IN ${txIds} OR tx_in_id IN ${txIds}`);
-    db.exec(`DELETE FROM settlement WHERE card_id IN ${inCards} OR transaction_id IN ${txIds}`);
-    db.exec(`UPDATE "transaction" SET settlement_id = NULL WHERE settlement_id IS NOT NULL AND settlement_id NOT IN (SELECT id FROM settlement)`);
+    db.prepare('DELETE FROM main.transfer_link WHERE external_account_id = ?').run(accountId);
+    db.exec(`DELETE FROM main.transfer_link WHERE tx_out_id IN ${txIds} OR tx_in_id IN ${txIds}`);
+    db.exec(`DELETE FROM main.settlement WHERE card_id IN ${inCards} OR transaction_id IN ${txIds}`);
+    db.exec(`UPDATE main."transaction" SET settlement_id = NULL WHERE settlement_id IS NOT NULL AND settlement_id NOT IN (SELECT id FROM settlement)`);
     // Une opération carte rangée sur un autre compte garde sa ligne, sans carte.
-    db.prepare(`UPDATE "transaction" SET card_id = NULL WHERE card_id IN ${inCards} AND account_id <> ?`).run(accountId);
+    db.prepare(`UPDATE main."transaction" SET card_id = NULL WHERE card_id IN ${inCards} AND account_id <> ?`).run(accountId);
 
-    db.prepare('DELETE FROM "transaction" WHERE account_id = ?').run(accountId);
-    db.exec(`DELETE FROM card WHERE id IN ${inCards}`);
-    db.prepare('UPDATE recurring SET account_id = NULL WHERE account_id = ?').run(accountId);
+    db.prepare('DELETE FROM main."transaction" WHERE account_id = ?').run(accountId);
+    db.exec(`DELETE FROM main.card WHERE id IN ${inCards}`);
+    db.prepare('UPDATE main.recurring SET account_id = NULL WHERE account_id = ?').run(accountId);
     // Charges détectées écartées sur ce compte : clé « [+]compte|motif ».
-    db.prepare("DELETE FROM recurring_ignore WHERE cle LIKE ? OR cle LIKE ?").run(`${accountId}|%`, `+${accountId}|%`);
+    db.prepare("DELETE FROM main.recurring_ignore WHERE cle LIKE ? OR cle LIKE ?").run(`${accountId}|%`, `+${accountId}|%`);
 
     // balance_snapshot, position, account_titulaire, exceptions de marchands : supprimés en cascade.
-    db.prepare('DELETE FROM account WHERE id = ?').run(accountId);
+    db.prepare('DELETE FROM main.account WHERE id = ?').run(accountId);
 
     // Imports devenus vides (leurs relevés de solde partent avec eux).
-    const empty = db.prepare('DELETE FROM import_batch WHERE id = ? AND NOT EXISTS (SELECT 1 FROM "transaction" WHERE import_batch_id = ?)');
+    const empty = db.prepare('DELETE FROM main.import_batch WHERE id = ? AND NOT EXISTS (SELECT 1 FROM "transaction" WHERE import_batch_id = ?)');
     for (const b of batches) empty.run(b, b);
 
     if (ignorerQonto && impact.qonto) setQontoIgnore(db, impact.qonto, true);

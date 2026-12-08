@@ -81,7 +81,7 @@ export function ComptesReglages({ accounts, meta, onEditAccount, onChange, versi
                 <span key={m.id}>{modeLabel(m.mode)} <span className="caption">{m.date_effet <= '1900-12-31' ? 'depuis toujours' : `depuis le ${formatDate(m.date_effet)}`}</span></span>
               ))}
             </div>,
-            <Button size="sm" variant="quiet" onClick={() => setEditCard(c)}>Modifier</Button>,
+            <Button data-ecriture size="sm" variant="quiet" onClick={() => setEditCard(c)}>Modifier</Button>,
           ])}
         />
       </Panel>
@@ -95,7 +95,7 @@ export function ComptesReglages({ accounts, meta, onEditAccount, onChange, versi
               <><b>{a.nom}</b><span className="bd-tx-sub">{a.institution ?? (a.numero ? <span className="raw">{a.numero}</span> : '')}</span></>,
               typeLabel(a.type),
               titulairesLabel(meta, a.titulaires) ?? <span className="muted">Non renseigné</span>,
-              <Button size="sm" variant="quiet" onClick={() => onEditAccount(a)}>Modifier</Button>,
+              <Button data-ecriture size="sm" variant="quiet" onClick={() => onEditAccount(a)}>Modifier</Button>,
             ])}
           />
         </Panel>

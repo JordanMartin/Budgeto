@@ -28,13 +28,32 @@ export class DemarrageError extends Error {}
 
 export type Etape = 'foyer' | 'source';
 
-/** Étape du parcours à montrer à l'utilisateur, ou null s'il l'a fini (ou passé). */
-export function etapeDemarrage(db: DB, u: { id: number; personne_id: number | null; gestion: number }): Etape | null {
-  const fait = db.prepare('SELECT demarrage_fait FROM utilisateur WHERE id = ?').pluck().get(u.id) as number | undefined;
+/** Membre de l'espace ouvert : ce qu'il faut pour le démarrage. */
+export interface MembreDemarrage {
+  id: number;
+  personne_id: number | null;
+  gestion: number;
+  consultation?: number;
+  espace_id?: number | null;
+}
+
+const MEMBRE = 'FROM membre WHERE espace_id = espace() AND utilisateur_id = ?';
+
+/**
+ * Étape du parcours à montrer au membre, ou null s'il l'a fini (ou passé). Le foyer se décrit une fois, par un
+ * membre qui gère l'espace, tant que l'espace est neuf (aucun compte, au plus sa propre personne). Un membre en
+ * consultation ne modifie rien : pas de parcours.
+ */
+export function etapeDemarrage(db: DB, u: MembreDemarrage): Etape | null {
+  if (u.espace_id === null || u.consultation) return null;
+  const fait = db.prepare(`SELECT demarrage_fait ${MEMBRE}`).pluck().get(u.id) as number | undefined;
   if (fait !== 0) return null;
-  // Le foyer se décrit une fois, par le premier membre qui le gère, tant que personne n'est configuré.
-  const personnes = db.prepare('SELECT COUNT(*) FROM personne').pluck().get() as number;
-  return u.personne_id == null && u.gestion && personnes === 0 ? 'foyer' : 'source';
+  if (!u.gestion) return 'source';
+  const comptes = db.prepare('SELECT COUNT(*) FROM main.account WHERE espace_id = espace()').pluck().get() as number;
+  const autres = db.prepare('SELECT COUNT(*) FROM main.personne WHERE espace_id = espace() AND id IS NOT ?').pluck().get(u.personne_id) as number;
+  // Une fois l'étape « foyer » faite, on passe à la source.
+  const decrit = !!db.prepare("SELECT 1 FROM main.setting WHERE espace_id = espace() AND key = 'foyer_decrit'").get();
+  return comptes === 0 && autres === 0 && !decrit ? 'foyer' : 'source';
 }
 
 export interface FoyerInput {
@@ -44,8 +63,11 @@ export interface FoyerInput {
   organisation?: unknown;
 }
 
-/** Étape « qui utilise Budgeto » : crée les personnes, rattache l'utilisateur à la sienne, règle l'organisation. */
-export function decrireFoyer(db: DB, utilisateurId: number, input: FoyerInput): { personneId: number } {
+/**
+ * Étape « qui utilise Budgeto » : la personne du membre (créée, ou renommée si l'inscription l'a déjà créée), les
+ * autres personnes du foyer et l'organisation.
+ */
+export function decrireFoyer(db: DB, u: MembreDemarrage, input: FoyerInput): { personneId: number } {
   const prenom = typeof input.prenom === 'string' ? input.prenom.trim() : '';
   if (!prenom) throw new DemarrageError('Indiquez votre prénom.');
   const autres = (Array.isArray(input.autres) ? input.autres : []).map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean);
@@ -54,23 +76,34 @@ export function decrireFoyer(db: DB, utilisateurId: number, input: FoyerInput): 
   if (doublon) throw new DemarrageError(`« ${doublon} » est indiqué deux fois.`);
   const organisation = input.organisation === 'separe' ? 'separe' : 'commun';
   return db.transaction(() => {
-    const ids = noms.map((n) => {
+    let moi: number;
+    if (u.personne_id != null) {
+      db.prepare('UPDATE main.personne SET nom = ? WHERE id = ? AND espace_id = espace()').run(prenom, u.personne_id);
+      moi = u.personne_id;
+    } else {
+      const r = createPersonne(db, prenom);
+      if (typeof r !== 'number') throw new DemarrageError(r.error);
+      moi = r;
+    }
+    for (const n of autres) {
       const r = createPersonne(db, n);
       if (typeof r !== 'number') throw new DemarrageError(r.error);
-      return r;
-    });
-    db.prepare('UPDATE utilisateur SET personne_id = ?, vue = ? WHERE id = ?').run(ids[0], autres.length ? 'moi' : 'foyer', utilisateurId);
-    db.prepare("INSERT INTO setting (key, value) VALUES ('organisation_foyer', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(organisation);
-    return { personneId: ids[0] };
+    }
+    db.prepare(`UPDATE membre SET personne_id = ?, vue = ? WHERE espace_id = espace() AND utilisateur_id = ?`).run(moi, autres.length ? 'moi' : 'foyer', u.id);
+    db.prepare('UPDATE utilisateur SET nom = COALESCE(nom, ?) WHERE id = ?').run(prenom, u.id);
+    const set = db.prepare('INSERT INTO main.setting (key, value) VALUES (?, ?) ON CONFLICT (espace_id, key) DO UPDATE SET value = excluded.value');
+    set.run('organisation_foyer', organisation);
+    set.run('foyer_decrit', '1');
+    return { personneId: moi };
   })();
 }
 
 export function finirDemarrage(db: DB, utilisateurId: number): void {
-  db.prepare('UPDATE utilisateur SET demarrage_fait = 1 WHERE id = ?').run(utilisateurId);
+  db.prepare('UPDATE membre SET demarrage_fait = 1 WHERE espace_id = espace() AND utilisateur_id = ?').run(utilisateurId);
 }
 
 export function masquerListe(db: DB, utilisateurId: number, masquee: boolean): void {
-  db.prepare('UPDATE utilisateur SET liste_masquee = ? WHERE id = ?').run(masquee ? 1 : 0, utilisateurId);
+  db.prepare('UPDATE membre SET liste_masquee = ? WHERE espace_id = espace() AND utilisateur_id = ?').run(masquee ? 1 : 0, utilisateurId);
 }
 
 // ---------------------------------------------------------------------------
@@ -130,7 +163,7 @@ function creerCompte(db: DB, a: { numero: string; libelle: string; institution: 
   const id = Number(
     db
       .prepare(
-        `INSERT INTO account (nature, type, nom, institution, numero, iban, libelle_compte, groupe_360, visibilite, titulaires_a_confirmer)
+        `INSERT INTO main.account (nature, type, nom, institution, numero, iban, libelle_compte, groupe_360, visibilite, titulaires_a_confirmer)
          VALUES ('imported', @type, @nom, @institution, @numero, @iban, @libelle, @groupe, @visibilite, @aConfirmer)`,
       )
       .run({
@@ -152,11 +185,11 @@ function porteurDe(db: DB, accountId: number): number | null {
 function creerCarte(db: DB, accountId: number, c: { numero: string; last4: string; libelle: string }): number {
   const id = Number(
     db
-      .prepare('INSERT INTO card (account_id, last4, numero_masque, nom, libelle_compte, porteur_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .prepare('INSERT INTO main.card (account_id, last4, numero_masque, nom, libelle_compte, porteur_id) VALUES (?, ?, ?, ?, ?, ?)')
       .run(accountId, c.last4, c.numero, `Carte … ${c.last4}`, c.libelle || null, porteurDe(db, accountId)).lastInsertRowid,
   );
   // Débit différé par défaut, comme le propose la configuration manuelle ; modifiable dans Comptes.
-  db.prepare("INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, 'deferred', '1900-01-01')").run(id);
+  db.prepare("INSERT INTO main.card_mode (card_id, mode, date_effet) VALUES (?, 'deferred', '1900-01-01')").run(id);
   return id;
 }
 
@@ -274,8 +307,8 @@ export function confirmerTitulaires(db: DB, accountId: number, titulaires: numbe
     if ('error' in r) throw new DemarrageError(r.error);
     const commun = new Set(titulaires).size > 1;
     const separe = !!db.prepare("SELECT 1 FROM setting WHERE key = 'organisation_foyer' AND value = 'separe'").get();
-    db.prepare('UPDATE account SET titulaires_a_confirmer = 0, visibilite = ? WHERE id = ?').run(commun || !separe ? 'tout' : 'totaux', accountId);
-    if (!commun && titulaires.length === 1) db.prepare('UPDATE card SET porteur_id = ? WHERE account_id = ?').run(titulaires[0], accountId);
+    db.prepare('UPDATE main.account SET titulaires_a_confirmer = 0, visibilite = ? WHERE id = ?').run(commun || !separe ? 'tout' : 'totaux', accountId);
+    if (!commun && titulaires.length === 1) db.prepare('UPDATE main.card SET porteur_id = ? WHERE account_id = ?').run(titulaires[0], accountId);
   })();
   reconcile(db);
   categorize(db);
@@ -356,7 +389,7 @@ export function listeDemarrage(
       ? 'Indiquez votre prénom, et les personnes du foyer s’il y en a.'
       : foyer
         ? `${liste(personnes.map((p) => p.nom))}, ${separe ? 'chacun ses comptes' : 'tout en commun'}`
-        : `${personnes[0].nom}, seul`,
+        : `${personnes[0].nom} uniquement, sans foyer`,
     action: personnes.length ? undefined : { label: 'Compléter', href: '#/configuration?voir=foyer' },
   });
 
@@ -456,7 +489,7 @@ export function listeDemarrage(
 
   // 9. Inviter les autres personnes du foyer
   if (foyer && gestion) {
-    const sans = db.prepare('SELECT nom FROM personne WHERE id NOT IN (SELECT personne_id FROM utilisateur WHERE personne_id IS NOT NULL) ORDER BY ordre, id').pluck().all() as string[];
+    const sans = db.prepare('SELECT nom FROM personne WHERE id NOT IN (SELECT personne_id FROM membre WHERE espace_id = espace() AND personne_id IS NOT NULL) ORDER BY ordre, id').pluck().all() as string[];
     lignes.push({
       id: 'inviter', groupe: 'loin', fait: sans.length === 0,
       titre: sans.length ? `Inviter ${liste(sans)}` : 'Tout le foyer a son accès',
@@ -465,6 +498,6 @@ export function listeDemarrage(
     });
   }
 
-  const masquee = !!db.prepare('SELECT liste_masquee FROM utilisateur WHERE id = ?').pluck().get(u.id);
+  const masquee = !!db.prepare('SELECT liste_masquee FROM membre WHERE espace_id = espace() AND utilisateur_id = ?').pluck().get(u.id);
   return { masquee, lignes, faites: lignes.filter((l) => l.fait).length };
 }

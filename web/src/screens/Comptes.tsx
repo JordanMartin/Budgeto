@@ -99,7 +99,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
   const menuOf = (c: (typeof groups)[number]['comptes'][number]): RowMenuItem[] =>
     c.positions != null
       ? [
-          { label: 'Voir les positions', icon: 'eye', onClick: () => setVue({ kind: 'positions', id: c.id }) },
+          { label: 'Voir les positions', icon: 'eye', lecture: true, onClick: () => setVue({ kind: 'positions', id: c.id }) },
           { label: 'Arrêter le suivi par positions', icon: 'undo', hint: 'Revenir au suivi par relevé', onClick: () => stopTracking(c.id) },
           modifier(c.id),
         ]
@@ -170,7 +170,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
           <Amount cents={total} variant="balance" size="xl" />
         </div>
         <div className="page-actions">
-          <Button icon="plus" onClick={() => setEditAccount(NEW_EXTERNAL)}>
+          <Button data-ecriture icon="plus" onClick={() => setEditAccount(NEW_EXTERNAL)}>
             Ajouter un compte externe
           </Button>
         </div>
@@ -182,7 +182,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
             <p>Aucun compte pour l’instant. Importez un relevé ou ajoutez un compte externe.</p>
             <div className="row">
               <a className="bd-btn bd-btn-primary" href="#/import" style={{ textDecoration: 'none' }}>Connecter une source</a>
-              <Button onClick={() => setEditAccount(NEW_EXTERNAL)}>Ajouter un compte externe</Button>
+              <Button data-ecriture onClick={() => setEditAccount(NEW_EXTERNAL)}>Ajouter un compte externe</Button>
             </div>
           </div>
         </Panel>
@@ -215,7 +215,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
                 title={TITLES.placement}
                 accounts={items(placement)}
                 menu={[
-                  { label: 'Actifs', icon: 'coins', hint: 'Actions, ETF, fonds, crypto… : quantités, cours, valeur', onClick: () => setVue({ kind: 'actifs' }) },
+                  { label: 'Actifs', icon: 'coins', lecture: true, hint: 'Actions, ETF, fonds, crypto… : quantités, cours, valeur', onClick: () => setVue({ kind: 'actifs' }) },
                   ...(detenus.length ? [{ label: 'Mettre à jour les cours', icon: 'trending' as const, onClick: () => setVue({ kind: 'cours' }) }] : []),
                   ...(externals.length ? [{ label: 'Saisir un relevé', icon: 'releve' as const, onClick: () => setReleve('choose') }] : []),
                 ]}
@@ -224,7 +224,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
                 <Alert
                   tone="warning"
                   title={`${coursAnciens} actif${coursAnciens > 1 ? 's' : ''} sans cours récent`}
-                  action={<Button size="sm" onClick={() => setVue({ kind: 'cours' })}>Mettre à jour les cours</Button>}
+                  action={<Button data-ecriture size="sm" onClick={() => setVue({ kind: 'cours' })}>Mettre à jour les cours</Button>}
                 >
                   Un cours de plus de 31 jours, ou absent, fausse le patrimoine. Un actif sans cours compte pour 0 €.
                 </Alert>
@@ -234,7 +234,7 @@ export function Comptes({ meta, refreshMeta, params, moi }: ScreenProps) {
                   key={c.id}
                   tone="warning"
                   title={`Relevé ${c.nom.match(/^[AEIOUÉ]/i) ? 'de l’' : 'du '}${c.nom} daté de plus de 3 mois`}
-                  action={<Button size="sm" onClick={() => setReleve(c.id)}>Saisir un relevé</Button>}
+                  action={<Button data-ecriture size="sm" onClick={() => setReleve(c.id)}>Saisir un relevé</Button>}
                 >
                   {c.date ? `Dernier relevé le ${formatDate(c.date)}. ` : 'Aucun relevé saisi. '}Saisissez le solde actuel pour garder le patrimoine juste.
                 </Alert>

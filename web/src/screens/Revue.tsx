@@ -3,10 +3,11 @@ import { api, PROPOSEES, type Meta } from '../api';
 import { navigate } from '../App';
 import { categoryLabel } from '../categories';
 import { CategoryPicker, fold } from '../CategoryPicker';
-import { Amount, Button, CategoryTag, Icon, type IconName } from '../ds';
+import { Alert, Amount, Button, CategoryTag, Icon, type IconName } from '../ds';
 import { formatCents, formatDate } from '../format';
 import { useApi } from '../hooks';
 import { CategoryIcon } from '../icons';
+import { useLectureSeule } from '../lecture';
 
 /**
  * Revue des catégories : une ligne par marchand dont la catégorie n'est pas validée, les plus gros
@@ -111,7 +112,13 @@ export function RevueSummary({ revue }: { revue: Revue | null }) {
   );
 }
 
-export function RevuePanel({ meta, onChanged }: { meta: Meta | null; onChanged: () => void }) {
+/** Consultation : la revue valide des catégories pour tout l'espace, c'est le rôle de qui le gère. */
+export function RevuePanel(props: { meta: Meta | null; onChanged: () => void }) {
+  if (useLectureSeule()) return <Alert tone="info" title="Vous consultez cet espace">La validation des catégories revient aux personnes qui le gèrent.</Alert>;
+  return <RevueContenu {...props} />;
+}
+
+function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () => void }) {
   const [q, setQ] = useState('');
   const [qDiffere, setQDiffere] = useState('');
   const [periode, setPeriode] = useState('');

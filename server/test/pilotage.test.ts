@@ -18,7 +18,7 @@ const l = (op: string, lib: string, amount: number): Line => ({ op, lib, amount,
  */
 function setup() {
   const db = memoryDb();
-  db.prepare("INSERT INTO personne (nom, ordre) VALUES ('Alex', 1), ('Sam', 2)").run();
+  db.prepare("INSERT INTO main.personne (nom, ordre) VALUES ('Alex', 1), ('Sam', 2)").run();
   const joint = createAccount(db, { numero: JOINT, nom: 'Joint', titulaires: ['Alex', 'Sam'] });
   const lignes: Line[] = [];
   for (const m of ['10', '11']) {
@@ -27,11 +27,11 @@ function setup() {
   lignes.push(l('2026-11-08', 'PRLV COURSES MARCHE', -20000), l('2026-11-15', 'PRLV COURSES MARCHE BIS', -20000));
   lignes.push(l('2026-11-10', 'PRLV RESTAURANT', -6000), l('2026-11-12', 'PRLV DARTY LAVE LINGE', -44900));
   commitImport(db, [{ name: 'joint.csv', content: csvBrut(lignes) }]);
-  const cat = (nom: string) => Number(db.prepare('INSERT INTO category (nom) VALUES (?)').run(nom).lastInsertRowid);
+  const cat = (nom: string) => Number(db.prepare('INSERT INTO main.category (nom) VALUES (?)').run(nom).lastInsertRowid);
   const alim = cat('Alimentation');
   const loisirs = cat('Loisirs');
   const maison = cat('Maison');
-  const set = (motif: string, c: number) => db.prepare('UPDATE "transaction" SET category_id = ?, category_source = \'manual\' WHERE libelle_brut LIKE ?').run(c, `%${motif}%`);
+  const set = (motif: string, c: number) => db.prepare('UPDATE main."transaction" SET category_id = ?, category_source = \'manual\' WHERE libelle_brut LIKE ?').run(c, `%${motif}%`);
   set('COURSES', alim);
   set('RESTAURANT', loisirs);
   set('DARTY', maison);

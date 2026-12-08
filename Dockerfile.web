@@ -9,6 +9,7 @@ RUN npm run build -w web
 
 FROM nginx:1.27-alpine
 COPY deploy/nginx.conf /etc/nginx/templates/default.conf.template
+COPY deploy/security-headers.conf /etc/nginx/snippets/security-headers.conf
 ENV SERVICE_NAME_API=api NGINX_ENVSUBST_FILTER=^SERVICE_NAME_API$
 COPY --from=build /app/web/dist /usr/share/nginx/html
 EXPOSE 80

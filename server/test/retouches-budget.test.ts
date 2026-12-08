@@ -22,8 +22,8 @@ async function foyer() {
   const sam = createAccount(db, { numero: SAM, nom: 'Courant Sam', titulaires: ['Sam'] });
   const prive = createAccount(db, { numero: PRIVE, nom: 'Perso Sam', titulaires: ['Sam'] });
   createAccount(db, { numero: JOINT, nom: 'Joint', titulaires: ['Alex', 'Sam'] });
-  db.prepare("UPDATE account SET visibilite = 'totaux' WHERE id = ?").run(sam);
-  db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(prive);
+  db.prepare("UPDATE main.account SET visibilite = 'totaux' WHERE id = ?").run(sam);
+  db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(prive);
   const l = (num: string, op: string, lib: string, amount: number, cat = '', parent = '') => ({ op, lib, amount, num, compte: 'Banque', solde: 0, cat, parent });
   categoriesDesLignes(db, [{ cat: 'Téléphone', parent: 'Abonnements' }, { cat: 'Assurance', parent: 'Transports' }, { cat: 'Courses', parent: 'Alimentation' }]);
   commitImport(db, [

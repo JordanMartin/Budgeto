@@ -463,13 +463,15 @@ export interface RowMenuItem {
   icon: IconName;
   hint?: string;
   onClick: () => void;
+  /** Action qui ne modifie rien (voir, ouvrir) : gardée en consultation. Les autres portent `data-ecriture`. */
+  lecture?: boolean;
 }
 /** Petit menu d'actions d'une ligne : un bouton « … » qui ouvre la liste. */
 export function RowMenu({ items, label }: { items: RowMenuItem[]; label: string }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   return (
-    <div className="bd-rowmenu">
+    <div className="bd-rowmenu" data-ecriture={items.some((it) => it.lecture) ? undefined : ''}>
       <button ref={btn} type="button" className="bd-rowmenu-btn" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon name="more" />
       </button>
@@ -480,6 +482,7 @@ export function RowMenu({ items, label }: { items: RowMenuItem[]; label: string 
               key={it.label}
               type="button"
               role="menuitem"
+              data-ecriture={it.lecture ? undefined : ''}
               title={it.hint}
               onClick={() => {
                 setOpen(false);

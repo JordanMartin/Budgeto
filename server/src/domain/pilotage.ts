@@ -45,7 +45,7 @@ export function seuilAchatPonctuel(db: DB): number {
 }
 
 export function setSeuilAchatPonctuel(db: DB, cents: number): void {
-  db.prepare("INSERT INTO setting (key, value) VALUES ('achat_ponctuel_seuil', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(Math.max(100, Math.round(cents))));
+  db.prepare("INSERT INTO main.setting (key, value) VALUES ('achat_ponctuel_seuil', ?) ON CONFLICT (espace_id, key) DO UPDATE SET value = excluded.value").run(String(Math.max(100, Math.round(cents))));
 }
 
 /** Objectif d'épargne d'un mois : la dernière ligne dont le début est ≤ ce mois. */
@@ -58,10 +58,10 @@ export function objectifEpargne(db: DB, mois: string, personne = 0): number {
 /** Pose l'objectif d'épargne à partir d'un mois (remplace les lignes postérieures) ; 0 l'arrête. */
 export function setObjectifEpargne(db: DB, moisDebut: string, montant: number, personne = 0): void {
   db.prepare(
-    `INSERT INTO objectif_epargne (personne_id, mois_debut, montant) VALUES (?, ?, ?)
-     ON CONFLICT (personne_id, mois_debut) DO UPDATE SET montant = excluded.montant`,
+    `INSERT INTO main.objectif_epargne (personne_id, mois_debut, montant) VALUES (?, ?, ?)
+     ON CONFLICT (espace_id, personne_id, mois_debut) DO UPDATE SET montant = excluded.montant`,
   ).run(personne, moisDebut, Math.max(0, Math.round(montant)));
-  db.prepare('DELETE FROM objectif_epargne WHERE personne_id = ? AND mois_debut > ?').run(personne, moisDebut);
+  db.prepare('DELETE FROM main.objectif_epargne WHERE personne_id = ? AND mois_debut > ?').run(personne, moisDebut);
 }
 
 // ---------------------------------------------------------------------------
@@ -119,7 +119,7 @@ export function listProjets(db: DB, personne = 0): Projet[] {
 export function createProjet(db: DB, v: ProjetInput, personne = 0, type: Projet['type'] = 'projet'): number {
   return Number(
     db
-      .prepare('INSERT INTO projet (nom, icone, type, montant, part, mois_debut, mois_cible, personne_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .prepare('INSERT INTO main.projet (nom, icone, type, montant, part, mois_debut, mois_cible, personne_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(v.nom!.trim(), v.icone ?? null, type, v.montant, v.part, v.mois_debut, v.mois_cible ?? null, personne).lastInsertRowid,
   );
 }
@@ -127,14 +127,14 @@ export function createProjet(db: DB, v: ProjetInput, personne = 0, type: Projet[
 export function updateProjet(db: DB, id: number, v: ProjetInput): void {
   const cols = (['nom', 'icone', 'montant', 'part', 'mois_debut', 'mois_cible', 'cloture'] as const).filter((k) => k in v);
   if (!cols.length) return;
-  db.prepare(`UPDATE projet SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => (c === 'nom' ? v.nom!.trim() : v[c] ?? null)), id);
+  db.prepare(`UPDATE main.projet SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => (c === 'nom' ? v.nom!.trim() : v[c] ?? null)), id);
 }
 
 /** Supprime un projet : ses opérations redeviennent des achats ponctuels à traiter. */
 export function deleteProjet(db: DB, id: number): void {
   db.transaction(() => {
-    db.prepare('UPDATE "transaction" SET projet_id = NULL, financement = NULL WHERE projet_id = ?').run(id);
-    db.prepare('DELETE FROM projet WHERE id = ?').run(id);
+    db.prepare('UPDATE main."transaction" SET projet_id = NULL, financement = NULL WHERE projet_id = ?').run(id);
+    db.prepare('DELETE FROM main.projet WHERE id = ?').run(id);
   })();
 }
 
@@ -272,7 +272,7 @@ export function financer(db: DB, txId: number, choix: Financement | null, opts: 
     // Un étalement précédent est retiré : il n'existait que pour cette opération.
     if (tx.financement === 'etale' && tx.projet_id) {
       const autres = db.prepare('SELECT COUNT(*) FROM "transaction" WHERE projet_id = ? AND id <> ?').pluck().get(tx.projet_id, tx.id) as number;
-      if (!autres) db.prepare("DELETE FROM projet WHERE id = ? AND type = 'etalement'").run(tx.projet_id);
+      if (!autres) db.prepare("DELETE FROM main.projet WHERE id = ? AND type = 'etalement'").run(tx.projet_id);
     }
     let projet: number | null = null;
     if (choix === 'projet') {
@@ -292,7 +292,7 @@ export function financer(db: DB, txId: number, choix: Financement | null, opts: 
       const debut = addMonths(tx.date_budget.slice(0, 7), 1);
       projet = createProjet(db, { nom: tx.libelle, montant, part: Math.ceil(montant / n), mois_debut: debut, mois_cible: addMonths(debut, n - 1) }, opts.personne ?? 0, 'etalement');
     }
-    db.prepare('UPDATE "transaction" SET financement = ?, projet_id = ? WHERE id = ?').run(choix, projet, tx.id);
+    db.prepare('UPDATE main."transaction" SET financement = ?, projet_id = ? WHERE id = ?').run(choix, projet, tx.id);
   })();
   return erreur;
 }

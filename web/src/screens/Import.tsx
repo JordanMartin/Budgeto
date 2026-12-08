@@ -9,6 +9,7 @@ import { useUrlState } from '../history';
 import { Modal } from '../Modal';
 import { foyerOf } from '../personnes';
 import { PorteurField, TitulairesField } from './ComptesReglages';
+import { useLectureSeule } from '../lecture';
 
 interface Preview {
   fichiers: {
@@ -98,7 +99,23 @@ export interface BilanCategories {
   aClasser: number;
 }
 
-export function ImportScreen({ meta, refreshMeta, moi, params }: ScreenProps) {
+/** Consultation : importer modifie l'espace, c'est le rôle de qui le gère. */
+export function ImportScreen(props: ScreenProps) {
+  if (useLectureSeule())
+    return (
+      <main className="main">
+        <header className="page-head">
+          <div className="page-head-text">
+            <h1 className="page-title">Importer des relevés</h1>
+          </div>
+        </header>
+        <Alert tone="info" title="Vous consultez cet espace">Les relevés sont importés par les personnes qui le gèrent ; vous voyez les opérations dès qu’elles le sont.</Alert>
+      </main>
+    );
+  return <ImportContenu {...props} />;
+}
+
+function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
   /** Ajouter, renouveler ou retirer une source : réglages du foyer, réservés à la gestion. Tout membre synchronise. */
   const gestion = !!moi?.gestion;
   const history = useApi<Batch[]>('/api/imports');

@@ -148,7 +148,7 @@ describe('Enable Banking : connexion et synchronisation', () => {
     const client = new EbClient(APP, fakeEb(TXS));
     const { url, connexionId } = await startAuthorization(db, client, { banque: 'Banque Test', pays: 'FR', redirectUrl: 'https://x/retour-banque' });
     await completeAuthorization(db, client, { code: 'c', state: new URL(url).searchParams.get('state')! });
-    db.prepare("UPDATE connexion_bancaire SET valide_jusqu_au = '2020-01-01T00:00:00Z' WHERE id = ?").run(connexionId);
+    db.prepare("UPDATE main.connexion_bancaire SET valide_jusqu_au = '2020-01-01T00:00:00Z' WHERE id = ?").run(connexionId);
     expect(listConnexions(db)[0].etat).toBe('expiree');
     await expect(previewConnexion(db, client, connexionId)).rejects.toThrow(/expiré/);
     // Renouvellement sur la même connexion.
@@ -182,8 +182,8 @@ describe('Enable Banking : connexion et synchronisation', () => {
 
     clearEbCache();
     const id2 = await connect();
-    db.prepare('DELETE FROM "transaction"').run();
-    db.prepare("UPDATE import_batch SET statut = 'cancelled'").run();
+    db.prepare('DELETE FROM main."transaction"').run();
+    db.prepare("UPDATE main.import_batch SET statut = 'cancelled'").run();
     await syncConnexion(db, client, id2);
     expect(n.get(acc)).toBe(4);
     expect(await removeAllConnexions(db, client, { supprimerOperations: true })).toEqual({ connexions: 1, importsAnnules: 1 });
@@ -205,7 +205,7 @@ describe('Enable Banking : connexion et synchronisation', () => {
     expect(comptesConnexion(db, getConnexion(db, connexionId)!)).toEqual([{ numero: IBAN, nom: 'Compte de chèques', accountId: null, ignore: false, carte: false, last4: null, cardId: null, carteCompteId: null }]);
 
     // Rattachement : le compte reçoit l'IBAN.
-    db.prepare('UPDATE account SET iban = ? WHERE id = ?').run(IBAN, acc);
+    db.prepare('UPDATE main.account SET iban = ? WHERE id = ?').run(IBAN, acc);
     expect(comptesConnexion(db, getConnexion(db, connexionId)!)[0].accountId).toBe(acc);
     const r = await syncConnexion(db, client, connexionId);
     // Salaire (même jour) et Carrefour (un jour d'écart) déjà là : seuls l'EDF et le relevé différé arrivent.

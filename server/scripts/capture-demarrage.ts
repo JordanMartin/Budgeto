@@ -1,22 +1,28 @@
 /**
  * Base neuve pour les captures du premier lancement guidé :
  *   npx tsx scripts/capture-demarrage.ts fichier.db dossier-csv
- * Crée un membre « gestion » sans personne (parcours de démarrage à faire), affiche son code de récupération
+ * Crée un nouvel inscrit, gestionnaire d'un espace neuf (parcours de démarrage à faire), affiche son code de récupération
  * et écrit des exports CSV de démonstration (courant, joint, livret) dans dossier-csv.
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb } from '../src/db.js';
+import { avecEspace } from '../src/acces.js';
 import { csvBrut, type Line } from '../test/helpers.js';
 
 const file = process.argv[2] ?? 'capture.db';
 const dir = process.argv[3] ?? 'capture-csv';
 rmSync(file, { force: true });
 const db = openDb(file);
-const uid = Number(db.prepare('INSERT INTO utilisateur (personne_id, gestion) VALUES (NULL, 1)').run().lastInsertRowid);
+avecEspace(1, () => {
+// Comme une inscription : un espace neuf, une personne au nom du nouvel inscrit, membre gestionnaire.
+const uid = Number(db.prepare("INSERT INTO utilisateur (nom, espace_id, admin) VALUES ('Alex', 1, 1)").run().lastInsertRowid);
+const pid = Number(db.prepare("INSERT INTO main.personne (espace_id, nom, ordre) VALUES (1, 'Alex', 1)").run().lastInsertRowid);
+db.prepare('INSERT INTO membre (espace_id, utilisateur_id, personne_id, gestion) VALUES (1, ?, ?, 1)').run(uid, pid);
 db.prepare('INSERT INTO recovery_code (hash, utilisateur_id) VALUES (?, ?)').run(createHash('sha256').update('capturealex').digest('hex'), uid);
 db.prepare('INSERT INTO credential (id, public_key, utilisateur_id) VALUES (?, ?, ?)').run(`capture-${uid}`, Buffer.from('x'), uid);
+});
 db.close();
 
 const COURANT = '00040000041';

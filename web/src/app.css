@@ -1330,3 +1330,23 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 }
 .pbd a.bd-btn { text-decoration: none; }
 .pbd-head-text { flex: 1; }
+/* Sélecteur d'espace (haut du menu) */
+.espace-menu { position: relative; }
+.espace-courant { display: grid; grid-template-columns: 28px minmax(0, 1fr) 16px; gap: 8px; align-items: center; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.espace-courant:hover { background: var(--surface-sunken); }
+.espace-initiale { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.espace-nom { display: flex; flex-direction: column; min-width: 0; }
+.espace-nom .caption { font-size: 11px; line-height: 14px; color: var(--ink-muted); }
+.espace-nom b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.espace-liste { min-width: 260px; }
+.nav-consultation { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border-radius: var(--radius-md); background: var(--surface-sunken); color: var(--ink-muted); }
+.nav-consultation svg { flex: none; margin-top: 2px; }
+.membre-role { height: 32px; font-size: 13px; background-position: calc(100% - 17px) 13px, calc(100% - 12px) 13px; }
+.role-choix { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; }
+.role-choix:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
+.role-choix > span { display: flex; flex-direction: column; gap: 2px; }
+.role-choix input { margin-top: 3px; }
+
+/* Consultation : ce qui modifie l'espace est masqué (le serveur le refuse de toute façon). */
+.lecture-seule [data-ecriture] { display: none !important; }
+.drawer-fieldset { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }

@@ -60,7 +60,7 @@ export function Demarrage({ moi, meta, refreshMoi, refreshMeta }: { moi: Moi; me
         {arrivee ? (
           <EtapeArrivee arrivee={arrivee} foyer={foyer} moi={moi} onFini={() => finir()} />
         ) : moi.demarrage === 'foyer' ? (
-          <EtapeFoyer onDone={() => (refreshMeta(), refreshMoi())} />
+          <EtapeFoyer initial={moi.personne ?? ''} onDone={() => (refreshMeta(), refreshMoi())} />
         ) : (
           <EtapeSource moi={moi} onArrivee={(a) => (setArrivee(a), refreshMeta())} onPasser={() => finir()} />
         )}
@@ -75,8 +75,9 @@ export function Demarrage({ moi, meta, refreshMoi, refreshMeta }: { moi: Moi; me
 // ---------------------------------------------------------------------------
 // 1. Qui utilise Budgeto
 
-function EtapeFoyer({ onDone }: { onDone: () => void }) {
-  const [prenom, setPrenom] = useState('');
+function EtapeFoyer({ initial, onDone }: { initial: string; onDone: () => void }) {
+  // Prénom déjà donné à l'inscription : repris.
+  const [prenom, setPrenom] = useState(initial);
   const [mode, setMode] = useState<'seul' | 'foyer'>('seul');
   const [autres, setAutres] = useState<string[]>([]);
   const [nouveau, setNouveau] = useState('');

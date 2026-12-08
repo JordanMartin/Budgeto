@@ -136,11 +136,11 @@ export function budgetsForMonth(db: DB, mois: string, personne = 0) {
 /** Pose (ou modifie) le budget d'une catégorie à partir d'un mois ; un montant nul l'arrête. */
 export function setBudget(db: DB, categoryId: number, moisDebut: string, montant: number, personne = 0): void {
   db.prepare(
-    `INSERT INTO budget (category_id, personne_id, mois_debut, montant) VALUES (?, ?, ?, ?)
+    `INSERT INTO main.budget (category_id, personne_id, mois_debut, montant) VALUES (?, ?, ?, ?)
      ON CONFLICT (category_id, personne_id, mois_debut) DO UPDATE SET montant = excluded.montant`,
   ).run(categoryId, personne, moisDebut, Math.max(0, Math.round(montant)));
   // Les lignes postérieures de la même catégorie sont remplacées par ce nouveau montant.
-  db.prepare('DELETE FROM budget WHERE category_id = ? AND personne_id = ? AND mois_debut > ?').run(categoryId, personne, moisDebut);
+  db.prepare('DELETE FROM main.budget WHERE category_id = ? AND personne_id = ? AND mois_debut > ?').run(categoryId, personne, moisDebut);
 }
 
 export function budgetHistory(db: DB, categoryId: number, personne = 0) {

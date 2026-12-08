@@ -126,7 +126,7 @@ describe('catégorie proposée ou validée', () => {
     ]);
     const id = createMarchand(db, { alias: ['HYPER U'], categorie_id: cle('alimentation.courses') });
     updateMarchand(db, id, { exceptions: [{ montant_max: 7000, account_id: compte, categorie_id: cle('transports.carburant') }] });
-    db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE montant = -15000").run(cle('shopping.maison'));
+    db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'manual' WHERE montant = -15000").run(cle('shopping.maison'));
     categorize(db);
     expect(tx('CARTE 01/11/26 HYPER U CB*9211')).toMatchObject({ category_id: cle('alimentation.courses'), category_source: 'marchand' });
     expect(tx('CARTE 08/11/26 HYPER U CB*9211')).toMatchObject({ category_id: cle('transports.carburant'), category_source: 'marchand' });
@@ -170,7 +170,7 @@ describe('catégorie proposée ou validée', () => {
 describe('reprise des anciennes règles', () => {
   it('chaque règle devient un marchand ; les conditions particulières, une exception ; les règles de base sont remplacées par l’annuaire', () => {
     const { db, compte, cle, tx } = base(HISTORIQUE);
-    const regle = db.prepare('INSERT INTO rule (nom, priorite, actif, origine, conditions, actions) VALUES (?, ?, 1, ?, ?, ?)');
+    const regle = db.prepare('INSERT INTO main.rule (nom, priorite, actif, origine, conditions, actions) VALUES (?, ?, 1, ?, ?, ?)');
     const creche = cle('famille.garde');
     const salaire = cle('revenus.salaire');
     const cuir = cle('shopping.vetements');
@@ -179,7 +179,7 @@ describe('reprise des anciennes règles', () => {
     regle.run('Grand Frais', -10, 'base', JSON.stringify({ libelle: { op: 'mot', valeur: 'GRAND FRAIS' } }), JSON.stringify({ categoryId: cle('alimentation.courses') }));
     regle.run(null, 0, 'manual', JSON.stringify({ libelle: { op: 'contient', valeur: 'NETFLIX' } }), JSON.stringify({ categoryId: cle('abonnements.streaming') }));
     const seul = Number(regle.run(null, 0, 'manual', JSON.stringify({ accountId: compte, montantMin: 8900, montantMax: 8900 }), JSON.stringify({ categoryId: cuir })).lastInsertRowid);
-    db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'rule', rule_id = ? WHERE montant = -8900").run(cuir, seul);
+    db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'rule', rule_id = ? WHERE montant = -8900").run(cuir, seul);
 
     expect(convertirRegles(db)).toBe(3);
     categorize(db);
@@ -234,7 +234,7 @@ describe('API du carnet et de la revue', () => {
   it('le carnet ne montre pas un marchand qui n’existe que sur le compte privé d’un autre membre', async () => {
     const { db, cle } = base(HISTORIQUE);
     const prive = createAccount(db, { numero: '00040000077', nom: 'Perso Sam', titulaires: ['Sam'] });
-    db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(prive);
+    db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(prive);
     commitImport(db, [{ name: 'sam.csv', content: csvBrut([{ ...ligne('2026-11-10', 'CARTE 09/11/26 BIJOUTERIE SECRETE CB*9211', -45000), num: '00040000077' }]) }]);
     createMarchand(db, { alias: ['BIJOUTERIE SECRETE'], categorie_id: cle('shopping.cadeaux') });
     createMarchand(db, { alias: ['EAJE LES PETITS LOUPS'], categorie_id: cle('famille.garde') });

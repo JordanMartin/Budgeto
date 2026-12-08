@@ -1,5 +1,8 @@
 # Contexte : racine du dépôt (workspaces npm, un seul package-lock.json).
 FROM node:24-alpine AS build
+# better-sqlite3 n'a pas toujours de binaire prêt pour Alpine (musl) : il se compile alors avec node-gyp.
+# Ces outils restent dans l'étape de build, l'image finale ne les contient pas.
+RUN apk add --no-cache python3 make g++
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json server/

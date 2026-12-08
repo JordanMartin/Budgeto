@@ -9,6 +9,7 @@ import { TransactionDrawer } from './TransactionDrawer';
 import { CategoryChecklist, CategoryPicker } from '../CategoryPicker';
 import { foyerOf } from '../personnes';
 import { useUrlState } from '../history';
+import { useLectureSeule } from '../lecture';
 
 type TypeKey = Tx['type'];
 const TYPE_LABELS: Record<TypeKey, string> = {
@@ -139,6 +140,8 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
   const [selected, setSelected] = useState<Tx | null>(null);
   // Opérations cochées pour une catégorie en masse (gardées d'une page à l'autre, vidées quand les filtres changent).
   const [coches, setCoches] = useState<Set<number>>(new Set());
+  // Consultation : pas de sélection pour catégoriser en masse.
+  const lecture = useLectureSeule();
   const [masse, setMasse] = useState<{ busy: boolean; error: string | null; info: string | null }>({ busy: false, error: null, info: null });
 
   // Recherche : on attend la fin de la frappe.
@@ -550,7 +553,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
             <TransactionTable
               rows={rows}
               checked={coches}
-              onCheck={(id) =>
+              onCheck={lecture ? undefined : (id) =>
                 setCoches((c) => {
                   const n = new Set(c);
                   if (n.has(id)) n.delete(id);
@@ -558,7 +561,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
                   return n;
                 })
               }
-              onCheckAll={(ids, on) =>
+              onCheckAll={lecture ? undefined : (ids, on) =>
                 setCoches((c) => {
                   const n = new Set(c);
                   for (const id of ids) on ? n.add(id) : n.delete(id);

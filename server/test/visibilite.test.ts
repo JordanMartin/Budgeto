@@ -19,10 +19,10 @@ async function foyer() {
   const secret = createAccount(db, { numero: SECRET, nom: 'Coffre-XQZ', titulaires: ['Alex'] });
   createAccount(db, { numero: JOINT, nom: 'Joint', titulaires: ['Alex', 'Sam'] });
   createAccount(db, { numero: SAM, nom: 'Courant Sam', titulaires: ['Sam'] });
-  db.prepare("UPDATE account SET visibilite = 'totaux' WHERE id = ?").run(courant);
-  db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(secret);
+  db.prepare("UPDATE main.account SET visibilite = 'totaux' WHERE id = ?").run(courant);
+  db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(secret);
   const carte = createCard(db, secret, '4810********7311', 'immediate', 'Alex');
-  db.prepare("INSERT INTO category (nom) VALUES ('Loisirs')").run();
+  db.prepare("INSERT INTO main.category (nom) VALUES ('Loisirs')").run();
   const line = (num: string, op: string, lib: string, amount: number) => ({ op, lib, amount, num, compte: 'Banque', solde: 0, cat: 'Loisirs', parent: 'Loisirs' });
   commitImport(db, [
     { name: 'a.csv', content: csvBrut([line(ALEX, '2026-11-04', 'PRLV DETAIL-TOTAUX-WYK', -5555)]) },
@@ -30,8 +30,8 @@ async function foyer() {
     { name: 'c.csv', content: csvBrut([line(JOINT, '2026-11-06', 'VIR RECU', 10000), line(JOINT, '2026-11-07', 'PRLV LOYER', -90000)]) },
     { name: 'd.csv', content: csvBrut([line(SAM, '2026-11-08', 'PRLV SPORT', -3000)]) },
   ]);
-  db.prepare("INSERT INTO recurring (nom, libelle_op, libelle_valeur, account_id) VALUES ('CHARGE-SECRETE-K', 'contient', 'SECRET-PRIVE', ?)").run(secret);
-  db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-11-30', 4242424, 'manual')").run(secret);
+  db.prepare("INSERT INTO main.recurring (nom, libelle_op, libelle_valeur, account_id) VALUES ('CHARGE-SECRETE-K', 'contient', 'SECRET-PRIVE', ?)").run(secret);
+  db.prepare("INSERT INTO main.balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-11-30', 4242424, 'manual')").run(secret);
   const app = await buildApp(db, loadConfig({ ORIGIN: 'http://localhost:5173' }));
   const alex = await connecter(db, app, 'Alex', 1);
   const sam = await connecter(db, app, 'Sam');
@@ -203,7 +203,7 @@ describe('visibilité des comptes', () => {
 
   it('les compteurs ne trahissent pas un compte privé', async () => {
     const f = await foyer();
-    f.db.prepare('UPDATE "transaction" SET a_verifier = 1 WHERE id = ?').run(f.txSecret);
+    f.db.prepare('UPDATE main."transaction" SET a_verifier = 1 WHERE id = ?').run(f.txSecret);
     const personnes = async (cookies: Record<string, string>) =>
       ((await f.app.inject({ method: 'GET', url: '/api/personnes', cookies })).json() as { nom: string; usage: Record<string, number> }[]).find((p) => p.nom === 'Alex')!.usage;
     expect(await personnes(f.sam.cookies)).toMatchObject({ comptes: 2, cartes: 0 });
