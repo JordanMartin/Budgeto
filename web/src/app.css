@@ -1350,3 +1350,6 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 /* Consultation : ce qui modifie l'espace est masqué (le serveur le refuse de toute façon). */
 .lecture-seule [data-ecriture] { display: none !important; }
 .drawer-fieldset { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
+.aqui-compte-exclu { background: var(--surface-sunken); }
+.aqui-compte-exclu .aqui-nom b { color: var(--ink-muted); text-decoration: line-through; }
+.aqui-exclu { color: var(--danger); }

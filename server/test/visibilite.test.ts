@@ -48,7 +48,7 @@ describe('visibilité des comptes', () => {
       '/api/meta', '/api/moi', '/api/accounts', '/api/overview', '/api/cards', '/api/categories', '/api/categorisation', '/api/personnes',
       '/api/foyer/membres', '/api/imports', '/api/instruments', '/api/placements', '/api/marchands', '/api/revue', '/api/anomalies',
       '/api/dashboard?mois=2026-11', '/api/budgets?mois=2026-11', '/api/budget/balance?mois=2026-11', '/api/recurring?mois=2026-11', '/api/recurring?mois=2026-11&sens=credit',
-      '/api/recurring/detect', '/api/recurring/detect?sens=credit', '/api/demarrage', '/api/demarrage/comptes',
+      '/api/recurring/detect', '/api/recurring/detect?sens=credit', '/api/demarrage', '/api/demarrage/comptes', '/api/comptes-exclus',
       '/api/budget/pilotage?mois=2026-11', '/api/budget/annee?annee=2026', '/api/projets?mois=2026-11', '/api/budget/reglages',
       `/api/transactions?${MOIS}&types=normal,transfert_interne,reglement_carte`, `/api/transactions?q=SECRET`, `/api/transactions?accounts=${f.secret}`,
       `/api/transactions/groupes?${MOIS}`, `/api/transactions/export?${MOIS}&types=normal,transfert_interne,reglement_carte`,

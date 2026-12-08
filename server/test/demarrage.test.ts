@@ -27,7 +27,7 @@ async function installationNeuve() {
   // Premier utilisateur d'une installation neuve : gestionnaire, sans personne.
   const alex = await connecter(db, app, null, 1);
   const get = (url: string, cookies = alex.cookies) => app.inject({ method: 'GET', url, cookies }).then((r) => r.json());
-  const send = (method: 'POST' | 'PUT', url: string, payload: object, cookies = alex.cookies) => app.inject({ method, url, cookies, payload: payload as Record<string, unknown> });
+  const send = (method: 'POST' | 'PUT' | 'DELETE', url: string, payload: object, cookies = alex.cookies) => app.inject({ method, url, cookies, payload: payload as Record<string, unknown> });
   return { db, app, alex, get, send };
 }
 
@@ -137,5 +137,37 @@ describe('Premier lancement guidé', () => {
     expect((await send('PUT', '/api/demarrage/comptes', { comptes: [{ id: persoId, titulaires: [sam] }] }, samU.cookies)).statusCode).toBe(403);
     expect((await send('POST', '/api/demarrage/configurer', { source: 'qonto' }, samU.cookies)).statusCode).toBe(403);
     void alex;
+  });
+
+  it('seul : « ne pas suivre » un compte le retire, et l’import suivant ne le reprend pas', async () => {
+    const { get, send } = await installationNeuve();
+    await send('POST', '/api/demarrage/foyer', { prenom: 'Alex' });
+    const files = [{ name: 'export.csv', content: csvBrut(releves().filter((l) => !l.num.includes('*'))) }];
+    await send('POST', '/api/demarrage/configurer', { source: 'csv', files });
+    expect((await send('POST', '/api/import', { files })).statusCode).toBe(200);
+    // Seul : la ligne « Vérifier vos comptes » propose de les écarter.
+    let liste = (await get('/api/demarrage')).liste;
+    expect(liste.lignes.find((l: { id: string }) => l.id === 'a-qui')).toMatchObject({ titre: 'Vérifier vos comptes', fait: false });
+    const comptes = await get('/api/demarrage/comptes');
+    expect(comptes).toHaveLength(2);
+    const joint = comptes.find((c: { numero: string }) => c.numero === JOINT);
+    const perso = comptes.find((c: { numero: string }) => c.numero === PERSO);
+    const alex = (await get('/api/moi')).personne_id;
+    expect((await send('PUT', '/api/demarrage/comptes', { comptes: [{ id: joint.id, exclure: true }, { id: perso.id, titulaires: [alex] }] })).statusCode).toBe(200);
+    expect((await get('/api/accounts')).map((a: { numero: string }) => a.numero)).toEqual([PERSO]);
+    expect(await get('/api/comptes-exclus')).toEqual([{ numero: JOINT, nom: 'Compte joint' }]);
+    liste = (await get('/api/demarrage')).liste;
+    expect(liste.lignes.find((l: { id: string }) => l.id === 'a-qui')).toBeUndefined();
+
+    // Nouvel import du même fichier : le compte exclu n'est ni inconnu ni réimporté.
+    const apercu = (await send('POST', '/api/import/preview', { files })).json();
+    expect(apercu.comptesInconnus).toEqual([]);
+    expect(apercu.pret).toBe(true);
+    expect((await send('POST', '/api/import', { files })).statusCode).toBe(200);
+    expect((await get('/api/accounts')).map((a: { numero: string }) => a.numero)).toEqual([PERSO]);
+
+    // Suivi de nouveau : il redevient un compte à configurer.
+    expect((await send('DELETE', `/api/comptes-exclus?numero=${JOINT}`, {})).statusCode).toBe(200);
+    expect((await send('POST', '/api/import/preview', { files })).json().comptesInconnus).toHaveLength(1);
   });
 });
