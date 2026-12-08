@@ -224,7 +224,7 @@ export function registerSourcesRoutes(app: FastifyInstance, db: DB, config: Conf
       const r = await syncConnexion(db, client(req), Number(req.params.id));
       const set = db.prepare('UPDATE main.import_batch SET utilisateur_id = ? WHERE id = ?');
       for (const b of r.batches) set.run(req.utilisateur?.id ?? null, b);
-      return { nouvelles: r.nouvelles, batches: r.batches, categorisation: r.categorisation };
+      return { nouvelles: r.nouvelles, batches: r.batches, categorisation: r.categorisation, avertissement: r.avertissement };
     } catch (e) {
       return fail(reply, e);
     }

@@ -33,10 +33,21 @@ const OVERLAP_DAYS = 10;
 const JETON_DUREE_MS = 3_600_000;
 
 export class EnableBankingError extends Error {
-  constructor(message: string, readonly status?: number) {
+  /** Code d'erreur d'Enable Banking (ASPSP_ERROR, WRONG_TRANSACTIONS_PERIOD…), quand il est donné. */
+  constructor(message: string, readonly status?: number, readonly code?: string) {
     super(message);
   }
 }
+
+/**
+ * Erreurs de la banque elle-même (panne, maintenance, historique demandé qu'elle ne sert pas) : passagères
+ * le plus souvent, elles ne mettent en cause ni la connexion ni les autres comptes.
+ */
+const ERREURS_BANQUE = new Set(['ASPSP_ERROR', 'ASPSP_TIMEOUT', 'WRONG_TRANSACTIONS_PERIOD']);
+export const erreurBanque = (e: unknown): e is EnableBankingError => e instanceof EnableBankingError && !!e.code && ERREURS_BANQUE.has(e.code);
+
+/** Historique que les banques servent sans nouvelle identification passé la première heure (DSP2). */
+const HISTORIQUE_SANS_SCA_JOURS = 89;
 
 export type Fetcher = (
   url: string,
@@ -129,15 +140,23 @@ export class EbClient {
     if (res.ok) return res.json();
     const text = await res.text();
     let detail = text.slice(0, 200);
+    let code: string | undefined;
     try {
       const j = JSON.parse(text);
+      code = typeof j.error === 'string' ? j.error : undefined;
       detail = [j.message, j.detail && typeof j.detail === 'string' ? j.detail : null, j.error].filter(Boolean).join(' · ') || detail;
     } catch {
       /* texte brut */
     }
-    if (res.status === 401) throw new EnableBankingError(`Application Enable Banking refusée : ${detail}`, 401);
-    if (res.status === 429) throw new EnableBankingError('La banque limite le nombre d’accès par jour : réessayez plus tard.', 429);
-    throw new EnableBankingError(`Enable Banking a répondu ${res.status} : ${detail}`, res.status);
+    if (res.status === 401) throw new EnableBankingError(`Application Enable Banking refusée : ${detail}`, 401, code);
+    if (res.status === 429) throw new EnableBankingError('La banque limite le nombre d’accès par jour : réessayez plus tard.', 429, code);
+    if (code === 'ASPSP_ERROR' || code === 'ASPSP_TIMEOUT')
+      throw new EnableBankingError(
+        'La banque n’a pas répondu correctement (incident de son côté, souvent passager) : réessayez dans quelques minutes. Si l’erreur dure plus de quelques heures, renouvelez l’accès à la banque.',
+        res.status,
+        code,
+      );
+    throw new EnableBankingError(`Enable Banking a répondu ${res.status} : ${detail}`, res.status, code);
   }
 }
 
@@ -244,8 +263,23 @@ function carteSansDetail(ref: EbAccountRef): { last4: string | null } | null {
   return null;
 }
 
-/** Opérations comptabilisées d'un compte (toutes les pages). Sans date de début : l'historique le plus long proposé par la banque. */
-export async function fetchTransactions(client: EbClient, uid: string, dateFrom: string | null): Promise<EbTransaction[]> {
+/**
+ * Opérations comptabilisées d'un compte (toutes les pages). Sans date de début : l'historique le plus long
+ * proposé par la banque. Passé l'heure qui suit l'identification, bien des banques ne servent plus que les
+ * 90 derniers jours et certaines échouent (ASPSP_ERROR) au lieu de s'arrêter là : la lecture est alors
+ * reprise sur ces 90 jours.
+ */
+export async function fetchTransactions(client: EbClient, uid: string, dateFrom: string | null, now = new Date()): Promise<EbTransaction[]> {
+  try {
+    return await lireTransactions(client, uid, dateFrom);
+  } catch (e) {
+    const repli = new Date(now.getTime() - HISTORIQUE_SANS_SCA_JOURS * 86_400_000).toISOString().slice(0, 10);
+    if (!erreurBanque(e) || (dateFrom && dateFrom >= repli)) throw e;
+    return lireTransactions(client, uid, repli);
+  }
+}
+
+async function lireTransactions(client: EbClient, uid: string, dateFrom: string | null): Promise<EbTransaction[]> {
   const out: EbTransaction[] = [];
   let continuation: string | null = null;
   for (let page = 0; page < 500; page++) {
@@ -615,6 +649,15 @@ export interface EbSync {
   soldes: { numero: string; montant: number; date: string }[];
   /** Sources des comptes cartes sans carte de Budgeto choisie : montrées dans l'aperçu, laissées de côté à la synchronisation. */
   cartesARegler?: string[];
+  /** Comptes que la banque n'a pas servis cette fois (incident de son côté) : repris à la prochaine synchronisation. */
+  comptesEnErreur?: string[];
+  avertissement?: string | null;
+}
+
+/** Message gardé sur la connexion quand des comptes n'ont pas pu être lus. */
+function avertissementComptes(banque: string, comptes: string[]): string | null {
+  if (!comptes.length) return null;
+  return `${banque} n’a pas servi ${comptes.length > 1 ? 'les comptes' : 'le compte'} ${comptes.join(', ')} (incident de son côté) : réessayez dans quelques minutes, les opérations manquantes seront reprises. Si cela dure plus de quelques heures, renouvelez l’accès à la banque.`;
 }
 
 /**
@@ -648,14 +691,26 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
   const sources: ImportSource[] = [];
   const soldes: EbSync['soldes'] = [];
   const cartesARegler: string[] = [];
+  const comptesEnErreur: string[] = [];
+  let derniereErreurBanque: EnableBankingError | null = null;
+  const suivis = c.comptes.filter((a) => !c.comptes_ignores.includes(a.numero));
   try {
-    for (const a of c.comptes) {
-      if (c.comptes_ignores.includes(a.numero)) continue;
+    for (const a of suivis) {
       const carte = carteSansDetail(a);
       const liee = carte ? carteLiee(db, c, a) : null;
       const last = (carte ? (liee ? lastCarte.get(FORMAT_EB, liee.id) : null) : lastDate.get(FORMAT_EB, { n: a.numero })) as string | null;
       const from = last ? new Date(Date.parse(last + 'T00:00:00Z') - OVERLAP_DAYS * 86_400_000).toISOString().slice(0, 10) : null;
-      const txs = await fetchTransactions(client, a.uid, from);
+      let txs: EbTransaction[];
+      try {
+        txs = await fetchTransactions(client, a.uid, from);
+      } catch (e) {
+        // Un compte que la banque ne sert pas n'empêche pas d'importer les autres ; ses opérations
+        // seront reprises (depuis la dernière importée) à la synchronisation suivante.
+        if (!erreurBanque(e)) throw e;
+        derniereErreurBanque = e;
+        comptesEnErreur.push(a.nom);
+        continue;
+      }
       let rows = toRows({ ...a, carte }, txs, { carte: !!carte });
       // Les opérations d'un compte carte vont sur la carte de Budgeto (et donc sur son compte) ;
       // sans carte choisie, elles restent « carte inconnue » et la connexion est à configurer.
@@ -664,9 +719,14 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
       if (carte && !liee) cartesARegler.push(`${c.banque} · ${a.nom}`);
       // L'encours d'une carte n'est pas le solde d'un compte.
       if (carte) continue;
-      const b = pickBalance(await fetchBalances(client, a.uid));
+      const b = pickBalance(await fetchBalances(client, a.uid).catch((e) => {
+        if (erreurBanque(e)) return [] as EbBalance[];
+        throw e;
+      }));
       if (b) soldes.push({ numero: a.numero, montant: cents(b.balance_amount.amount), date: b.reference_date && b.reference_date <= today ? b.reference_date : today });
     }
+    // Aucun compte servi : l'erreur de la banque, telle quelle.
+    if (derniereErreurBanque && comptesEnErreur.length === suivis.length) throw derniereErreurBanque;
   } catch (e) {
     const msg = (e as Error).message;
     // Session close ou consentement retiré côté banque.
@@ -674,7 +734,9 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
     db.prepare('UPDATE main.connexion_bancaire SET derniere_erreur = ?, etat = CASE WHEN ? THEN \'expiree\' ELSE etat END WHERE id = ?').run(msg, revoked ? 1 : 0, id);
     throw e;
   }
-  const sync = { sources, soldes, cartesARegler };
+  const avertissement = avertissementComptes(c.banque, comptesEnErreur);
+  db.prepare('UPDATE main.connexion_bancaire SET derniere_erreur = ? WHERE id = ?').run(avertissement, id);
+  const sync = { sources, soldes, cartesARegler, comptesEnErreur, avertissement };
   cache.set(id, { at: Date.now(), sync });
   return sync;
 }
@@ -730,8 +792,9 @@ export function sansDoublonsAutresSources(db: DB, sources: ImportSource[]): Impo
 }
 
 /** Aperçu ; `fresh` relit la banque, sinon une lecture de moins de 10 minutes sert (rechargement de la page). */
-export async function previewConnexion(db: DB, client: EbClient, id: number, { fresh = true } = {}): Promise<ImportPreview> {
-  return previewSources(db, sansDoublonsAutresSources(db, (await fetchConnexion(db, client, id, { fresh })).sources));
+export async function previewConnexion(db: DB, client: EbClient, id: number, { fresh = true } = {}): Promise<ImportPreview & { avertissement: string | null }> {
+  const f = await fetchConnexion(db, client, id, { fresh });
+  return { ...previewSources(db, sansDoublonsAutresSources(db, f.sources)), avertissement: f.avertissement ?? null };
 }
 
 /** Comptes autorisés d'une connexion et leur état dans Budgeto : rattachés à un compte, ignorés, ou à configurer. */
@@ -786,9 +849,9 @@ export async function syncConnexion(db: DB, client: EbClient, id: number) {
     const accId = byNumero.get({ n: s.numero }) as number | undefined;
     if (accId) snap.run(accId, s.date, s.montant, batchOf.get(s.numero) ?? null);
   }
-  db.prepare("UPDATE main.connexion_bancaire SET derniere_synchro = datetime('now'), derniere_erreur = NULL WHERE id = ?").run(id);
+  db.prepare("UPDATE main.connexion_bancaire SET derniere_synchro = datetime('now'), derniere_erreur = ? WHERE id = ?").run(fetched.avertissement ?? null, id);
   cache.delete(id);
-  return { batches: result.batches, preview, nouvelles: preview.total.nouvelles, categorisation: result.categorisation };
+  return { batches: result.batches, preview, nouvelles: preview.total.nouvelles, categorisation: result.categorisation, avertissement: fetched.avertissement ?? null };
 }
 
 /** Pour les tests. */

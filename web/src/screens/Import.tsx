@@ -22,6 +22,8 @@ interface Preview {
   comptesInconnus: { numero: string; libelleCompte: string; fichier: string; institution: string }[];
   cartesInconnues: { numero: string; last4: string; libelleCompte: string; fichier: string; parentNumero: string | null; parentAccountId: number | null }[];
   pret: boolean;
+  /** Synchronisation : comptes que la banque n'a pas servis cette fois. */
+  avertissement?: string | null;
 }
 interface Batch {
   id: number; nom_fichier: string; importe_le: string; periode_min: string | null; periode_max: string | null; nb_nouvelles: number; nb_ignorees: number; statut: 'imported' | 'cancelled'; importe_par?: string | null;
@@ -126,6 +128,7 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [avertissement, setAvertissement] = useState<string | null>(null);
   const [bilan, setBilan] = useState<BilanCategories | null>(null);
   const [busy, setBusy] = useState(false);
   const [configuring, setConfiguring] = useState<{ kind: 'account'; item: Preview['comptesInconnus'][number] } | { kind: 'card'; item: Preview['cartesInconnues'][number] } | null>(null);
@@ -140,6 +143,7 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
   const analyse = async (fs: { name: string; content: string }[], o: Origine = origine, { cache = false } = {}) => {
     setError(null);
     setDone(null);
+    setAvertissement(null);
     setBusy(true);
     setOrigine(o);
     try {
@@ -230,9 +234,10 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
         setDone(`${n(preview!.total.nouvelles)} transactions importées depuis ${files.length} fichier${files.length > 1 ? 's' : ''}.`);
       } else {
         const url = origine.kind === 'qonto' ? '/api/qonto/sync' : `/api/enablebanking/connexions/${origine.id}/sync`;
-        const r = await api<{ nouvelles: number; categorisation?: BilanCategories }>(url, { method: 'POST' });
+        const r = await api<{ nouvelles: number; categorisation?: BilanCategories; avertissement?: string | null }>(url, { method: 'POST' });
         setBilan(r.categorisation ?? null);
         setDone(`${n(r.nouvelles)} transaction${r.nouvelles > 1 ? 's' : ''} synchronisée${r.nouvelles > 1 ? 's' : ''} depuis ${sourceLabel}.`);
+        setAvertissement(r.avertissement ?? null);
         qonto.reload();
         eb.reload();
       }
@@ -390,6 +395,7 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
       ) : null}
       <AAssocierBanner data={correspondances.data} meta={meta} gestion={!!moi?.gestion} onChanged={() => (correspondances.reload(), refreshMeta())} />
       {error ? <Alert tone="danger" title="Import impossible">{error}</Alert> : null}
+      {avertissement || preview?.avertissement ? <Alert tone="warning" title="Synchronisation partielle">{avertissement ?? preview?.avertissement}</Alert> : null}
       {busy && !preview ? <p className="muted">{synchro ? `Lecture des opérations ${sourceLabel ? `de ${sourceLabel}` : ''}…` : 'Analyse…'}</p> : null}
 
       {preview ? (

@@ -143,6 +143,54 @@ describe('Enable Banking : connexion et synchronisation', () => {
     expect(n.get(acc)).toBe(4);
   });
 
+  /** Le faux Enable Banking, avec la banque qui échoue (ASPSP_ERROR) sur les appels choisis. */
+  const enPanne = (f: Fetcher, panne: (u: URL) => boolean): Fetcher => async (url, init) =>
+    panne(new URL(url))
+      ? { ok: false, status: 400, json: async () => ({}), text: async () => JSON.stringify({ message: 'Error interacting with ASPSP', error: 'ASPSP_ERROR' }) }
+      : f(url, init);
+  const connecter = async (client: EbClient) => {
+    const db = memoryDb();
+    const { url, connexionId } = await startAuthorization(db, client, { banque: 'Banque Test', pays: 'FR', redirectUrl: 'https://x/retour-banque' });
+    await completeAuthorization(db, client, { code: 'c', state: new URL(url).searchParams.get('state')! });
+    return { db, connexionId };
+  };
+
+  it('historique le plus long refusé par la banque : repris sur les 90 derniers jours', async () => {
+    const calls: Parameters<typeof fakeEb>[1] = [];
+    const client = new EbClient(APP, enPanne(fakeEb(TXS, calls), (u) => u.searchParams.get('strategy') === 'longest'));
+    const { db, connexionId } = await connecter(client);
+    createAccount(db, { nom: 'Courant', iban: IBAN });
+    const r = await syncConnexion(db, client, connexionId);
+    expect(r.nouvelles).toBe(4);
+    expect(r.avertissement).toBeNull();
+    expect(calls.filter((c) => c.url.includes('/transactions')).at(-1)!.url).toMatch(/date_from=\d{4}-\d{2}-\d{2}/);
+  });
+
+  it('banque en panne : message actionnable, les autres comptes sont tout de même importés', async () => {
+    const IBAN2 = 'FR7630004000039876543210143';
+    const base = fakeEb(TXS);
+    // Second compte de la même banque, servi comme le premier.
+    const deux: Fetcher = (url, init) => base(url.replace('/accounts/uid-2/', '/accounts/uid-1/'), init);
+    const client = new EbClient(APP, enPanne(deux, (u) => u.pathname.startsWith('/accounts/uid-2/transactions')));
+    const { db, connexionId } = await connecter(client);
+    const c = getConnexion(db, connexionId)!;
+    db.prepare('UPDATE main.connexion_bancaire SET comptes = ? WHERE id = ?')
+      .run(JSON.stringify([...c.comptes, { uid: 'uid-2', numero: IBAN2, iban: IBAN2, nom: 'Compte joint', devise: 'EUR', hash: 'h2', carte: null }]), connexionId);
+    const acc = createAccount(db, { nom: 'Courant', iban: IBAN });
+    createAccount(db, { nom: 'Joint', iban: IBAN2 });
+    const r = await syncConnexion(db, client, connexionId);
+    expect(r.nouvelles).toBe(4);
+    expect(db.prepare('SELECT COUNT(*) FROM "transaction" WHERE account_id = ?').pluck().get(acc)).toBe(4);
+    expect(r.avertissement).toMatch(/Compte joint.*réessayez/);
+    expect(listConnexions(db)[0].derniere_erreur).toBe(r.avertissement);
+
+    // Aucun compte servi : l'erreur, en clair, et la connexion reste active.
+    clearEbCache();
+    const panne = new EbClient(APP, enPanne(deux, (u) => u.pathname.includes('/transactions')));
+    await expect(syncConnexion(db, panne, connexionId)).rejects.toThrow(/n’a pas répondu correctement.*réessayez/);
+    expect(listConnexions(db)[0].etat).toBe('active');
+  });
+
   it('consentement échu : renouveler avant de synchroniser', async () => {
     const db = memoryDb();
     const client = new EbClient(APP, fakeEb(TXS));
