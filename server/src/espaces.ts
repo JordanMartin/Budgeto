@@ -27,7 +27,7 @@ export function espacesDe(db: DB, utilisateurId: number, courant: number | null)
   const rows = db
     .prepare(
       `SELECT e.id, e.nom, m.gestion, (SELECT COUNT(*) FROM membre x WHERE x.espace_id = e.id) AS membres
-       FROM membre m JOIN espace e ON e.id = m.espace_id WHERE m.utilisateur_id = ? ORDER BY m.created_at, e.id`,
+       FROM membre m JOIN espace e ON e.id = m.espace_id WHERE m.utilisateur_id = ? ORDER BY m.rowid`,
     )
     .all(utilisateurId) as Omit<EspaceResume, 'courant'>[];
   return rows.map((r) => ({ ...r, courant: r.id === courant }));

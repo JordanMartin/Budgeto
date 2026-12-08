@@ -93,6 +93,9 @@ function espacePour(db: DB): number | null {
 }
 
 /** Espace courant (erreur s'il n'y en a pas). */
+/** Premier espace, celui de l'instance (données reprises d'avant les espaces, identifiants bancaires de l'environnement). */
+export const ESPACE_INSTANCE = 1;
+
 export function espaceCourant(db: DB): number {
   const e = espacePour(db);
   if (e == null) throw new SansEspaceError();

@@ -16,8 +16,12 @@ import type { Fetcher } from './domain/enablebanking.js';
 /** Adresse sans les jetons qu'elle peut contenir (invitation). */
 export const masquerJetons = (url: string) => url.replace(/(\/api\/auth\/invitation\/)[^/?#]+/, '$1***');
 
-/** `ebFetcher` : faux serveur Enable Banking des tests. */
-export async function buildApp(db: DB, config: Config, { ebFetcher }: { ebFetcher?: Fetcher } = {}): Promise<FastifyInstance> {
+/** `ebFetcher` : faux serveur Enable Banking des tests ; `surRoute` : reçoit chaque route déclarée (tests). */
+export async function buildApp(
+  db: DB,
+  config: Config,
+  { ebFetcher, surRoute }: { ebFetcher?: Fetcher; surRoute?: (route: { method: string | string[]; url: string }) => void } = {},
+): Promise<FastifyInstance> {
   const app = Fastify({
     logger:
       process.env.NODE_ENV !== 'test' && {
@@ -29,6 +33,7 @@ export async function buildApp(db: DB, config: Config, { ebFetcher }: { ebFetche
     bodyLimit: 50 * 1024 * 1024,
   });
   await app.register(cookie);
+  if (surRoute) app.addHook('onRoute', (r) => surRoute({ method: r.method, url: r.url }));
 
   // Chaque requête a sa portée : son espace et les niveaux d'accès aux comptes de l'utilisateur connecté, posés à
   // l'authentification (voir acces.ts). Sans espace posé, toute lecture ou écriture de données échoue.

@@ -9,6 +9,7 @@
  * solde après opération, identifiant Qonto pour le dédoublonnage), puis suit le même chemin
  * qu'un import de fichier.
  */
+import { ESPACE_INSTANCE, espaceCourant } from '../acces.js';
 import type { DB } from '../db.js';
 import { qontoIgnores } from './suppression.js';
 import type { CsvRow, NatureOperation } from './csv.js';
@@ -69,7 +70,8 @@ export interface QontoCredentials {
 }
 
 export function qontoCredentials(db: DB, env = process.env): (QontoCredentials & { source: 'env' | 'config' }) | null {
-  if (env.QONTO_LOGIN && env.QONTO_SECRET_KEY) return { login: env.QONTO_LOGIN, secret: env.QONTO_SECRET_KEY, source: 'env' };
+  // Les identifiants de l'environnement sont ceux de l'instance : ils ne servent qu'au premier espace.
+  if (env.QONTO_LOGIN && env.QONTO_SECRET_KEY && espaceCourant(db) === ESPACE_INSTANCE) return { login: env.QONTO_LOGIN, secret: env.QONTO_SECRET_KEY, source: 'env' };
   const get = db.prepare('SELECT value FROM setting WHERE key = ?').pluck();
   const login = get.get('qonto_login') as string | undefined;
   const secret = get.get('qonto_secret') as string | undefined;

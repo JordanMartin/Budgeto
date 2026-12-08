@@ -14,6 +14,7 @@
  * opération devient une CsvRow ordinaire, avec sa nature (carte, prélèvement, virement…) déduite
  * du code d'opération ISO 20022 fourni par la banque, puis suit le même chemin qu'un import de fichier.
  */
+import { ESPACE_INSTANCE, espaceCourant } from '../acces.js';
 import { createPrivateKey, createSign, randomBytes, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { DB } from '../db.js';
@@ -58,7 +59,8 @@ export interface EbApplication {
 
 export function ebApplication(db: DB, env = process.env): (EbApplication & { source: 'env' | 'config' }) | null {
   const envKey = env.ENABLE_BANKING_PRIVATE_KEY?.replace(/\\n/g, '\n') || (env.ENABLE_BANKING_PRIVATE_KEY_FILE ? readFileSync(env.ENABLE_BANKING_PRIVATE_KEY_FILE, 'utf8') : '');
-  if (env.ENABLE_BANKING_APP_ID && envKey) return { appId: env.ENABLE_BANKING_APP_ID, privateKey: envKey, source: 'env' };
+  // L'application de l'environnement est celle de l'instance : elle ne sert qu'au premier espace.
+  if (env.ENABLE_BANKING_APP_ID && envKey && espaceCourant(db) === ESPACE_INSTANCE) return { appId: env.ENABLE_BANKING_APP_ID, privateKey: envKey, source: 'env' };
   const get = db.prepare('SELECT value FROM setting WHERE key = ?').pluck();
   const appId = get.get('enablebanking_app_id') as string | undefined;
   const privateKey = get.get('enablebanking_private_key') as string | undefined;
