@@ -141,9 +141,9 @@ export function categorize(db: DB): Compteurs {
       id: number; libelle_brut: string; montant: number; account_id: number; categorie_import_id: number | null;
       categorie_compte: number | null; category_id: number | null; category_source: string | null; marchand_id: number | null;
     }[];
-    const set = db.prepare('UPDATE "transaction" SET category_id = ?, category_source = ?, marchand_id = ?, rule_id = NULL WHERE id = ?');
-    const setMarchand = db.prepare('UPDATE "transaction" SET marchand_id = ? WHERE id = ?');
-    const alias = db.prepare('INSERT OR IGNORE INTO marchand_alias (cle, marchand_id) VALUES (?, ?)');
+    const set = db.prepare('UPDATE main."transaction" SET category_id = ?, category_source = ?, marchand_id = ?, rule_id = NULL WHERE id = ?');
+    const setMarchand = db.prepare('UPDATE main."transaction" SET marchand_id = ? WHERE id = ?');
+    const alias = db.prepare('INSERT OR IGNORE INTO main.marchand_alias (cle, marchand_id) VALUES (?, ?)');
     for (const t of txs) {
       const { marchand: m, parEnseigne } = carnet.resoudre(t.libelle_brut);
       // Une variante du libellé reconnue par l'enseigne rejoint les libellés du marchand.
@@ -214,8 +214,8 @@ export function getMarchand(db: DB, id: number): Marchand | null {
 const categorieExiste = (db: DB, id: unknown) => !!id && !!db.prepare('SELECT 1 FROM category WHERE id = ?').get(Number(id));
 
 function ecrireExceptions(db: DB, marchandId: number, exceptions: ExceptionMarchand[]): void {
-  db.prepare('DELETE FROM marchand_exception WHERE marchand_id = ?').run(marchandId);
-  const ins = db.prepare('INSERT INTO marchand_exception (marchand_id, sens, montant_min, montant_max, account_id, categorie_id) VALUES (?, ?, ?, ?, ?, ?)');
+  db.prepare('DELETE FROM main.marchand_exception WHERE marchand_id = ?').run(marchandId);
+  const ins = db.prepare('INSERT INTO main.marchand_exception (marchand_id, sens, montant_min, montant_max, account_id, categorie_id) VALUES (?, ?, ?, ?, ?, ?)');
   const cents = (v: unknown) => (v == null || v === '' ? null : Math.abs(Math.round(Number(v))));
   for (const e of exceptions) {
     if (!categorieExiste(db, e.categorie_id)) throw new MarchandError('Catégorie de l’exception introuvable.');
@@ -256,10 +256,10 @@ export function createMarchand(db: DB, input: MarchandInput): number {
     if (input.enseigne && db.prepare('SELECT 1 FROM marchand WHERE enseigne = ?').get(input.enseigne)) throw new MarchandError(`L’enseigne « ${input.enseigne} » est déjà dans le carnet.`);
     const id = Number(
       db
-        .prepare('INSERT INTO marchand (nom, enseigne, categorie_id, a_chaque_fois, origine) VALUES (?, ?, ?, ?, ?)')
+        .prepare('INSERT INTO main.marchand (nom, enseigne, categorie_id, a_chaque_fois, origine) VALUES (?, ?, ?, ?, ?)')
         .run(nom, input.enseigne || null, input.categorie_id ?? null, input.a_chaque_fois ? 1 : 0, input.origine ?? 'manuel').lastInsertRowid,
     );
-    const ins = db.prepare('INSERT INTO marchand_alias (cle, marchand_id) VALUES (?, ?)');
+    const ins = db.prepare('INSERT INTO main.marchand_alias (cle, marchand_id) VALUES (?, ?)');
     for (const a of alias) ins.run(a, id);
     if (input.exceptions?.length) ecrireExceptions(db, id, input.exceptions);
     return id;
@@ -272,7 +272,7 @@ export function updateMarchand(db: DB, id: number, input: MarchandInput): void {
   if (!cur) throw new MarchandError('Marchand inconnu.');
   if (input.categorie_id != null && !categorieExiste(db, input.categorie_id)) throw new MarchandError('Catégorie introuvable.');
   db.transaction(() => {
-    db.prepare('UPDATE marchand SET nom = ?, categorie_id = ?, a_chaque_fois = ? WHERE id = ?').run(
+    db.prepare('UPDATE main.marchand SET nom = ?, categorie_id = ?, a_chaque_fois = ? WHERE id = ?').run(
       input.nom?.trim() || cur.nom,
       input.categorie_id !== undefined ? input.categorie_id : cur.categorie_id,
       (input.a_chaque_fois ?? cur.a_chaque_fois) ? 1 : 0,
@@ -283,8 +283,8 @@ export function updateMarchand(db: DB, id: number, input: MarchandInput): void {
       if (!alias.length && !cur.enseigne) throw new MarchandError('Un marchand se reconnaît à au moins un libellé.');
       const pris = alias.find((a) => db.prepare('SELECT 1 FROM marchand_alias WHERE cle = ? AND marchand_id <> ?').get(a, id));
       if (pris) throw new MarchandError(`Le libellé « ${pris} » appartient déjà à un autre marchand.`);
-      db.prepare('DELETE FROM marchand_alias WHERE marchand_id = ?').run(id);
-      const ins = db.prepare('INSERT INTO marchand_alias (cle, marchand_id) VALUES (?, ?)');
+      db.prepare('DELETE FROM main.marchand_alias WHERE marchand_id = ?').run(id);
+      const ins = db.prepare('INSERT INTO main.marchand_alias (cle, marchand_id) VALUES (?, ?)');
       for (const a of alias) ins.run(a, id);
     }
     if (input.exceptions) ecrireExceptions(db, id, input.exceptions);
@@ -293,7 +293,7 @@ export function updateMarchand(db: DB, id: number, input: MarchandInput): void {
 
 /** Retire un marchand du carnet : ses opérations reviennent aux propositions (ou restent classées à la main). */
 export function deleteMarchand(db: DB, id: number): void {
-  db.prepare('DELETE FROM marchand WHERE id = ?').run(id);
+  db.prepare('DELETE FROM main.marchand WHERE id = ?').run(id);
 }
 
 /** Fusionne un marchand dans un autre : ses libellés rejoignent la cible, qui garde sa catégorie. */
@@ -302,9 +302,9 @@ export function fusionnerMarchands(db: DB, id: number, versId: number): void {
   const b = getMarchand(db, versId);
   if (!a || !b || id === versId) throw new MarchandError('Choisissez un autre marchand du carnet.');
   db.transaction(() => {
-    db.prepare('UPDATE marchand_alias SET marchand_id = ? WHERE marchand_id = ?').run(versId, id);
-    db.prepare('DELETE FROM marchand WHERE id = ?').run(id);
-    if (a.enseigne && !b.enseigne) db.prepare('UPDATE marchand SET enseigne = ? WHERE id = ?').run(a.enseigne, versId);
+    db.prepare('UPDATE main.marchand_alias SET marchand_id = ? WHERE marchand_id = ?').run(versId, id);
+    db.prepare('DELETE FROM main.marchand WHERE id = ?').run(id);
+    if (a.enseigne && !b.enseigne) db.prepare('UPDATE main.marchand SET enseigne = ? WHERE id = ?').run(a.enseigne, versId);
   })();
 }
 
@@ -327,7 +327,7 @@ export function marchandDuLibelle(db: DB, libelleBrut: string, creation: Marchan
 export function apprendre(db: DB, libelleBrut: string, categoryId: number): number {
   if (!categorieExiste(db, categoryId)) throw new MarchandError('Catégorie introuvable.');
   const { id, cree } = marchandDuLibelle(db, libelleBrut, { categorie_id: categoryId, origine: 'correction' });
-  if (!cree) db.prepare('UPDATE marchand SET categorie_id = ?, a_chaque_fois = 0 WHERE id = ?').run(categoryId, id);
+  if (!cree) db.prepare('UPDATE main.marchand SET categorie_id = ?, a_chaque_fois = 0 WHERE id = ?').run(categoryId, id);
   return id;
 }
 
@@ -358,7 +358,7 @@ export function convertirRegles(db: DB): number {
       const categoryId = Number(JSON.parse(r.actions)?.categoryId);
       if (!categorieExiste(db, categoryId)) continue;
       if (!c.libelle?.valeur?.trim()) {
-        db.prepare("UPDATE \"transaction\" SET category_source = 'manual' WHERE rule_id = ? AND category_source = 'rule'").run(r.id);
+        db.prepare("UPDATE main.\"transaction\" SET category_source = 'manual' WHERE rule_id = ? AND category_source = 'rule'").run(r.id);
         continue;
       }
       const particuliere = c.sens != null || c.montantMin != null || c.montantMax != null || c.accountId != null;
@@ -376,13 +376,13 @@ export function convertirRegles(db: DB): number {
         // Marchand déjà créé par une règle plus prioritaire : celle-ci complète sa fiche sans la contredire.
         const m = getMarchand(db, id)!;
         if (particuliere) ecrireExceptions(db, id, [...m.exceptions, exception]);
-        else if (m.categorie_id == null && !m.a_chaque_fois) db.prepare('UPDATE marchand SET categorie_id = ? WHERE id = ?').run(categoryId, id);
+        else if (m.categorie_id == null && !m.a_chaque_fois) db.prepare('UPDATE main.marchand SET categorie_id = ? WHERE id = ?').run(categoryId, id);
       }
     }
-    db.prepare("UPDATE \"transaction\" SET category_source = NULL WHERE category_source = 'rule'").run();
-    db.prepare('UPDATE "transaction" SET rule_id = NULL WHERE rule_id IS NOT NULL').run();
-    db.prepare('DELETE FROM rule').run();
-    db.prepare("DELETE FROM setting WHERE key IN ('regles_base_installees', 'regles_base_proposees', 'tri_motifs_ignores')").run();
+    db.prepare("UPDATE main.\"transaction\" SET category_source = NULL WHERE category_source = 'rule'").run();
+    db.prepare('UPDATE main."transaction" SET rule_id = NULL WHERE rule_id IS NOT NULL').run();
+    db.prepare('DELETE FROM main.rule').run();
+    db.prepare("DELETE FROM main.setting WHERE key IN ('regles_base_installees', 'regles_base_proposees', 'tri_motifs_ignores')").run();
   })();
   return crees;
 }

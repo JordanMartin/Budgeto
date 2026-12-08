@@ -81,7 +81,7 @@ export function createPersonne(db: DB, nom: unknown): number | { error: string }
   const n = validateNom(db, nom);
   if (typeof n !== 'string') return n;
   const ordre = Number(db.prepare('SELECT COALESCE(MAX(ordre), 0) + 1 FROM personne').pluck().get());
-  return Number(db.prepare('INSERT INTO personne (nom, ordre) VALUES (?, ?)').run(n, ordre).lastInsertRowid);
+  return Number(db.prepare('INSERT INTO main.personne (nom, ordre) VALUES (?, ?)').run(n, ordre).lastInsertRowid);
 }
 
 /** Renomme une personne ; les titulaires, porteurs et opérations la désignent par son identifiant, seules les parts des charges suivent le nom. */
@@ -91,8 +91,8 @@ export function renamePersonne(db: DB, id: number, nom: unknown): { ok: true } |
   const n = validateNom(db, nom, id);
   if (typeof n !== 'string') return n;
   db.transaction(() => {
-    db.prepare('UPDATE personne SET nom = ? WHERE id = ?').run(n, id);
-    const upd = db.prepare('UPDATE recurring SET repartition = ? WHERE id = ?');
+    db.prepare('UPDATE main.personne SET nom = ? WHERE id = ?').run(n, id);
+    const upd = db.prepare('UPDATE main.recurring SET repartition = ? WHERE id = ?');
     for (const c of chargesOf(db)) {
       const keys = Object.keys(c.parts);
       if (!keys.some((k) => k.toLowerCase() === cur.toLowerCase())) continue;
@@ -117,12 +117,12 @@ export function deletePersonne(db: DB, id: number): { ok: true } | { error: stri
     u.cartes ? `porteur de ${u.cartes} carte${s(u.cartes)}` : null,
     u.charges ? `partie de ${u.charges} charge${s(u.charges)} ou revenu${s(u.charges)} fixe${s(u.charges)}` : null,
   ].filter(Boolean);
-  if (db.prepare('SELECT 1 FROM utilisateur WHERE personne_id = ?').get(id)) uses.push('membre connecté (retirez sa connexion dans Membres)');
+  if (db.prepare('SELECT 1 FROM membre WHERE espace_id = espace() AND personne_id = ?').get(id)) uses.push('membre connecté (retirez sa connexion dans Membres)');
   if (uses.length) return { error: `${p.nom} est encore ${uses.join(', ')}. Modifiez-les d'abord.` };
   db.transaction(() => {
-    db.prepare('UPDATE "transaction" SET personne_id = NULL, personne_manuelle = 0 WHERE personne_id = ?').run(id);
-    db.prepare('DELETE FROM budget WHERE personne_id = ?').run(id);
-    db.prepare('DELETE FROM personne WHERE id = ?').run(id);
+    db.prepare('UPDATE main."transaction" SET personne_id = NULL, personne_manuelle = 0 WHERE personne_id = ?').run(id);
+    db.prepare('DELETE FROM main.budget WHERE personne_id = ?').run(id);
+    db.prepare('DELETE FROM main.personne WHERE id = ?').run(id);
   })();
   return { ok: true };
 }
@@ -153,8 +153,8 @@ export function setTitulaires(db: DB, accountId: number, ids: unknown): { ok: tr
   const uniq = [...new Set(ids.map(Number))];
   if (uniq.some((i) => !personneExists(db, i))) return { error: 'Titulaire inconnu : ajoutez cette personne dans la configuration.' };
   db.transaction(() => {
-    db.prepare('DELETE FROM account_titulaire WHERE account_id = ?').run(accountId);
-    const ins = db.prepare('INSERT INTO account_titulaire (account_id, personne_id) VALUES (?, ?)');
+    db.prepare('DELETE FROM main.account_titulaire WHERE account_id = ?').run(accountId);
+    const ins = db.prepare('INSERT INTO main.account_titulaire (account_id, personne_id) VALUES (?, ?)');
     for (const i of uniq) ins.run(accountId, i);
   })();
   return { ok: true };

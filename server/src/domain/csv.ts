@@ -145,7 +145,7 @@ export function completerNatureOperations(db: DB): void {
   const rows = db.prepare('SELECT id, card_id, libelle_brut FROM "transaction" WHERE nature_op IS NULL').all() as {
     id: number; card_id: number | null; libelle_brut: string;
   }[];
-  const set = db.prepare('UPDATE "transaction" SET nature_op = ?, carte_reglee = ? WHERE id = ?');
+  const set = db.prepare('UPDATE main."transaction" SET nature_op = ?, carte_reglee = ? WHERE id = ?');
   for (const r of rows) set.run(natureBourso(r.libelle_brut), r.card_id ? null : carteRegleeBourso(r.libelle_brut), r.id);
 }
 

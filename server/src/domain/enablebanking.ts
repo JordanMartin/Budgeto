@@ -14,6 +14,7 @@
  * opération devient une CsvRow ordinaire, avec sa nature (carte, prélèvement, virement…) déduite
  * du code d'opération ISO 20022 fourni par la banque, puis suit le même chemin qu'un import de fichier.
  */
+import { ESPACE_INSTANCE, espaceCourant } from '../acces.js';
 import { createPrivateKey, createSign, randomBytes, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { DB } from '../db.js';
@@ -58,7 +59,8 @@ export interface EbApplication {
 
 export function ebApplication(db: DB, env = process.env): (EbApplication & { source: 'env' | 'config' }) | null {
   const envKey = env.ENABLE_BANKING_PRIVATE_KEY?.replace(/\\n/g, '\n') || (env.ENABLE_BANKING_PRIVATE_KEY_FILE ? readFileSync(env.ENABLE_BANKING_PRIVATE_KEY_FILE, 'utf8') : '');
-  if (env.ENABLE_BANKING_APP_ID && envKey) return { appId: env.ENABLE_BANKING_APP_ID, privateKey: envKey, source: 'env' };
+  // L'application de l'environnement est celle de l'instance : elle ne sert qu'au premier espace.
+  if (env.ENABLE_BANKING_APP_ID && envKey && espaceCourant(db) === ESPACE_INSTANCE) return { appId: env.ENABLE_BANKING_APP_ID, privateKey: envKey, source: 'env' };
   const get = db.prepare('SELECT value FROM setting WHERE key = ?').pluck();
   const appId = get.get('enablebanking_app_id') as string | undefined;
   const privateKey = get.get('enablebanking_private_key') as string | undefined;
@@ -66,9 +68,9 @@ export function ebApplication(db: DB, env = process.env): (EbApplication & { sou
 }
 
 export function saveEbApplication(db: DB, a: EbApplication | null): void {
-  const set = db.prepare('INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
+  const set = db.prepare('INSERT INTO main.setting (key, value) VALUES (?, ?) ON CONFLICT (espace_id, key) DO UPDATE SET value = excluded.value');
   db.transaction(() => {
-    if (!a) db.prepare("DELETE FROM setting WHERE key IN ('enablebanking_app_id', 'enablebanking_private_key')").run();
+    if (!a) db.prepare("DELETE FROM main.setting WHERE key IN ('enablebanking_app_id', 'enablebanking_private_key')").run();
     else {
       set.run('enablebanking_app_id', a.appId.trim());
       set.run('enablebanking_private_key', a.privateKey.trim() + '\n');
@@ -460,10 +462,10 @@ export async function startAuthorization(
   if (id) {
     const c = getConnexion(db, id);
     if (!c) throw new EnableBankingError('Connexion introuvable.', 404);
-    db.prepare('UPDATE connexion_bancaire SET jeton_retour = ?, jeton_expire_le = ? WHERE id = ?').run(jeton, expire, id);
+    db.prepare('UPDATE main.connexion_bancaire SET jeton_retour = ?, jeton_expire_le = ? WHERE id = ?').run(jeton, expire, id);
   } else {
     id = Number(
-      db.prepare('INSERT INTO connexion_bancaire (banque, pays, psu_type, jeton_retour, jeton_expire_le, utilisateur_id) VALUES (?, ?, ?, ?, ?, ?)')
+      db.prepare('INSERT INTO main.connexion_bancaire (banque, pays, psu_type, jeton_retour, jeton_expire_le, utilisateur_id) VALUES (?, ?, ?, ?, ?, ?)')
         .run(aspsp.name, pays, psuType, jeton, expire, input.utilisateurId ?? null).lastInsertRowid,
     );
   }
@@ -489,12 +491,12 @@ export async function completeAuthorization(db: DB, client: EbClient, { code, st
   const s = await client.call('POST', '/sessions', { body: { code } });
   const comptes = ((s?.accounts ?? []) as any[]).map(accountRef);
   const ancienne = r.session_id as string | null;
-  db.prepare(`UPDATE connexion_bancaire SET session_id = ?, valide_jusqu_au = ?, comptes = ?, etat = 'active', jeton_retour = NULL,
+  db.prepare(`UPDATE main.connexion_bancaire SET session_id = ?, valide_jusqu_au = ?, comptes = ?, etat = 'active', jeton_retour = NULL,
       jeton_expire_le = NULL, derniere_erreur = NULL WHERE id = ?`)
     .run(s.session_id, s?.access?.valid_until ?? null, JSON.stringify(comptes), r.id);
   // Renouvellement : l'ancienne session est close (sans bloquer si la banque l'a déjà fermée).
   if (ancienne && ancienne !== s.session_id) await client.call('DELETE', `/sessions/${encodeURIComponent(ancienne)}`).catch(() => undefined);
-  db.prepare("DELETE FROM connexion_bancaire WHERE session_id IS NULL AND jeton_expire_le < datetime('now')").run();
+  db.prepare("DELETE FROM main.connexion_bancaire WHERE session_id IS NULL AND jeton_expire_le < datetime('now')").run();
   return getConnexion(db, r.id)!;
 }
 
@@ -523,7 +525,7 @@ export async function removeConnexion(db: DB, client: EbClient | null, id: numbe
   if (client && c.session_id) await client.call('DELETE', `/sessions/${encodeURIComponent(c.session_id)}`).catch(() => undefined);
   const batches = supprimerOperations ? importsDe(db, c) : [];
   for (const b of batches) cancelImport(db, b);
-  db.prepare('DELETE FROM connexion_bancaire WHERE id = ?').run(id);
+  db.prepare('DELETE FROM main.connexion_bancaire WHERE id = ?').run(id);
   cache.delete(id);
   return { importsAnnules: batches.length };
 }
@@ -542,7 +544,7 @@ export function setCompteIgnore(db: DB, id: number, numero: string, ignore: bool
   const set = new Set(c.comptes_ignores);
   if (ignore) set.add(normIban(numero));
   else set.delete(normIban(numero));
-  db.prepare('UPDATE connexion_bancaire SET comptes_ignores = ? WHERE id = ?').run(JSON.stringify([...set]), id);
+  db.prepare('UPDATE main.connexion_bancaire SET comptes_ignores = ? WHERE id = ?').run(JSON.stringify([...set]), id);
 }
 
 export interface CarteBudgeto {
@@ -575,7 +577,7 @@ export function setCarteLiee(db: DB, id: number, numero: string, cardId: number 
   const cartes = { ...c.cartes };
   if (cardId) cartes[numero] = cardId;
   else delete cartes[numero];
-  db.prepare('UPDATE connexion_bancaire SET cartes = ? WHERE id = ?').run(JSON.stringify(cartes), id);
+  db.prepare('UPDATE main.connexion_bancaire SET cartes = ? WHERE id = ?').run(JSON.stringify(cartes), id);
   cache.delete(id);
 }
 
@@ -598,7 +600,7 @@ export async function completerComptes(db: DB, client: EbClient, c: Connexion): 
       comptes.push({ ...a, carte: detail ? (a.iban ? null : carteDe(detail) ?? carteSansDetail({ ...a, carte: undefined })) : carteSansDetail(a) });
     }
   }
-  db.prepare('UPDATE connexion_bancaire SET comptes = ? WHERE id = ?').run(JSON.stringify(comptes), c.id);
+  db.prepare('UPDATE main.connexion_bancaire SET comptes = ? WHERE id = ?').run(JSON.stringify(comptes), c.id);
   return { ...c, comptes };
 }
 
@@ -663,7 +665,7 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
     const msg = (e as Error).message;
     // Session close ou consentement retiré côté banque.
     const revoked = e instanceof EnableBankingError && (e.status === 401 || e.status === 403 || e.status === 422) && /session|consent|expired|revoked|closed/i.test(msg);
-    db.prepare('UPDATE connexion_bancaire SET derniere_erreur = ?, etat = CASE WHEN ? THEN \'expiree\' ELSE etat END WHERE id = ?').run(msg, revoked ? 1 : 0, id);
+    db.prepare('UPDATE main.connexion_bancaire SET derniere_erreur = ?, etat = CASE WHEN ? THEN \'expiree\' ELSE etat END WHERE id = ?').run(msg, revoked ? 1 : 0, id);
     throw e;
   }
   const sync = { sources, soldes };
@@ -769,13 +771,13 @@ export async function syncConnexion(db: DB, client: EbClient, id: number) {
   const result = kept.length ? commitSources(db, kept) : { batches: [] as number[], preview, categorisation: undefined };
   const batchOf = new Map(kept.map((s, i) => [s.parsed.rows[0]?.numero, result.batches[i]]));
   const byNumero = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
-  const snap = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id) VALUES (?, ?, ?, 'csv', ?)
+  const snap = db.prepare(`INSERT INTO main.balance_snapshot (account_id, date, montant, source, import_batch_id) VALUES (?, ?, ?, 'csv', ?)
     ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`);
   for (const s of soldes) {
     const accId = byNumero.get({ n: s.numero }) as number | undefined;
     if (accId) snap.run(accId, s.date, s.montant, batchOf.get(s.numero) ?? null);
   }
-  db.prepare("UPDATE connexion_bancaire SET derniere_synchro = datetime('now'), derniere_erreur = NULL WHERE id = ?").run(id);
+  db.prepare("UPDATE main.connexion_bancaire SET derniere_synchro = datetime('now'), derniere_erreur = NULL WHERE id = ?").run(id);
   cache.delete(id);
   return { batches: result.batches, preview, nouvelles: preview.total.nouvelles, categorisation: result.categorisation };
 }

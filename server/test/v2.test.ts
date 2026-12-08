@@ -28,9 +28,9 @@ function setup(lines: Line[]) {
   categoriesDesLignes(db, lines);
   commitImport(db, [{ name: 'perso.csv', content: csvBrut(lines) }]);
   const cat = (parent: string | null, nom: string) => {
-    const p = parent ? (db.prepare('SELECT id FROM category WHERE parent_id IS NULL AND nom = ?').pluck().get(parent) as number | undefined) ?? Number(db.prepare('INSERT INTO category (nom) VALUES (?)').run(parent).lastInsertRowid) : null;
+    const p = parent ? (db.prepare('SELECT id FROM category WHERE parent_id IS NULL AND nom = ?').pluck().get(parent) as number | undefined) ?? Number(db.prepare('INSERT INTO main.category (nom) VALUES (?)').run(parent).lastInsertRowid) : null;
     const found = db.prepare('SELECT id FROM category WHERE nom = ? AND parent_id IS ?').pluck().get(nom, p) as number | undefined;
-    return found ?? Number(db.prepare('INSERT INTO category (parent_id, nom) VALUES (?, ?)').run(p, nom).lastInsertRowid);
+    return found ?? Number(db.prepare('INSERT INTO main.category (parent_id, nom) VALUES (?, ?)').run(p, nom).lastInsertRowid);
   };
   const of = (q: string) => db.prepare('SELECT * FROM "transaction" WHERE libelle_brut LIKE ?').get(`%${q}%`) as any;
   return { db, acc, cat, of };
@@ -62,7 +62,7 @@ describe('libellés et carnet de marchands', () => {
     const carburant = cat('Transport', 'Carburant');
     createMarchand(db, { alias: ['CARREFOUR MARKET', 'CARREFOUR CITY'], categorie_id: courses });
     createMarchand(db, { alias: ['carrefour energies'], categorie_id: carburant });
-    db.prepare("UPDATE \"transaction\" SET category_id = NULL, category_source = 'manual' WHERE libelle_brut LIKE '%CITY%'").run();
+    db.prepare("UPDATE main.\"transaction\" SET category_id = NULL, category_source = 'manual' WHERE libelle_brut LIKE '%CITY%'").run();
     categorize(db);
     expect(of('CARREFOUR MARKET')).toMatchObject({ category_id: courses, category_source: 'marchand' });
     expect(of('CARREFOUR ENERGIES')).toMatchObject({ category_id: carburant, category_source: 'marchand' });
@@ -90,7 +90,7 @@ describe('découpage', () => {
     const livres = cat('Loisirs', 'Livres');
     const maison = cat(null, 'Maison');
     const amazon = of('AMAZON').id;
-    db.prepare('UPDATE "transaction" SET category_id = ?, category_source = ? WHERE libelle_brut LIKE ?').run(livres, 'manual', '%FNAC%');
+    db.prepare('UPDATE main."transaction" SET category_id = ?, category_source = ? WHERE libelle_brut LIKE ?').run(livres, 'manual', '%FNAC%');
     setSplits(db, amazon, [{ montant: -3000, category_id: livres }, { montant: -7000, category_id: maison }]);
 
     const r = listTransactions(db, { categories: [livres] });
@@ -179,6 +179,7 @@ describe('migration 005', () => {
     const Database = (await import('better-sqlite3')).default;
     const { readFileSync, readdirSync } = await import('node:fs');
     const { migrate } = await import('../src/db.js');
+    const { definirEspaceParDefaut } = await import('../src/acces.js');
     const dir = new URL('../migrations/', import.meta.url);
     const db = new Database(':memory:');
     db.exec('CREATE TABLE schema_migration (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
@@ -186,15 +187,16 @@ describe('migration 005', () => {
       db.exec(readFileSync(new URL(f, dir), 'utf8'));
       db.prepare("INSERT INTO schema_migration VALUES (?, datetime('now'))").run(f);
     }
-    db.exec(`INSERT INTO account (id, nature, nom) VALUES (1, 'imported', 'Perso');
-      INSERT INTO category (id, parent_id, nom) VALUES (1, NULL, 'Alimentation'), (2, 1, 'Courses'), (3, NULL, 'Loisirs');
-      INSERT INTO "transaction" (id, account_id, date_op, date_budget, montant, libelle_brut, categorie_bourso, categorie_parente_bourso, category_id, empreinte) VALUES
+    db.exec(`INSERT INTO main.account (id, nature, nom) VALUES (1, 'imported', 'Perso');
+      INSERT INTO main.category (id, parent_id, nom) VALUES (1, NULL, 'Alimentation'), (2, 1, 'Courses'), (3, NULL, 'Loisirs');
+      INSERT INTO main."transaction" (id, account_id, date_op, date_budget, montant, libelle_brut, categorie_bourso, categorie_parente_bourso, category_id, empreinte) VALUES
         (1, 1, '2026-07-01', '2026-07-01', -100, 'A', 'Courses', 'Alimentation', 2, 'a'),
         (2, 1, '2026-07-01', '2026-07-01', -100, 'B', 'Courses', 'Alimentation', 3, 'b'),
         (3, 1, '2026-07-01', '2026-07-01', -100, 'C', NULL, NULL, 3, 'c'),
         (4, 1, '2026-07-01', '2026-07-01', -100, 'D', 'Courses', 'Alimentation', NULL, 'd'),
         (5, 1, '2026-07-01', '2026-07-01', -100, 'E', NULL, NULL, NULL, 'e');`);
     migrate(db);
+    definirEspaceParDefaut(db, 1);
     expect(db.prepare('SELECT category_source FROM "transaction" ORDER BY id').pluck().all()).toEqual(['import', 'manual', 'manual', 'manual', null]);
     // La catégorie du fichier devient une catégorie de l'application ; les colonnes de la banque disparaissent.
     expect(db.prepare('SELECT categorie_import_id FROM "transaction" ORDER BY id').pluck().all()).toEqual([2, 2, null, 2, null]);

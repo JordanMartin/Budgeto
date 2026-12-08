@@ -158,7 +158,7 @@ export function validerRevue(db: DB, decisions: DecisionRevue[]): { marchands: n
   if (!decisions?.length) throw new MarchandError('Choisissez au moins un marchand.');
   const groupes = new Map(groupesARevoir(db).groupes.map((g) => [g.id, g]));
   const out = { marchands: [] as number[], operations: [] as number[] };
-  const manuel = db.prepare(`UPDATE "transaction" SET category_id = ?, category_source = 'manual' WHERE id = ?`);
+  const manuel = db.prepare(`UPDATE main."transaction" SET category_id = ?, category_source = 'manual' WHERE id = ?`);
   db.transaction(() => {
     for (const d of decisions) {
       const g = groupes.get(String(d.id));
@@ -172,7 +172,7 @@ export function validerRevue(db: DB, decisions: DecisionRevue[]): { marchands: n
       } else if (g.id.startsWith('m:')) {
         // Marchand déjà au carnet mais sans catégorie (elle a été supprimée, ou il n'a que des exceptions).
         if (!d.aChaqueFois && (cat == null || !db.prepare('SELECT 1 FROM category WHERE id = ?').get(cat))) throw new MarchandError('Catégorie introuvable.');
-        db.prepare('UPDATE marchand SET categorie_id = ?, a_chaque_fois = ? WHERE id = ?').run(d.aChaqueFois ? null : cat, d.aChaqueFois ? 1 : 0, Number(g.id.slice(2)));
+        db.prepare('UPDATE main.marchand SET categorie_id = ?, a_chaque_fois = ? WHERE id = ?').run(d.aChaqueFois ? null : cat, d.aChaqueFois ? 1 : 0, Number(g.id.slice(2)));
       } else {
         out.marchands.push(createMarchand(db, { nom: d.nom?.trim() || g.nom, enseigne: g.enseigne, categorie_id: d.aChaqueFois ? null : cat, a_chaque_fois: !!d.aChaqueFois, origine: 'revue', alias: g.cles }));
       }
@@ -183,7 +183,7 @@ export function validerRevue(db: DB, decisions: DecisionRevue[]): { marchands: n
 
 /** Annule une validation : les marchands quittent le carnet, les opérations reviennent au calcul automatique. */
 export function annulerRevue(db: DB, annulation: { marchands?: number[]; operations?: number[] }): void {
-  const auto = db.prepare(`UPDATE "transaction" SET category_source = NULL WHERE id = ? AND category_source = 'manual' AND acces(account_id) = 2`);
+  const auto = db.prepare(`UPDATE main."transaction" SET category_source = NULL WHERE id = ? AND category_source = 'manual' AND acces(account_id) = 2`);
   db.transaction(() => {
     for (const id of annulation.marchands ?? []) deleteMarchand(db, Number(id));
     for (const id of annulation.operations ?? []) auto.run(Number(id));
@@ -197,7 +197,7 @@ export function annulerRevue(db: DB, annulation: { marchands?: number[]; operati
 export function classerReste(db: DB, f: FiltresRevue, categoryId: number): number {
   if (!categoryId || !db.prepare('SELECT 1 FROM category WHERE id = ?').get(categoryId)) throw new MarchandError('Catégorie introuvable.');
   const cibles = lignes(db, f).filter((r) => r.category_id == null);
-  const set = db.prepare(`UPDATE "transaction" SET category_id = ?, category_source = 'manual' WHERE id = ?`);
+  const set = db.prepare(`UPDATE main."transaction" SET category_id = ?, category_source = 'manual' WHERE id = ?`);
   db.transaction(() => {
     for (const r of cibles) set.run(categoryId, r.id);
   })();

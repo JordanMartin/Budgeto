@@ -152,15 +152,15 @@ export function installerCategoriesParDefaut(db: DB): number {
   let n = 0;
   db.transaction(() => {
     if (vide) n = creerCategories(db, CATEGORIES_DEFAUT);
-    db.prepare('INSERT INTO setting (key, value) VALUES (?, ?)').run(INSTALLEES, vide ? '1' : '0');
+    db.prepare('INSERT INTO main.setting (key, value) VALUES (?, ?)').run(INSTALLEES, vide ? '1' : '0');
   })();
   return n;
 }
 
 /** Crée l'arborescence donnée (sans vérifier l'existant) et enregistre les clés. */
 export function creerCategories(db: DB, arbre: CategorieDefaut[]): number {
-  const ins = db.prepare('INSERT INTO category (parent_id, nom, couleur, icone) VALUES (?, ?, ?, ?)');
-  const cle = db.prepare('INSERT OR REPLACE INTO category_cle (cle, category_id) VALUES (?, ?)');
+  const ins = db.prepare('INSERT INTO main.category (parent_id, nom, couleur, icone) VALUES (?, ?, ?, ?)');
+  const cle = db.prepare('INSERT OR REPLACE INTO main.category_cle (cle, category_id) VALUES (?, ?)');
   let n = 0;
   for (const p of arbre) {
     const pid = Number(ins.run(null, p.nom, p.couleur ?? null, p.icone).lastInsertRowid);

@@ -169,7 +169,7 @@ export function createRecurring(db: DB, v: RecurringInput): number {
   const debut = v.account_id == null && !v.mois_debut ? { mois_debut: new Date().toISOString().slice(0, 7) } : {};
   const row = { libelle_op: 'contient', periodicite: 'mensuel', ...toRow(v), ...debut, created_at: new Date().toISOString().slice(0, 19).replace('T', ' ') };
   const keys = Object.keys(row);
-  const id = Number(db.prepare(`INSERT INTO recurring (${keys.join(', ')}) VALUES (${keys.map((k) => '@' + k).join(', ')})`).run(row).lastInsertRowid);
+  const id = Number(db.prepare(`INSERT INTO main.recurring (${keys.join(', ')}) VALUES (${keys.map((k) => '@' + k).join(', ')})`).run(row).lastInsertRowid);
   matchRecurring(db);
   return id;
 }
@@ -177,14 +177,14 @@ export function createRecurring(db: DB, v: RecurringInput): number {
 export function updateRecurring(db: DB, id: number, v: RecurringInput): void {
   const row = toRow(v);
   const keys = Object.keys(row);
-  if (keys.length) db.prepare(`UPDATE recurring SET ${keys.map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...row, id });
+  if (keys.length) db.prepare(`UPDATE main.recurring SET ${keys.map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...row, id });
   matchRecurring(db);
 }
 
 export function deleteRecurring(db: DB, id: number): void {
   db.transaction(() => {
-    db.prepare('UPDATE "transaction" SET recurring_id = NULL, recurring_manuel = 0 WHERE recurring_id = ?').run(id);
-    db.prepare('DELETE FROM recurring WHERE id = ?').run(id);
+    db.prepare('UPDATE main."transaction" SET recurring_id = NULL, recurring_manuel = 0 WHERE recurring_id = ?').run(id);
+    db.prepare('DELETE FROM main.recurring WHERE id = ?').run(id);
   })();
   matchRecurring(db);
 }
@@ -224,7 +224,7 @@ export function matchRecurring(db: DB): void {
   const txs = db
     .prepare(`SELECT t.id, t.recurring_id, ${TARGET_SQL} FROM "transaction" t WHERE t.recurring_manuel = 0`)
     .all() as (RecurringTarget & { id: number; recurring_id: number | null })[];
-  const set = db.prepare('UPDATE "transaction" SET recurring_id = ? WHERE id = ?');
+  const set = db.prepare('UPDATE main."transaction" SET recurring_id = ? WHERE id = ?');
   db.transaction(() => {
     for (const t of txs) {
       // Une charge active passe avant une charge arrêtée qui aurait le même motif.
@@ -800,6 +800,6 @@ export function detectRecurring(db: DB, sens: Sens = 'debit'): Detected[] {
 }
 
 export function ignoreDetected(db: DB, cle: string): void {
-  db.prepare('INSERT OR IGNORE INTO recurring_ignore (cle) VALUES (?)').run(cle);
+  db.prepare('INSERT OR IGNORE INTO main.recurring_ignore (cle) VALUES (?)').run(cle);
 }
 

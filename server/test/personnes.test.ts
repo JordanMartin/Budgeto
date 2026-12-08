@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { migrate } from '../src/db.js';
+import { definirEspaceParDefaut } from '../src/acces.js';
 import { commitImport } from '../src/domain/importer.js';
 import { createPersonne, deletePersonne, listPersonnes, personneNames, renamePersonne } from '../src/domain/personnes.js';
 import { stats } from '../src/domain/stats.js';
@@ -37,34 +38,35 @@ describe('personnes du foyer', () => {
   it('la migration transforme propriétaires, contributeurs et règles de contribution', () => {
     const db = dbBefore('008_personnes.sql');
     const acc = (nom: string, numero: string, proprietaire: string | null) =>
-      Number(db.prepare("INSERT INTO account (nature, nom, numero, proprietaire) VALUES ('imported', ?, ?, ?)").run(nom, numero, proprietaire).lastInsertRowid);
+      Number(db.prepare("INSERT INTO main.account (nature, nom, numero, proprietaire) VALUES ('imported', ?, ?, ?)").run(nom, numero, proprietaire).lastInsertRowid);
     const perso = acc('Perso', PERSO, 'Alex');
     const joint = acc('Joint', JOINT, 'Commun');
-    db.prepare("INSERT INTO card (account_id, last4, numero_masque, nom) VALUES (?, '9211', '4810********9211', 'Carte perso')").run(perso);
-    db.prepare("INSERT INTO card (account_id, last4, numero_masque, nom) VALUES (?, '6465', '4810********6465', 'Carte joint Sam')").run(joint);
+    db.prepare("INSERT INTO main.card (account_id, last4, numero_masque, nom) VALUES (?, '9211', '4810********9211', 'Carte perso')").run(perso);
+    db.prepare("INSERT INTO main.card (account_id, last4, numero_masque, nom) VALUES (?, '6465', '4810********6465', 'Carte joint Sam')").run(joint);
     db.prepare("INSERT INTO contribution_rule (account_id, motif, contributeur) VALUES (NULL, 'VIR DEPUIS CCP', 'Sam')").run();
-    db.prepare("INSERT INTO recurring (nom, libelle_op, libelle_valeur, account_id, repartition) VALUES ('EDF', 'contient', 'EDF', ?, '{\"Alex\":50,\"Camille\":50}')").run(perso);
+    db.prepare("INSERT INTO main.recurring (nom, libelle_op, libelle_valeur, account_id, repartition) VALUES ('EDF', 'contient', 'EDF', ?, '{\"Alex\":50,\"Camille\":50}')").run(perso);
     const tx = (lib: string, montant: number, type: string, contributeur: string | null, manuel = 0) =>
       Number(
         db
           .prepare(
-            `INSERT INTO "transaction" (account_id, date_op, date_budget, montant, libelle_brut, type, contributeur, type_manuel, empreinte)
+            `INSERT INTO main."transaction" (account_id, date_op, date_budget, montant, libelle_brut, type, contributeur, type_manuel, empreinte)
              VALUES (?, '2026-11-02', '2026-11-02', ?, ?, ?, ?, ?, ?)`,
           )
           .run(joint, montant, lib, type, contributeur, manuel, lib).lastInsertRowid,
       );
     const out = Number(
       db
-        .prepare(`INSERT INTO "transaction" (account_id, date_op, date_budget, montant, libelle_brut, type, empreinte) VALUES (?, '2026-11-02', '2026-11-02', -100000, 'VIR Vers joint', 'transfert_interne', 'o')`)
+        .prepare(`INSERT INTO main."transaction" (account_id, date_op, date_budget, montant, libelle_brut, type, empreinte) VALUES (?, '2026-11-02', '2026-11-02', -100000, 'VIR Vers joint', 'transfert_interne', 'o')`)
         .run(perso).lastInsertRowid,
     );
     const lie = tx('VIR Regularisation', 100000, 'contribution', 'Alex');
-    db.prepare('INSERT INTO transfer_link (tx_out_id, tx_in_id, confirme) VALUES (?, ?, 0)').run(out, lie);
+    db.prepare('INSERT INTO main.transfer_link (tx_out_id, tx_in_id, confirme) VALUES (?, ?, 0)').run(out, lie);
     const externe = tx('VIR DEPUIS CCP', 90000, 'contribution', 'Sam');
     const manuelle = tx('VIR Cadeau', 5000, 'contribution', 'Camille', 1);
     tx('PRLV EDF', -8000, 'normal', null);
     // Totaux avant : mêmes conventions que les statistiques d'alors.
     migrate(db);
+    definirEspaceParDefaut(db, 1);
 
     expect(personneNames(db)).toEqual(['Alex', 'Sam', 'Camille']);
     const titulaires = (id: number) =>
@@ -99,7 +101,7 @@ describe('personnes du foyer', () => {
     const id = createPersonne(db, 'Alex') as number;
     createPersonne(db, 'Sam');
     const acc = createAccount(db, { numero: PERSO, nom: 'Perso', titulaires: ['Alex'] });
-    db.prepare("INSERT INTO recurring (nom, libelle_op, libelle_valeur, account_id, repartition) VALUES ('EDF', 'contient', 'EDF', ?, '{\"Alex\":70,\"Sam\":30}')").run(acc);
+    db.prepare("INSERT INTO main.recurring (nom, libelle_op, libelle_valeur, account_id, repartition) VALUES ('EDF', 'contient', 'EDF', ?, '{\"Alex\":70,\"Sam\":30}')").run(acc);
     expect(renamePersonne(db, id, 'Alexandra')).toEqual({ ok: true });
     expect(db.prepare('SELECT p.nom FROM account_titulaire t JOIN personne p ON p.id = t.personne_id').pluck().get()).toBe('Alexandra');
     expect(JSON.parse(db.prepare('SELECT repartition FROM recurring').pluck().get() as string)).toEqual({ Alexandra: 70, Sam: 30 });
@@ -112,7 +114,7 @@ describe('personnes du foyer', () => {
     const acc = createAccount(db, { numero: PERSO, nom: 'Perso', titulaires: ['Alex'] });
     expect(deletePersonne(db, id)).toMatchObject({ error: expect.stringMatching(/titulaire de 1 compte/) });
     expect(listPersonnes(db)[0].usage.comptes).toBe(1);
-    db.prepare('DELETE FROM account_titulaire WHERE account_id = ?').run(acc);
+    db.prepare('DELETE FROM main.account_titulaire WHERE account_id = ?').run(acc);
     expect(deletePersonne(db, id)).toEqual({ ok: true });
     expect(personneNames(db)).toEqual([]);
   });

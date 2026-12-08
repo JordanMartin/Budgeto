@@ -5,8 +5,9 @@ import { createInvitation } from './auth.js';
 import { comptesDe } from './domain/stats.js';
 
 /**
- * Membres du foyer : qui a une connexion, invitations, rôle « gestion » (inviter, retirer, donner ce rôle),
- * et les préférences de l'utilisateur connecté (sa personne, sa vue Moi / Foyer).
+ * Membres de l'espace ouvert : qui y a accès avec sa connexion, invitations, rôle « gestion » (inviter, retirer,
+ * donner ce rôle), et les préférences de l'utilisateur connecté dans cet espace (sa personne, sa vue Moi / Foyer).
+ * Tout ce qui suit vaut pour l'espace de la requête (espace()).
  */
 
 export interface Membre {
@@ -22,10 +23,10 @@ export function listMembres(db: DB): Membre[] {
     (
       db
         .prepare(
-          `SELECT u.id, u.personne_id, u.gestion,
-            (SELECT COUNT(*) FROM credential c WHERE c.utilisateur_id = u.id) AS passkeys,
-            (SELECT MAX(datetime(s.expires_at, '-30 days')) FROM session s WHERE s.utilisateur_id = u.id) AS derniere_connexion
-           FROM utilisateur u WHERE u.personne_id IS NOT NULL`,
+          `SELECT m.utilisateur_id AS id, m.personne_id, m.gestion,
+            (SELECT COUNT(*) FROM credential c WHERE c.utilisateur_id = m.utilisateur_id) AS passkeys,
+            (SELECT MAX(datetime(s.expires_at, '-30 days')) FROM session s WHERE s.utilisateur_id = m.utilisateur_id) AS derniere_connexion
+           FROM membre m WHERE m.espace_id = espace() AND m.personne_id IS NOT NULL`,
         )
         .all() as { id: number; personne_id: number; gestion: number; passkeys: number; derniere_connexion: string | null }[]
     ).map((u) => [u.personne_id, u]),
@@ -52,9 +53,11 @@ export function listMembres(db: DB): Membre[] {
 
 export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Config) {
   const requireGestion = async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!req.utilisateur?.gestion) return reply.code(403).send({ error: 'Réservé aux membres qui gèrent le foyer.' });
+    if (!req.utilisateur?.gestion) return reply.code(403).send({ error: 'Réservé aux membres qui gèrent l’espace.' });
   };
-  const gestionnaires = () => db.prepare('SELECT COUNT(*) FROM utilisateur WHERE gestion = 1').pluck().get() as number;
+  const gestionnaires = () => db.prepare('SELECT COUNT(*) FROM membre WHERE espace_id = espace() AND gestion = 1').pluck().get() as number;
+  /** Appartenance d'un utilisateur à l'espace courant. */
+  const membre = (id: number) => db.prepare('SELECT gestion FROM membre WHERE espace_id = espace() AND utilisateur_id = ?').get(id) as { gestion: number } | undefined;
 
   // ---------------------------------------------------------------- Utilisateur connecté
   app.get('/api/moi', async (req) => {
@@ -62,11 +65,14 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
     const nom = u.personne_id == null ? null : (db.prepare('SELECT nom FROM personne WHERE id = ?').pluck().get(u.personne_id) as string | null);
     // Utilisateurs sans personne (installation reprise) : ils choisissent parmi les personnes libres.
     const libres = u.personne_id == null
-      ? db.prepare('SELECT id, nom FROM personne WHERE id NOT IN (SELECT personne_id FROM utilisateur WHERE personne_id IS NOT NULL) ORDER BY ordre, id').all()
+      ? db
+          .prepare('SELECT id, nom FROM personne WHERE id NOT IN (SELECT personne_id FROM membre WHERE espace_id = espace() AND personne_id IS NOT NULL) ORDER BY ordre, id')
+          .all()
       : [];
     // Comptes dont la personne est seule titulaire : le périmètre de la vue Moi (voir domain/perimetre.ts).
     const comptes = u.personne_id == null ? [] : comptesDe(db, u.personne_id).siens;
-    return { id: u.id, personne_id: u.personne_id, personne: nom, gestion: u.gestion, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes };
+    const espace = u.espace_id == null ? null : (db.prepare('SELECT id, nom FROM espace WHERE id = ?').get(u.espace_id) as { id: number; nom: string });
+    return { id: u.id, espace, personne_id: u.personne_id, personne: nom, gestion: u.gestion, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes };
   });
 
   app.patch<{ Body: { vue?: string; personne_id?: number } }>('/api/moi', async (req, reply) => {
@@ -80,12 +86,14 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
       // Choix de sa personne : seulement tant qu'on n'en a pas (ensuite, un gestionnaire la modifie).
       if (u.personne_id != null && u.personne_id !== b.personne_id) return reply.code(400).send({ error: 'Votre personne est déjà choisie.' });
       const libre = db
-        .prepare('SELECT 1 FROM personne WHERE id = ? AND id NOT IN (SELECT personne_id FROM utilisateur WHERE personne_id IS NOT NULL AND id <> ?)')
+        .prepare(
+          'SELECT 1 FROM personne WHERE id = ? AND id NOT IN (SELECT personne_id FROM membre WHERE espace_id = espace() AND personne_id IS NOT NULL AND utilisateur_id <> ?)',
+        )
         .get(b.personne_id, u.id);
       if (!libre) return reply.code(400).send({ error: 'Cette personne a déjà sa connexion.' });
-      db.prepare('UPDATE utilisateur SET personne_id = ? WHERE id = ?').run(b.personne_id, u.id);
+      db.prepare('UPDATE membre SET personne_id = ? WHERE espace_id = espace() AND utilisateur_id = ?').run(b.personne_id, u.id);
     }
-    if (b.vue !== undefined) db.prepare('UPDATE utilisateur SET vue = ? WHERE id = ?').run(b.vue, u.id);
+    if (b.vue !== undefined) db.prepare('UPDATE membre SET vue = ? WHERE espace_id = espace() AND utilisateur_id = ?').run(b.vue, u.id);
     return { ok: true };
   });
 
@@ -94,7 +102,7 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
   app.put<{ Body: { organisation?: string } }>('/api/foyer/organisation', { preHandler: requireGestion }, async (req, reply) => {
     const o = req.body?.organisation;
     if (o !== 'commun' && o !== 'separe') return reply.code(400).send({ error: 'Organisation inconnue.' });
-    db.prepare("INSERT INTO setting (key, value) VALUES ('organisation_foyer', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(o);
+    db.prepare("INSERT INTO main.setting (key, value) VALUES ('organisation_foyer', ?) ON CONFLICT (espace_id, key) DO UPDATE SET value = excluded.value").run(o);
     return { ok: true };
   });
 
@@ -104,37 +112,40 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
   app.post<{ Body: { personne_id?: number } }>('/api/foyer/invitations', { preHandler: requireGestion }, async (req, reply) => {
     const pid = Number(req.body?.personne_id);
     if (!db.prepare('SELECT 1 FROM personne WHERE id = ?').get(pid)) return reply.code(400).send({ error: 'Personne inconnue.' });
-    if (db.prepare('SELECT 1 FROM utilisateur WHERE personne_id = ?').get(pid)) return reply.code(400).send({ error: 'Cette personne a déjà sa connexion.' });
+    if (db.prepare('SELECT 1 FROM membre WHERE espace_id = espace() AND personne_id = ?').get(pid))
+      return reply.code(400).send({ error: 'Cette personne a déjà sa connexion.' });
     const { token, expires_at } = createInvitation(db, pid, req.utilisateur!.id);
     return { lien: `${config.origin}/#/invitation/${token}`, expires_at };
   });
 
   app.delete<{ Params: { id: string } }>('/api/foyer/invitations/:id', { preHandler: requireGestion }, async (req) => {
-    db.prepare('DELETE FROM invitation WHERE id = ? AND used_at IS NULL').run(Number(req.params.id));
+    db.prepare('DELETE FROM main.invitation WHERE id = ? AND used_at IS NULL').run(Number(req.params.id));
     return { ok: true };
   });
 
   app.patch<{ Params: { id: string }; Body: { gestion?: boolean } }>('/api/foyer/membres/:id', { preHandler: requireGestion }, async (req, reply) => {
     const id = Number(req.params.id);
-    if (!db.prepare('SELECT 1 FROM utilisateur WHERE id = ?').get(id)) return reply.code(404).send({ error: 'Membre inconnu.' });
+    const m = membre(id);
+    if (!m) return reply.code(404).send({ error: 'Membre inconnu.' });
     const g = req.body?.gestion ? 1 : 0;
-    const cur = db.prepare('SELECT gestion FROM utilisateur WHERE id = ?').pluck().get(id) as number;
-    if (cur === 1 && g === 0 && gestionnaires() <= 1) return reply.code(400).send({ error: 'Il faut au moins un membre qui gère le foyer.' });
-    db.prepare('UPDATE utilisateur SET gestion = ? WHERE id = ?').run(g, id);
+    if (m.gestion === 1 && g === 0 && gestionnaires() <= 1) return reply.code(400).send({ error: 'Il faut au moins un membre qui gère l’espace.' });
+    db.prepare('UPDATE membre SET gestion = ? WHERE espace_id = espace() AND utilisateur_id = ?').run(g, id);
     return { ok: true };
   });
 
-  /** Retire la connexion d'un membre (ses passkeys, sessions et codes) ; la personne et ses opérations restent. */
+  /**
+   * Retire un membre de l'espace : il n'y a plus accès (ses sessions ouvertes sur l'espace le quittent aussitôt).
+   * Sa connexion reste, pour ses autres espaces ; la personne et ses opérations restent dans celui-ci.
+   */
   app.delete<{ Params: { id: string } }>('/api/foyer/membres/:id', { preHandler: requireGestion }, async (req, reply) => {
     const id = Number(req.params.id);
-    if (id === req.utilisateur!.id) return reply.code(400).send({ error: 'Vous ne pouvez pas retirer votre propre connexion.' });
-    const u = db.prepare('SELECT gestion FROM utilisateur WHERE id = ?').get(id) as { gestion: number } | undefined;
-    if (!u) return reply.code(404).send({ error: 'Membre inconnu.' });
+    if (id === req.utilisateur!.id) return reply.code(400).send({ error: 'Vous ne pouvez pas retirer votre propre accès.' });
+    if (!membre(id)) return reply.code(404).send({ error: 'Membre inconnu.' });
+    const e = req.utilisateur!.espace_id;
     db.transaction(() => {
-      db.prepare('DELETE FROM credential WHERE utilisateur_id = ?').run(id);
-      db.prepare('DELETE FROM session WHERE utilisateur_id = ?').run(id);
-      db.prepare('DELETE FROM recovery_code WHERE utilisateur_id = ?').run(id);
-      db.prepare('DELETE FROM utilisateur WHERE id = ?').run(id);
+      db.prepare('DELETE FROM membre WHERE espace_id = ? AND utilisateur_id = ?').run(e, id);
+      db.prepare('UPDATE session SET espace_id = NULL WHERE utilisateur_id = ? AND espace_id = ?').run(id, e);
+      db.prepare('UPDATE utilisateur SET espace_id = NULL WHERE id = ? AND espace_id = ?').run(id, e);
     })();
     return { ok: true };
   });

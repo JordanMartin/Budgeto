@@ -1222,3 +1222,13 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .revue-cat .bd-cat { white-space: nowrap; overflow: hidden; }
 .revue-cat .bd-cat .bd-cat-parent { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .revue-cat .bd-cat .cat-ico { flex: none; }
+
+/* Sélecteur d'espace (haut du menu) */
+.espace-menu { position: relative; }
+.espace-courant { display: grid; grid-template-columns: 28px minmax(0, 1fr) 16px; gap: 8px; align-items: center; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.espace-courant:hover { background: var(--surface-sunken); }
+.espace-initiale { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.espace-nom { display: flex; flex-direction: column; min-width: 0; }
+.espace-nom .caption { font-size: 11px; line-height: 14px; color: var(--ink-muted); }
+.espace-nom b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.espace-liste { min-width: 260px; }

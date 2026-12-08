@@ -216,19 +216,19 @@ function cleanInstrument(b: InstrumentInput) {
 
 export function createInstrument(db: DB, b: InstrumentInput): number {
   const v = cleanInstrument(b);
-  return Number(db.prepare('INSERT INTO instrument (nom, code, isin, type) VALUES (@nom, @code, @isin, @type)').run(v).lastInsertRowid);
+  return Number(db.prepare('INSERT INTO main.instrument (nom, code, isin, type) VALUES (@nom, @code, @isin, @type)').run(v).lastInsertRowid);
 }
 
 export function updateInstrument(db: DB, id: number, b: InstrumentInput): void {
   const v = cleanInstrument(b);
-  if (!db.prepare('UPDATE instrument SET nom = @nom, code = @code, isin = @isin, type = @type WHERE id = @id').run({ ...v, id }).changes)
+  if (!db.prepare('UPDATE main.instrument SET nom = @nom, code = @code, isin = @isin, type = @type WHERE id = @id').run({ ...v, id }).changes)
     throw new PlacementError('Actif introuvable.');
 }
 
 export function deleteInstrument(db: DB, id: number): void {
   const n = db.prepare('SELECT COUNT(*) FROM position WHERE instrument_id = ?').pluck().get(id) as number;
   if (n) throw new PlacementError(`Cet actif est détenu sur ${n} compte${n > 1 ? 's' : ''} : retirez d’abord ces lignes.`);
-  db.prepare('DELETE FROM instrument WHERE id = ?').run(id);
+  db.prepare('DELETE FROM main.instrument WHERE id = ?').run(id);
 }
 
 export function setPrice(db: DB, instrumentId: number, date: unknown, cours: unknown): void {
@@ -236,7 +236,7 @@ export function setPrice(db: DB, instrumentId: number, date: unknown, cours: unk
   if (c == null || c < 0) throw new PlacementError('Cours illisible.');
   const d = checkDate(date);
   if (!db.prepare('SELECT 1 FROM instrument WHERE id = ?').get(instrumentId)) throw new PlacementError('Actif introuvable.');
-  db.prepare(`INSERT INTO price_quote (instrument_id, date, cours) VALUES (?, ?, ?)
+  db.prepare(`INSERT INTO main.price_quote (instrument_id, date, cours) VALUES (?, ?, ?)
     ON CONFLICT (instrument_id, date) DO UPDATE SET cours = excluded.cours, source = 'manuel'`).run(instrumentId, d, c);
 }
 
@@ -263,14 +263,14 @@ export function setPosition(db: DB, b: PositionInput): number {
   const date = checkDate(b.date);
   const note = b.note === undefined ? undefined : String(b.note ?? '').trim() || null;
   db.prepare(
-    `INSERT INTO position (account_id, instrument_id, quantite, date, note) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO main.position (account_id, instrument_id, quantite, date, note) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (account_id, instrument_id) DO UPDATE SET quantite = excluded.quantite, date = excluded.date${note === undefined ? '' : ', note = excluded.note'}`,
   ).run(account_id, instrument_id, roundQty(q), date, note ?? null);
   return db.prepare('SELECT id FROM position WHERE account_id = ? AND instrument_id = ?').pluck().get(account_id, instrument_id) as number;
 }
 
 export function deletePosition(db: DB, id: number): void {
-  db.prepare('DELETE FROM position WHERE id = ?').run(id);
+  db.prepare('DELETE FROM main.position WHERE id = ?').run(id);
 }
 
 /**
@@ -280,8 +280,8 @@ export function deletePosition(db: DB, id: number): void {
 export function stopTracking(db: DB, accountId: number): number {
   if (!db.prepare('SELECT 1 FROM account WHERE id = ?').get(accountId)) throw new PlacementError('Compte introuvable.');
   return db.transaction(() => {
-    const n = db.prepare('DELETE FROM position WHERE account_id = ?').run(accountId).changes;
-    db.prepare('UPDATE account SET liquidites = NULL, liquidites_date = NULL WHERE id = ?').run(accountId);
+    const n = db.prepare('DELETE FROM main.position WHERE account_id = ?').run(accountId).changes;
+    db.prepare('UPDATE main.account SET liquidites = NULL, liquidites_date = NULL WHERE id = ?').run(accountId);
     return n;
   })();
 }
@@ -290,5 +290,5 @@ export function setCash(db: DB, accountId: number, montant: unknown, date: unkno
   const c = Math.round(Number(montant));
   if (!Number.isFinite(c)) throw new PlacementError('Montant illisible.');
   const d = checkDate(date);
-  if (!db.prepare('UPDATE account SET liquidites = ?, liquidites_date = ? WHERE id = ?').run(c, d, accountId).changes) throw new PlacementError('Compte introuvable.');
+  if (!db.prepare('UPDATE main.account SET liquidites = ?, liquidites_date = ? WHERE id = ?').run(c, d, accountId).changes) throw new PlacementError('Compte introuvable.');
 }

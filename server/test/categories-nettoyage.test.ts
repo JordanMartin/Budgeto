@@ -9,7 +9,7 @@ import { categoriesDesLignes, connecter, createAccount, csvBrut, memoryDb } from
 const NUM = '00040000001';
 const noms = (db: ReturnType<typeof memoryDb>) => (db.prepare('SELECT nom FROM category ORDER BY nom').pluck().all() as string[]);
 const cat = (db: ReturnType<typeof memoryDb>, nom: string, parent: number | null = null) =>
-  Number(db.prepare('INSERT INTO category (nom, parent_id) VALUES (?, ?)').run(nom, parent).lastInsertRowid);
+  Number(db.prepare('INSERT INTO main.category (nom, parent_id) VALUES (?, ?)').run(nom, parent).lastInsertRowid);
 const catDe = (db: ReturnType<typeof memoryDb>, lib: string) => db.prepare('SELECT category_id, category_source FROM "transaction" WHERE libelle_brut = ?').get(lib) as { category_id: number | null; category_source: string | null };
 
 describe('catégories techniques de la banque', () => {
@@ -61,8 +61,8 @@ describe('supprimer et fusionner une catégorie', () => {
     const alim = cat(db, 'Alimentation');
     const supermarche2 = cat(db, 'Supermarché', alim);
     createMarchand(db, { alias: ['CB MONOPRIX'], categorie_id: courses });
-    db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB BOULANGERIE'").run(courses);
-    db.prepare("INSERT INTO budget (category_id, personne_id, mois_debut, montant) VALUES (?, 0, '2026-01', 30000), (?, 0, '2026-01', 20000)").run(courses, alim);
+    db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB BOULANGERIE'").run(courses);
+    db.prepare("INSERT INTO main.budget (category_id, personne_id, mois_debut, montant) VALUES (?, 0, '2026-01', 30000), (?, 0, '2026-01', 20000)").run(courses, alim);
     categorize(db);
 
     const app = await buildApp(db, loadConfig({ ORIGIN: 'http://localhost:5173' }));
@@ -85,7 +85,7 @@ describe('supprimer et fusionner une catégorie', () => {
     const db = base();
     const autres = cat(db, 'Divers');
     createMarchand(db, { alias: ['CB MONOPRIX'], categorie_id: autres });
-    db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB CARREFOUR'").run(autres);
+    db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB CARREFOUR'").run(autres);
     const supermarche = db.prepare("SELECT id FROM category WHERE nom = 'Supermarché'").pluck().get() as number;
 
     const app = await buildApp(db, loadConfig({ ORIGIN: 'http://localhost:5173' }));

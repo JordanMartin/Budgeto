@@ -6,6 +6,7 @@ import { api, setUnauthorizedHandler, type Meta, type Moi } from './api';
 import { AppNav, Button, Icon, Segmented, type AppNavItem } from './ds';
 import { currentTheme, toggleTheme } from './theme';
 import { Login } from './screens/Login';
+import { EspaceMenu, RejoindreEspace, SansEspace } from './screens/Espaces';
 import { Transactions } from './screens/Transactions';
 import { Accueil } from './screens/Accueil';
 import { Comptes } from './screens/Comptes';
@@ -73,6 +74,8 @@ export function App() {
   const [palette, setPalette] = useState(false);
   const [moi, setMoi] = useState<Moi | null>(null);
   const [invitation, setInvitation] = useState(invitationToken);
+  // Lien d'invitation ouvert par quelqu'un qui a déjà une connexion : il se connecte, puis rejoint l'espace.
+  const [dejaInscrit, setDejaInscrit] = useState(false);
 
   // Ctrl K / ⌘ K : recherche rapide. « G » puis une lettre : aller à un écran (hors champs de saisie).
   useEffect(() => {
@@ -140,14 +143,6 @@ export function App() {
     else setMoi(null);
   }, [auth, refreshMoi]);
 
-  // Déjà connecté : le lien d'invitation ne sert pas.
-  useEffect(() => {
-    if (auth === 'ok' && invitation) {
-      setInvitation(null);
-      navigate('accueil');
-    }
-  }, [auth, invitation]);
-
   /** Bascule Moi / Foyer : mémorisée pour l'utilisateur, l'écran est rechargé avec la nouvelle vue. */
   const setVue = async (vue: 'moi' | 'foyer') => {
     if (!moi || moi.vue === vue) return;
@@ -158,7 +153,12 @@ export function App() {
 
   setIconRegistry(meta);
   if (auth === 'loading') return null;
-  if (invitation && auth !== 'ok')
+  const finInvitation = () => {
+    setInvitation(null);
+    navigate('accueil');
+  };
+  if (invitation && auth === 'ok') return <RejoindreEspace invitation={invitation} onDone={finInvitation} />;
+  if (invitation && auth !== 'ok' && !dejaInscrit)
     return (
       <Login
         setup={false}
@@ -168,13 +168,16 @@ export function App() {
           navigate('accueil');
           setAuth('ok');
         }}
-        onCancel={() => {
-          setInvitation(null);
-          navigate('accueil');
-        }}
+        onCancel={() => setDejaInscrit(true)}
       />
     );
   if (auth !== 'ok') return <Login setup={auth === 'setup'} setupCode={setupCode} onDone={() => setAuth('ok')} />;
+  const logout = async () => {
+    await api('/api/auth/logout', { method: 'POST' });
+    setAuth('login');
+  };
+  // Connexion rattachée à aucun espace : en créer un.
+  if (moi && !moi.espace) return <SansEspace onLogout={logout} />;
   // Bascule proposée dès que le foyer compte au moins deux personnes.
   const multi = (meta?.personnes.length ?? 0) > 1;
 
@@ -202,11 +205,6 @@ export function App() {
     ] },
   ];
 
-  const logout = async () => {
-    await api('/api/auth/logout', { method: 'POST' });
-    setAuth('login');
-  };
-
   const props = { meta, refreshMeta, params: route.params, moi, refreshMoi, setVue };
   return (
     <div className="app">
@@ -217,6 +215,7 @@ export function App() {
         onSelect={(id) => navigate(id as Screen)}
         top={
           <div className="nav-top">
+            {moi ? <EspaceMenu moi={moi} /> : null}
             {multi && moi ? (
               moi.personne_id != null ? (
                 <div className="nav-vue">

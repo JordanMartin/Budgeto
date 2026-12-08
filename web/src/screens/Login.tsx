@@ -90,7 +90,7 @@ export function Login({ setup, setupCode, onDone, invitation, onCancel }: { setu
                 </p>
                 {error ? <Alert tone="danger" title="Passkey non créée">{error}</Alert> : null}
                 <Button variant="primary" onClick={register} disabled={busy}>Créer ma passkey</Button>
-                <Button variant="quiet" onClick={onCancel}>J’ai déjà un accès</Button>
+                <Button variant="quiet" onClick={onCancel}>J’ai déjà une connexion : me connecter puis rejoindre</Button>
               </div>
             </Panel>
           ) : null

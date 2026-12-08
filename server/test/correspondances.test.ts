@@ -42,13 +42,13 @@ describe('catégories par défaut', () => {
     const resto = db.prepare("SELECT c.nom, p.nom AS parent, c.icone FROM category_cle k JOIN category c ON c.id = k.category_id JOIN category p ON p.id = c.parent_id WHERE k.cle = 'loisirs.restaurants'").get();
     expect(resto).toEqual({ nom: 'Restaurants', parent: 'Loisirs et sorties', icone: 'utensils' });
     // Tout supprimé ensuite : pas de réinstallation.
-    db.exec('DELETE FROM category_cle; DELETE FROM category');
+    db.exec('DELETE FROM main.category_cle; DELETE FROM main.category');
     expect(installerCategoriesParDefaut(db)).toBe(0);
   });
 
   it('ne sont pas installées dans une base qui a déjà des données', () => {
     const db = memoryDb();
-    db.prepare("INSERT INTO category (nom) VALUES ('Maison')").run();
+    db.prepare("INSERT INTO main.category (nom) VALUES ('Maison')").run();
     expect(installerCategoriesParDefaut(db)).toBe(0);
     expect(db.prepare('SELECT COUNT(*) FROM category').pluck().get()).toBe(1);
   });
@@ -114,7 +114,7 @@ describe('correspondances des catégories d’import', () => {
   it('suit la catégorie renommée, fusionnée ou supprimée', () => {
     const { db, cle, tx } = base();
     const resto = cle('loisirs.restaurants');
-    db.prepare("UPDATE category SET nom = 'Restos' WHERE id = ?").run(resto);
+    db.prepare("UPDATE main.category SET nom = 'Restos' WHERE id = ?").run(resto);
     expect(resoudre(db, 'bourso', 'Loisirs › Restaurants')).toEqual({ categoryId: resto, etat: 'defaut' });
 
     const bars = cle('loisirs.bars');
@@ -136,8 +136,8 @@ describe('correspondances des catégories d’import', () => {
 
   it('sans catégories par défaut, retrouve une catégorie du même nom', () => {
     const db = memoryDb();
-    const p = Number(db.prepare("INSERT INTO category (nom) VALUES ('Vie quotidienne')").run().lastInsertRowid);
-    const animaux = Number(db.prepare("INSERT INTO category (parent_id, nom) VALUES (?, 'Animaux')").run(p).lastInsertRowid);
+    const p = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Vie quotidienne')").run().lastInsertRowid);
+    const animaux = Number(db.prepare("INSERT INTO main.category (parent_id, nom) VALUES (?, 'Animaux')").run(p).lastInsertRowid);
     expect(resoudre(db, 'bourso', 'Vie quotidienne › Animaux')).toEqual({ categoryId: animaux, etat: 'nom' });
   });
 
