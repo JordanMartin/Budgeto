@@ -167,7 +167,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
       comptes.set(r.batch_id, [...(comptes.get(r.batch_id) ?? []), r.account_id]);
     const rows = db
       .prepare(
-        `SELECT b.*, p.nom AS importe_par FROM import_batch b LEFT JOIN utilisateur u ON u.id = b.utilisateur_id LEFT JOIN personne p ON p.id = u.personne_id
+        `SELECT b.*, p.nom AS importe_par FROM import_batch b LEFT JOIN membre u ON u.utilisateur_id = b.utilisateur_id AND u.espace_id = espace() LEFT JOIN personne p ON p.id = u.personne_id
          ORDER BY b.importe_le DESC, b.id DESC`,
       )
       .all() as (Omit<ImportVu, 'comptes'> & Record<string, unknown>)[];

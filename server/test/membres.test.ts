@@ -45,14 +45,18 @@ describe('Membres du foyer', () => {
     expect((await app.inject({ method: 'GET', url: `/api/auth/invitation/${token}` })).statusCode).toBe(404);
   });
 
-  it('retirer un membre coupe ses sessions ; on ne retire ni soi-même ni le dernier gestionnaire', async () => {
+  it('retirer un membre lui ferme l’espace ; on ne retire ni soi-même ni le dernier gestionnaire', async () => {
     const { app, alex, sam } = await foyer();
     expect((await app.inject({ method: 'DELETE', url: `/api/foyer/membres/${alex.uid}`, cookies: alex.cookies })).statusCode).toBe(400);
     expect((await app.inject({ method: 'PATCH', url: `/api/foyer/membres/${alex.uid}`, cookies: alex.cookies, payload: { gestion: false } })).statusCode).toBe(400);
     expect((await app.inject({ method: 'PATCH', url: `/api/foyer/membres/${sam.uid}`, cookies: alex.cookies, payload: { gestion: true } })).statusCode).toBe(200);
     expect((await app.inject({ method: 'PATCH', url: `/api/foyer/membres/${alex.uid}`, cookies: alex.cookies, payload: { gestion: false } })).statusCode).toBe(200);
     expect((await app.inject({ method: 'DELETE', url: `/api/foyer/membres/${alex.uid}`, cookies: sam.cookies })).statusCode).toBe(200);
-    expect((await app.inject({ method: 'GET', url: '/api/meta', cookies: alex.cookies })).statusCode).toBe(401);
+    // Alex garde sa connexion (pour ses autres espaces) mais n'a plus accès à celui-ci.
+    const meta = await app.inject({ method: 'GET', url: '/api/meta', cookies: alex.cookies });
+    expect(meta.statusCode).toBe(409);
+    expect(meta.json().code).toBe('sans_espace');
+    expect((await app.inject({ method: 'GET', url: '/api/espaces', cookies: alex.cookies })).json().espaces).toEqual([]);
   });
 
   it('passkeys et codes de récupération sont propres à chaque utilisateur', async () => {

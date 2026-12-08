@@ -117,7 +117,7 @@ export function deletePersonne(db: DB, id: number): { ok: true } | { error: stri
     u.cartes ? `porteur de ${u.cartes} carte${s(u.cartes)}` : null,
     u.charges ? `partie de ${u.charges} charge${s(u.charges)} ou revenu${s(u.charges)} fixe${s(u.charges)}` : null,
   ].filter(Boolean);
-  if (db.prepare('SELECT 1 FROM utilisateur WHERE personne_id = ?').get(id)) uses.push('membre connecté (retirez sa connexion dans Membres)');
+  if (db.prepare('SELECT 1 FROM membre WHERE espace_id = espace() AND personne_id = ?').get(id)) uses.push('membre connecté (retirez sa connexion dans Membres)');
   if (uses.length) return { error: `${p.nom} est encore ${uses.join(', ')}. Modifiez-les d'abord.` };
   db.transaction(() => {
     db.prepare('UPDATE main."transaction" SET personne_id = NULL, personne_manuelle = 0 WHERE personne_id = ?').run(id);

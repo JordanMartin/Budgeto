@@ -10,6 +10,7 @@ import { registerApiRoutes } from './routes.js';
 import { registerMembresRoutes } from './membres.js';
 import { avecPortee } from './acces.js';
 import { registerSourcesRoutes } from './sources.js';
+import { registerEspacesRoutes } from './espaces.js';
 import type { Fetcher } from './domain/enablebanking.js';
 
 /** Adresse sans les jetons qu'elle peut contenir (invitation). */
@@ -29,17 +30,19 @@ export async function buildApp(db: DB, config: Config, { ebFetcher }: { ebFetche
   });
   await app.register(cookie);
 
+  // Chaque requête a sa portée : son espace et les niveaux d'accès aux comptes de l'utilisateur connecté, posés à
+  // l'authentification (voir acces.ts). Sans espace posé, toute lecture ou écriture de données échoue.
+  app.addHook('onRequest', (_req, _reply, done) => avecPortee(done));
   app.get('/api/health', async () => ({ ok: true }));
   registerAuthRoutes(app, db, config);
 
   // Toutes les autres routes de l'API exigent une session.
   await app.register(async (api) => {
-    // Chaque requête a sa portée : les niveaux d'accès aux comptes de l'utilisateur connecté (voir acces.ts).
-    api.addHook('onRequest', (_req, _reply, done) => avecPortee(done));
     api.addHook('preHandler', requireAuth(db));
     registerApiRoutes(api, db);
     registerMembresRoutes(api, db, config);
     registerSourcesRoutes(api, db, config, ebFetcher);
+    registerEspacesRoutes(api, db);
   });
 
   if (config.webDist && existsSync(config.webDist)) {
