@@ -32,13 +32,13 @@ const jours = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) 
  */
 export function reconcile(db: DB): void {
   db.transaction(() => {
-    db.exec(`DELETE FROM settlement; UPDATE "transaction" SET settlement_id = NULL;
-      DELETE FROM transfer_link WHERE confirme = 0;
-      UPDATE "transaction" SET type = 'normal', sous_type = NULL WHERE type_manuel = 0;
-      UPDATE "transaction" SET contrepartie_id = NULL WHERE contrepartie_id IS NOT NULL;`);
+    db.exec(`DELETE FROM main.settlement; UPDATE main."transaction" SET settlement_id = NULL;
+      DELETE FROM main.transfer_link WHERE confirme = 0;
+      UPDATE main."transaction" SET type = 'normal', sous_type = NULL WHERE type_manuel = 0;
+      UPDATE main."transaction" SET contrepartie_id = NULL WHERE contrepartie_id IS NOT NULL;`);
 
     const all = db.prepare('SELECT id, account_id, card_id, date_op, montant, libelle_brut, nature_op, carte_reglee, type_manuel, contrepartie_manuelle FROM "transaction"').all() as TxRow[];
-    const setTypeStmt = db.prepare('UPDATE "transaction" SET type = ?, sous_type = ? WHERE id = ? AND type_manuel = 0');
+    const setTypeStmt = db.prepare('UPDATE main."transaction" SET type = ?, sous_type = ? WHERE id = ? AND type_manuel = 0');
     const setType = (type: string, sousType: string | null, id: number) => setTypeStmt.run(type, sousType, id);
     // Compte d'où vient l'argent d'un virement reçu : sert à rattacher l'opération à une personne.
     const origine = new Map<number, number>();
@@ -81,8 +81,8 @@ export function reconcile(db: DB): void {
       neutral.add(t.id);
       settlementLines.set(card.id, [...(settlementLines.get(card.id) ?? []), { id: t.id, dateOp: t.date_op, montant: t.montant }]);
     }
-    const insertSettlement = db.prepare('INSERT INTO settlement (card_id, transaction_id, statut) VALUES (?, ?, ?)');
-    const linkOp = db.prepare('UPDATE "transaction" SET settlement_id = ? WHERE id = ?');
+    const insertSettlement = db.prepare('INSERT INTO main.settlement (card_id, transaction_id, statut) VALUES (?, ?, ?)');
+    const linkOp = db.prepare('UPDATE main."transaction" SET settlement_id = ? WHERE id = ?');
     for (const card of cards) {
       const lines = settlementLines.get(card.id) ?? [];
       const ops: CardOp[] = all
@@ -121,7 +121,7 @@ export function reconcile(db: DB): void {
       }
     }
 
-    const insertLink = db.prepare('INSERT INTO transfer_link (tx_out_id, tx_in_id, external_account_id, confirme) VALUES (?, ?, ?, 0)');
+    const insertLink = db.prepare('INSERT INTO main.transfer_link (tx_out_id, tx_in_id, external_account_id, confirme) VALUES (?, ?, ?, 0)');
 
     // 3 bis. Autre compte choisi à la main : il l'emporte sur l'appariement automatique et les motifs.
     //   - aucun (0) : opération avec l'extérieur, jamais un transfert interne ;
@@ -203,13 +203,13 @@ export function reconcile(db: DB): void {
       neutral.add(t.id);
     }
 
-    const setContrepartie = db.prepare('UPDATE "transaction" SET contrepartie_id = ? WHERE id = ?');
+    const setContrepartie = db.prepare('UPDATE main."transaction" SET contrepartie_id = ? WHERE id = ?');
     for (const [id, c] of contrepartie) setContrepartie.run(c, id);
 
     // 6. Personne de chaque opération (sauf choix à la main).
     const porteurs = new Map((db.prepare('SELECT id, porteur_id FROM card').all() as { id: number; porteur_id: number | null }[]).map((c) => [c.id, c.porteur_id]));
     const titulaires = titulairesByAccount(db);
-    const setPersonne = db.prepare('UPDATE "transaction" SET personne_id = ? WHERE id = ? AND personne_manuelle = 0');
+    const setPersonne = db.prepare('UPDATE main."transaction" SET personne_id = ? WHERE id = ? AND personne_manuelle = 0');
     for (const t of all) setPersonne.run(personneOf({ account_id: t.account_id, card_id: t.card_id, origine: origine.get(t.id) }, porteurs, titulaires), t.id);
   })();
   // Charges fixes : leurs transactions dépendent des types (les mouvements neutres en sont exclus).

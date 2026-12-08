@@ -77,9 +77,9 @@ export function qontoCredentials(db: DB, env = process.env): (QontoCredentials &
 }
 
 export function saveQontoCredentials(db: DB, c: QontoCredentials | null): void {
-  const set = db.prepare('INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
+  const set = db.prepare('INSERT INTO main.setting (key, value) VALUES (?, ?) ON CONFLICT (espace_id, key) DO UPDATE SET value = excluded.value');
   db.transaction(() => {
-    if (!c) db.prepare("DELETE FROM setting WHERE key IN ('qonto_login', 'qonto_secret')").run();
+    if (!c) db.prepare("DELETE FROM main.setting WHERE key IN ('qonto_login', 'qonto_secret')").run();
     else {
       set.run('qonto_login', c.login.trim());
       set.run('qonto_secret', c.secret.trim());
@@ -328,7 +328,7 @@ export async function syncQonto(db: DB, fetcher?: Fetcher, today = localDate(new
   const result = kept.length ? commitSources(db, kept) : { batches: [] as number[], preview, categorisation: undefined };
   const batchOf = new Map(kept.map((s, i) => [s, result.batches[i]]));
   const byIban = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
-  const snap = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id) VALUES (?, ?, ?, 'csv', ?)
+  const snap = db.prepare(`INSERT INTO main.balance_snapshot (account_id, date, montant, source, import_batch_id) VALUES (?, ?, ?, 'csv', ?)
     ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`);
   comptes.forEach((c, i) => {
     const id = byIban.get({ n: c.iban }) as number | undefined;

@@ -50,7 +50,7 @@ function foyer() {
   ]);
   const a = personneId(db, 'Alex');
   // Course faite par Alex avec sa carte du joint.
-  db.prepare(`UPDATE "transaction" SET personne_id = ? WHERE libelle_brut = 'CARREFOUR'`).run(a);
+  db.prepare(`UPDATE main."transaction" SET personne_id = ? WHERE libelle_brut = 'CARREFOUR'`).run(a);
   createRecurring(db, { nom: 'Salaire Alex', sens: 'credit', libelle_valeur: 'SALAIRE ACME', account_id: alex, montant_attendu: 280000 });
   createRecurring(db, { nom: 'Mutuelle', libelle_valeur: 'MUTUELLE', account_id: alex, montant_attendu: 6000 });
   createRecurring(db, { nom: 'Free Mobile', libelle_valeur: 'FREE MOBILE', account_id: alex, montant_attendu: 1999 });

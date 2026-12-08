@@ -51,14 +51,14 @@ export function deleteCategory(db: DB, id: number): void {
   }
   db.transaction(() => {
     // Les marchands du carnet qui la posaient le quittent (leurs exceptions vers elle aussi, en cascade).
-    for (const m of marchandsDe(db, id)) db.prepare('DELETE FROM marchand WHERE id = ?').run(m);
-    db.prepare("UPDATE \"transaction\" SET category_id = NULL, category_source = NULL WHERE category_id = ?").run(id);
-    db.prepare('UPDATE "transaction" SET categorie_import_id = NULL WHERE categorie_import_id = ?').run(id);
-    db.prepare('UPDATE transaction_split SET category_id = NULL WHERE category_id = ?').run(id);
-    db.prepare('UPDATE recurring SET category_id = NULL WHERE category_id = ?').run(id);
-    db.prepare('UPDATE account SET categorie_id = NULL WHERE categorie_id = ?').run(id);
-    db.prepare('DELETE FROM budget WHERE category_id = ?').run(id);
-    db.prepare('DELETE FROM category WHERE id = ?').run(id);
+    for (const m of marchandsDe(db, id)) db.prepare('DELETE FROM main.marchand WHERE id = ?').run(m);
+    db.prepare("UPDATE main.\"transaction\" SET category_id = NULL, category_source = NULL WHERE category_id = ?").run(id);
+    db.prepare('UPDATE main."transaction" SET categorie_import_id = NULL WHERE categorie_import_id = ?').run(id);
+    db.prepare('UPDATE main.transaction_split SET category_id = NULL WHERE category_id = ?').run(id);
+    db.prepare('UPDATE main.recurring SET category_id = NULL WHERE category_id = ?').run(id);
+    db.prepare('UPDATE main.account SET categorie_id = NULL WHERE categorie_id = ?').run(id);
+    db.prepare('DELETE FROM main.budget WHERE category_id = ?').run(id);
+    db.prepare('DELETE FROM main.category WHERE id = ?').run(id);
   })();
 }
 
@@ -85,28 +85,28 @@ function mergeInto(db: DB, cat: Cat, target: Cat): void {
     }
     const same = db.prepare('SELECT id, parent_id, nom FROM category WHERE parent_id = ? AND nom = ?').get(target.id, child.nom) as Cat | undefined;
     if (same) mergeInto(db, child, same);
-    else db.prepare('UPDATE category SET parent_id = ? WHERE id = ?').run(target.id, child.id);
+    else db.prepare('UPDATE main.category SET parent_id = ? WHERE id = ?').run(target.id, child.id);
   }
   const { id } = cat;
   const to = target.id;
-  db.prepare('UPDATE "transaction" SET category_id = ? WHERE category_id = ?').run(to, id);
-  db.prepare('UPDATE "transaction" SET categorie_import_id = ? WHERE categorie_import_id = ?').run(to, id);
-  db.prepare('UPDATE transaction_split SET category_id = ? WHERE category_id = ?').run(to, id);
-  db.prepare('UPDATE recurring SET category_id = ? WHERE category_id = ?').run(to, id);
-  db.prepare('UPDATE account SET categorie_id = ? WHERE categorie_id = ?').run(to, id);
+  db.prepare('UPDATE main."transaction" SET category_id = ? WHERE category_id = ?').run(to, id);
+  db.prepare('UPDATE main."transaction" SET categorie_import_id = ? WHERE categorie_import_id = ?').run(to, id);
+  db.prepare('UPDATE main.transaction_split SET category_id = ? WHERE category_id = ?').run(to, id);
+  db.prepare('UPDATE main.recurring SET category_id = ? WHERE category_id = ?').run(to, id);
+  db.prepare('UPDATE main.account SET categorie_id = ? WHERE categorie_id = ?').run(to, id);
   // Les associations d'import (clés des catégories par défaut, choix de l'utilisateur) suivent la cible.
-  db.prepare('UPDATE category_cle SET category_id = ? WHERE category_id = ?').run(to, id);
-  db.prepare('UPDATE correspondance_categorie SET category_id = ? WHERE category_id = ?').run(to, id);
-  db.prepare('UPDATE marchand SET categorie_id = ? WHERE categorie_id = ?').run(to, id);
-  db.prepare('UPDATE marchand_exception SET categorie_id = ? WHERE categorie_id = ?').run(to, id);
+  db.prepare('UPDATE main.category_cle SET category_id = ? WHERE category_id = ?').run(to, id);
+  db.prepare('UPDATE main.correspondance_categorie SET category_id = ? WHERE category_id = ?').run(to, id);
+  db.prepare('UPDATE main.marchand SET categorie_id = ? WHERE categorie_id = ?').run(to, id);
+  db.prepare('UPDATE main.marchand_exception SET categorie_id = ? WHERE categorie_id = ?').run(to, id);
   for (const b of db.prepare('SELECT id, personne_id, mois_debut, montant FROM budget WHERE category_id = ?').all(id) as {
     id: number; personne_id: number; mois_debut: string; montant: number;
   }[]) {
     const existing = db.prepare('SELECT id FROM budget WHERE category_id = ? AND personne_id = ? AND mois_debut = ?').pluck().get(to, b.personne_id, b.mois_debut) as number | undefined;
     if (existing) {
-      db.prepare('UPDATE budget SET montant = montant + ? WHERE id = ?').run(b.montant, existing);
-      db.prepare('DELETE FROM budget WHERE id = ?').run(b.id);
-    } else db.prepare('UPDATE budget SET category_id = ? WHERE id = ?').run(to, b.id);
+      db.prepare('UPDATE main.budget SET montant = montant + ? WHERE id = ?').run(b.montant, existing);
+      db.prepare('DELETE FROM main.budget WHERE id = ?').run(b.id);
+    } else db.prepare('UPDATE main.budget SET category_id = ? WHERE id = ?').run(to, b.id);
   }
-  db.prepare('DELETE FROM category WHERE id = ?').run(id);
+  db.prepare('DELETE FROM main.category WHERE id = ?').run(id);
 }

@@ -44,8 +44,8 @@ describe('API V2', () => {
 
   it('regroupe les opérations par commerçant (libellé affiché) et filtre sur l’un d’eux', async () => {
     const { db, app, cookies } = await session();
-    const acc = Number(db.prepare("INSERT INTO account (nature, nom) VALUES ('imported', 'Perso')").run().lastInsertRowid);
-    const ins = db.prepare('INSERT INTO "transaction" (account_id, date_op, date_budget, montant, libelle_brut, libelle_suggere, empreinte) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const acc = Number(db.prepare("INSERT INTO main.account (nature, nom) VALUES ('imported', 'Perso')").run().lastInsertRowid);
+    const ins = db.prepare('INSERT INTO main."transaction" (account_id, date_op, date_budget, montant, libelle_brut, libelle_suggere, empreinte) VALUES (?, ?, ?, ?, ?, ?, ?)');
     ins.run(acc, '2026-07-01', '2026-07-01', -2000, 'CARTE 01/07/26 AUCHAN CB*1', 'Auchan', 'a');
     ins.run(acc, '2026-07-09', '2026-07-09', -3000, 'CARTE 09/07/26 AUCHAN CB*1', 'AUCHAN', 'b');
     ins.run(acc, '2026-07-03', '2026-07-03', -9000, 'PRLV AMAZON', 'Amazon', 'c');
@@ -60,11 +60,11 @@ describe('API V2', () => {
 
   it('une correction « toujours » apprend le marchand : ses autres opérations suivent', async () => {
     const { db, app, cookies } = await session();
-    const acc = Number(db.prepare("INSERT INTO account (nature, nom) VALUES ('imported', 'Perso')").run().lastInsertRowid);
-    const ins = db.prepare('INSERT INTO "transaction" (account_id, date_op, date_budget, montant, libelle_brut, empreinte) VALUES (?, ?, ?, ?, ?, ?)');
+    const acc = Number(db.prepare("INSERT INTO main.account (nature, nom) VALUES ('imported', 'Perso')").run().lastInsertRowid);
+    const ins = db.prepare('INSERT INTO main."transaction" (account_id, date_op, date_budget, montant, libelle_brut, empreinte) VALUES (?, ?, ?, ?, ?, ?)');
     const a = Number(ins.run(acc, '2026-07-01', '2026-07-01', -2000, 'CARTE 01/07/26 PICARD SURGELES CB*9211', 'a').lastInsertRowid);
     ins.run(acc, '2026-08-01', '2026-08-01', -3000, 'CARTE 01/08/26 PICARD SURGELES CB*9211', 'b');
-    const cat = Number(db.prepare("INSERT INTO category (nom) VALUES ('Courses')").run().lastInsertRowid);
+    const cat = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Courses')").run().lastInsertRowid);
     const pattern = await app.inject({ method: 'GET', url: `/api/rules/pattern?libelle=${encodeURIComponent('CARTE 01/07/26 PICARD SURGELES CB*9211')}`, cookies });
     expect(pattern.json()).toEqual({ valeur: 'PICARD SURGELES' });
     const r = await app.inject({ method: 'PATCH', url: `/api/transactions/${a}`, cookies, payload: { category_id: cat, apprendre: true } });

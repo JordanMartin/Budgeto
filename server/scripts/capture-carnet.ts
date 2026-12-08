@@ -61,7 +61,7 @@ createMarchand(db, { nom: 'Loyer (Foncia)', alias: ['FONCIA GESTION'], categorie
 createMarchand(db, { nom: 'Auchan', enseigne: 'Auchan', alias: ['AUCHAN.FR'], categorie_id: cle('alimentation.courses'), origine: 'revue', exceptions: [{ montant_max: 5000, categorie_id: cle('transports.carburant') }] });
 createMarchand(db, { nom: 'Free', enseigne: 'Free', alias: ['FREE TELECOM'], categorie_id: cle('abonnements.internet'), origine: 'correction' });
 createMarchand(db, { nom: 'Amazon', enseigne: 'Amazon', alias: ['AMAZON PAYMENTS'], a_chaque_fois: true, origine: 'revue' });
-db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut LIKE '%AMAZON%' AND date_op < '2026-09-01'").run(cle('shopping.maison'));
+db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut LIKE '%AMAZON%' AND date_op < '2026-09-01'").run(cle('shopping.maison'));
 categorize(db);
 
 for (const nom of ['Alex']) {

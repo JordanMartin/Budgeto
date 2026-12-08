@@ -20,10 +20,10 @@ function base() {
     { name: 'a.csv', content: csvBrut([line(COURANT, '2026-11-04', 'VIR VERS TEST', -10000, 90000), line(COURANT, '2026-11-05', 'PRLV EDF', -5000, 85000)]) },
     { name: 'b.csv', content: csvBrut([line(TEST, '2026-11-04', 'VIR RECU DE COURANT', 10000, 10000), line(TEST, '2026-11-06', 'CARTE 06/11/26 CAFE CB*9999', -350, 9650)]) },
   ]);
-  const cat = Number(db.prepare("INSERT INTO category (nom) VALUES ('Sorties')").run().lastInsertRowid);
+  const cat = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Sorties')").run().lastInsertRowid);
   createMarchand(db, { alias: ['CAFE'], exceptions: [{ account_id: test, categorie_id: cat }] });
-  db.prepare("INSERT INTO recurring (nom, libelle_op, libelle_valeur, account_id) VALUES ('Abonnement', 'contient', 'CAFE', ?)").run(test);
-  db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-11-30', 9650, 'manual')").run(test);
+  db.prepare("INSERT INTO main.recurring (nom, libelle_op, libelle_valeur, account_id) VALUES ('Abonnement', 'contient', 'CAFE', ?)").run(test);
+  db.prepare("INSERT INTO main.balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-11-30', 9650, 'manual')").run(test);
   return { db, courant, test };
 }
 
@@ -58,7 +58,7 @@ describe('suppression d’un compte', () => {
   it('droits : gestionnaire ou titulaire, et jamais un compte qu’on ne voit pas en entier', async () => {
     const { db, test, courant } = base();
     const sam = createAccount(db, { numero: '00040000033', nom: 'Sam', titulaires: ['Sam'] });
-    db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(test);
+    db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(test);
     const app = await buildApp(db, loadConfig({ ORIGIN: 'http://localhost:5173' }));
     const alex = await connecter(db, app, 'Alex', 1);
     const s = await connecter(db, app, 'Sam');

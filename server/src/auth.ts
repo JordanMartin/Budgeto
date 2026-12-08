@@ -107,8 +107,8 @@ function findInvitation(db: DB, token: unknown): { id: number; personne_id: numb
 /** Crée une invitation pour une personne du foyer : renvoie le jeton (montré une seule fois). */
 export function createInvitation(db: DB, personneId: number, parId: number): { token: string; expires_at: string } {
   const token = randomBytes(24).toString('base64url');
-  db.prepare('DELETE FROM invitation WHERE personne_id = ? AND used_at IS NULL').run(personneId);
-  db.prepare(`INSERT INTO invitation (token_hash, personne_id, cree_par, expires_at) VALUES (?, ?, ?, datetime('now', '+${INVITATION_HOURS} hours'))`).run(
+  db.prepare('DELETE FROM main.invitation WHERE personne_id = ? AND used_at IS NULL').run(personneId);
+  db.prepare(`INSERT INTO main.invitation (token_hash, personne_id, cree_par, expires_at) VALUES (?, ?, ?, datetime('now', '+${INVITATION_HOURS} hours'))`).run(
     sha256(token),
     personneId,
     parId,
@@ -245,7 +245,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     if (!now || now.kind !== who.kind) return reply.code(409).send({ error: 'Demande dépassée, recommencez.' });
     const utilisateurId = db.transaction(() => {
       const id = who.kind === 'self' ? who.me.id : createUtilisateur(db, who.kind === 'invitation' ? who.inv.personne_id : null);
-      if (who.kind === 'invitation') db.prepare("UPDATE invitation SET used_at = datetime('now') WHERE id = ?").run(who.inv.id);
+      if (who.kind === 'invitation') db.prepare("UPDATE main.invitation SET used_at = datetime('now') WHERE id = ?").run(who.inv.id);
       db.prepare('INSERT INTO credential (id, public_key, counter, transports, nom, utilisateur_id) VALUES (?, ?, ?, ?, ?, ?)').run(
         credential.id,
         Buffer.from(credential.publicKey),

@@ -82,15 +82,15 @@ describe('vue Moi', () => {
   it('enveloppes : celles du foyer comptent tout, celles d’une personne ses seules dépenses', () => {
     const db = foyerSepare();
     const sam = personneId(db, 'Sam');
-    const cat = Number(db.prepare("INSERT INTO category (nom) VALUES ('Sport')").run().lastInsertRowid);
-    db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut LIKE '%SPORT%' OR libelle_brut LIKE '%MUTUELLE%'").run(cat);
+    const cat = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Sport')").run().lastInsertRowid);
+    db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut LIKE '%SPORT%' OR libelle_brut LIKE '%MUTUELLE%'").run(cat);
     setBudget(db, cat, '2026-11', 20000);
     setBudget(db, cat, '2026-11', 5000, sam);
     expect(budgetsForMonth(db, '2026-11').lignes[0]).toMatchObject({ budget: 20000, depense: 10000 });
     expect(budgetsForMonth(db, '2026-11', sam).lignes[0]).toMatchObject({ budget: 5000, depense: 4000 });
     // Le loyer est payé par le joint : il n'entre pas dans les charges de Sam, qui y verse 900 € ;
     // sa part selon la répartition (40 %) n'est qu'un repère.
-    db.prepare(`INSERT INTO recurring (nom, libelle_op, libelle_valeur, account_id, montant_attendu, repartition) VALUES ('Loyer', 'contient', 'LOYER', ?, 115000, '{"Alex":60,"Sam":40}')`).run(
+    db.prepare(`INSERT INTO main.recurring (nom, libelle_op, libelle_valeur, account_id, montant_attendu, repartition) VALUES ('Loyer', 'contient', 'LOYER', ?, 115000, '{"Alex":60,"Sam":40}')`).run(
       db.prepare("SELECT id FROM account WHERE nom = 'Joint'").pluck().get(),
     );
     matchRecurring(db);

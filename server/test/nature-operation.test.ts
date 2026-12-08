@@ -12,7 +12,7 @@ function op(
   return Number(
     db
       .prepare(
-        `INSERT INTO "transaction" (account_id, card_id, date_op, date_budget, montant, libelle_brut, nature_op, carte_reglee, empreinte)
+        `INSERT INTO main."transaction" (account_id, card_id, date_op, date_budget, montant, libelle_brut, nature_op, carte_reglee, empreinte)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(o.account, o.card ?? null, o.date, o.date, o.montant, o.libelle, o.nature ?? null, o.carteReglee ?? null, `${Math.random()}`).lastInsertRowid,

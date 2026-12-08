@@ -162,7 +162,7 @@ describe('débit différé', () => {
 
   it('respecte le passage d’une carte en débit immédiat à une date donnée', () => {
     const { db, card: cardId } = setup();
-    db.prepare("INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, 'immediate', '2026-11-01')").run(cardId);
+    db.prepare("INSERT INTO main.card_mode (card_id, mode, date_effet) VALUES (?, 'immediate', '2026-11-01')").run(cardId);
     const lines = [
       card('2026-10-10', '2026-10-09', -2000),
       account('2026-11-01', 'Relevé différé Carte 4810********6565', -2000),
@@ -264,7 +264,7 @@ describe('transferts et personnes', () => {
     expect((types(db) as any[]).map((t) => t.p)).toEqual(['Sam', null]);
     // Choix à la main : conservé au prochain rapprochement.
     const alex = db.prepare("SELECT id FROM personne WHERE nom = 'Alex'").pluck().get();
-    db.prepare("UPDATE \"transaction\" SET personne_id = ?, personne_manuelle = 1 WHERE libelle_brut LIKE 'PRLV%'").run(alex);
+    db.prepare("UPDATE main.\"transaction\" SET personne_id = ?, personne_manuelle = 1 WHERE libelle_brut LIKE 'PRLV%'").run(alex);
     reconcile(db);
     expect((types(db) as any[]).map((t) => t.p)).toEqual(['Sam', 'Alex']);
   });
@@ -361,7 +361,7 @@ describe('contrôle des soldes', () => {
     const acc = createAccount(db, { numero: PERSO, nom: 'Compte perso' });
     const old = createCard(db, acc, '4810********9211');
     const neu = createCard(db, acc, '4971********9211');
-    db.prepare("UPDATE card SET date_fin = '2026-03-31' WHERE id = ?").run(old);
+    db.prepare("UPDATE main.card SET date_fin = '2026-03-31' WHERE id = ?").run(old);
     const lines: Line[] = [
       { op: '2026-05-31', lib: 'Relevé différé Carte 4971********9211', amount: -2500, num: PERSO, compte: 'BoursoBank', solde: 0 },
       { op: '2026-05-10', lib: 'CARTE 09/05/26 BOULANGERIE CB*9211', amount: -2500, num: '4971********9211', compte: 'ULTIM' },

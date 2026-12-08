@@ -35,8 +35,8 @@ export function setSplits(db: DB, txId: number, parts: SplitPart[]): void {
     if (sum !== tx.montant) throw new SplitError(`La somme des parts (${(sum / 100).toFixed(2)}) diffère du montant (${(tx.montant / 100).toFixed(2)}).`);
   }
   db.transaction(() => {
-    db.prepare('DELETE FROM transaction_split WHERE transaction_id = ?').run(txId);
-    const ins = db.prepare('INSERT INTO transaction_split (transaction_id, rang, montant, category_id, note) VALUES (?, ?, ?, ?, ?)');
+    db.prepare('DELETE FROM main.transaction_split WHERE transaction_id = ?').run(txId);
+    const ins = db.prepare('INSERT INTO main.transaction_split (transaction_id, rang, montant, category_id, note) VALUES (?, ?, ?, ?, ?)');
     parts.forEach((p, i) => ins.run(txId, i, p.montant, p.category_id || null, p.note?.trim() || null));
   })();
 }

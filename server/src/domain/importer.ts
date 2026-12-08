@@ -190,14 +190,14 @@ export function commitSources(db: DB, sources: ImportSource[]): ImportResult {
     const accountByNumero = db.prepare(ACCOUNT_BY_NUMERO);
     const card = db.prepare('SELECT id, account_id FROM card WHERE numero_masque = ?');
     const insertBatch = db.prepare(
-      'INSERT INTO import_batch (nom_fichier, format, periode_min, periode_max, nb_nouvelles, nb_ignorees) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO main.import_batch (nom_fichier, format, periode_min, periode_max, nb_nouvelles, nb_ignorees) VALUES (?, ?, ?, ?, ?, ?)',
     );
-    const insertTx = db.prepare(`INSERT INTO "transaction"
+    const insertTx = db.prepare(`INSERT INTO main."transaction"
       (account_id, card_id, import_batch_id, date_op, date_valeur, date_achat, date_budget, montant, libelle_brut, libelle_suggere, nature_op, carte_reglee,
        categorie_source, categorie_code, category_id, note, pointage, empreinte, solde_csv, rang_fichier)
       VALUES (@account_id, @card_id, @batch, @date_op, @date_valeur, @date_achat, @date_budget, @montant, @libelle_brut, @libelle_suggere, @nature_op, @carte_reglee,
        @categorie_source, @categorie_code, @category_id, @note, @pointage, @empreinte, @solde_csv, @rang_fichier)`);
-    const upsertSnapshot = db.prepare(`INSERT INTO balance_snapshot (account_id, date, montant, source, import_batch_id)
+    const upsertSnapshot = db.prepare(`INSERT INTO main.balance_snapshot (account_id, date, montant, source, import_batch_id)
       VALUES (?, ?, ?, 'csv', ?) ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`);
 
     const batches: number[] = [];
@@ -259,7 +259,7 @@ export function commitSources(db: DB, sources: ImportSource[]): ImportResult {
  * la visibilité de l'import dans l'historique et le droit de l'annuler, même une fois annulé.
  */
 export function noterComptesImport(db: DB, batches: number[]): void {
-  const ins = db.prepare(`INSERT OR IGNORE INTO import_batch_compte (batch_id, account_id)
+  const ins = db.prepare(`INSERT OR IGNORE INTO main.import_batch_compte (batch_id, account_id)
     SELECT @b, account_id FROM "transaction" WHERE import_batch_id = @b
     UNION SELECT @b, account_id FROM balance_snapshot WHERE import_batch_id = @b`);
   for (const b of batches) ins.run({ b });
@@ -271,13 +271,13 @@ export function cancelImport(db: DB, batchId: number): void {
     const ids = db.prepare('SELECT id FROM "transaction" WHERE import_batch_id = ?').pluck().all(batchId) as number[];
     if (ids.length) {
       const list = ids.join(',');
-      db.exec(`DELETE FROM settlement WHERE transaction_id IN (${list})`);
-      db.exec(`UPDATE "transaction" SET settlement_id = NULL WHERE settlement_id NOT IN (SELECT id FROM settlement)`);
-      db.exec(`DELETE FROM transfer_link WHERE tx_out_id IN (${list}) OR tx_in_id IN (${list})`);
+      db.exec(`DELETE FROM main.settlement WHERE transaction_id IN (${list})`);
+      db.exec(`UPDATE main."transaction" SET settlement_id = NULL WHERE settlement_id NOT IN (SELECT id FROM settlement)`);
+      db.exec(`DELETE FROM main.transfer_link WHERE tx_out_id IN (${list}) OR tx_in_id IN (${list})`);
     }
-    db.prepare('DELETE FROM "transaction" WHERE import_batch_id = ?').run(batchId);
-    db.prepare('DELETE FROM balance_snapshot WHERE import_batch_id = ?').run(batchId);
-    db.prepare("UPDATE import_batch SET statut = 'cancelled' WHERE id = ?").run(batchId);
+    db.prepare('DELETE FROM main."transaction" WHERE import_batch_id = ?').run(batchId);
+    db.prepare('DELETE FROM main.balance_snapshot WHERE import_batch_id = ?').run(batchId);
+    db.prepare("UPDATE main.import_batch SET statut = 'cancelled' WHERE id = ?").run(batchId);
     reconcile(db);
   })();
 }

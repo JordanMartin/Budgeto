@@ -17,8 +17,8 @@ function foyer() {
   const sam = createAccount(db, { numero: SAM, nom: 'Courant Sam', titulaires: ['Sam'] });
   const joint = createAccount(db, { numero: JOINT, nom: 'Joint', titulaires: ['Alex', 'Sam'] });
   const enfant = createAccount(db, { nom: 'Compte Léo', nature: 'external', passage: true });
-  const argentDePoche = Number(db.prepare("INSERT INTO category (nom) VALUES ('Enfants')").run().lastInsertRowid);
-  db.prepare('UPDATE account SET categorie_id = ? WHERE id = ?').run(argentDePoche, enfant);
+  const argentDePoche = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Enfants')").run().lastInsertRowid);
+  db.prepare('UPDATE main.account SET categorie_id = ? WHERE id = ?').run(argentDePoche, enfant);
   commitImport(db, [
     {
       name: 'alex.csv',
@@ -123,7 +123,7 @@ describe('autre compte d’une opération', () => {
 
   it('refuse un compte invisible, le compte de l’opération lui-même, une opération carte', async () => {
     const { db, alex, sam, joint, tx } = foyer();
-    db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(sam);
+    db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(sam);
     const { patch } = await app(db);
     expect((await patch(tx('VIR VERS JOINT', alex), { contrepartie_id: sam })).statusCode).toBe(400);
     expect((await patch(tx('VIR VERS JOINT', alex), { contrepartie_id: alex })).statusCode).toBe(400);
@@ -132,7 +132,7 @@ describe('autre compte d’une opération', () => {
 
   it('ne dit rien d’un compte privé : nom et identifiant masqués, filtre sans effet', async () => {
     const { db, sam, joint, tx } = foyer();
-    db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(sam);
+    db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(sam);
     const { get, patch } = await app(db);
     const rows = (await get(`/api/transactions?accounts=${joint}&types=normal,transfert_interne`)).json().rows as Record<string, unknown>[];
     const deSam = rows.find((r) => r.id === tx('VIR DE SAM', joint))!;

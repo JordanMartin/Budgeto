@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { buildApp } from '../src/app.js';
 import { openDb, type DB } from '../src/db.js';
+import { definirEspaceParDefaut } from '../src/acces.js';
 
 export const HEADER =
   'Date Opération;Date Valeur;Libellé;Libellé Suggéré;Catégorie;Catégorie Parente;Solde;Commentaire;Numéro Compte;Libellé Compte;Solde;Pointage';
@@ -47,14 +48,17 @@ export function csvLivret(lines: Line[]): string {
   return '﻿' + [HEADER, ...body].join('\n') + '\n';
 }
 
+/** Base de test : les appels directs (hors requête) travaillent dans l'espace 1. */
 export function memoryDb(): DB {
-  return openDb(':memory:');
+  const db = openDb(':memory:');
+  definirEspaceParDefaut(db, 1);
+  return db;
 }
 
 /** Personne du foyer (créée si besoin) : son identifiant. */
 export function personneId(db: DB, nom: string): number {
   const id = db.prepare('SELECT id FROM personne WHERE nom = ?').pluck().get(nom) as number | undefined;
-  return id ?? Number(db.prepare('INSERT INTO personne (nom, ordre) VALUES (?, (SELECT COALESCE(MAX(ordre), 0) + 1 FROM personne))').run(nom).lastInsertRowid);
+  return id ?? Number(db.prepare('INSERT INTO main.personne (nom, ordre) VALUES (?, (SELECT COALESCE(MAX(ordre), 0) + 1 FROM personne))').run(nom).lastInsertRowid);
 }
 
 export function createAccount(
@@ -63,21 +67,21 @@ export function createAccount(
 ): number {
   const id = Number(
     db
-      .prepare('INSERT INTO account (nature, type, nom, numero, groupe_360, iban, motif_libelle, institution, passage, actif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .prepare('INSERT INTO main.account (nature, type, nom, numero, groupe_360, iban, motif_libelle, institution, passage, actif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(a.nature ?? 'imported', a.type ?? 'courant', a.nom, a.numero ?? null, a.groupe ?? 'courant', a.iban ?? null, a.motif ?? null, 'BoursoBank', a.passage ? 1 : 0, 1)
       .lastInsertRowid,
   );
-  for (const t of a.titulaires ?? []) db.prepare('INSERT INTO account_titulaire (account_id, personne_id) VALUES (?, ?)').run(id, personneId(db, t));
+  for (const t of a.titulaires ?? []) db.prepare('INSERT INTO main.account_titulaire (account_id, personne_id) VALUES (?, ?)').run(id, personneId(db, t));
   return id;
 }
 
 export function createCard(db: DB, accountId: number, numero: string, mode: 'deferred' | 'immediate' = 'deferred', porteur?: string): number {
   const id = Number(
     db
-      .prepare('INSERT INTO card (account_id, last4, numero_masque, nom, porteur_id) VALUES (?, ?, ?, ?, ?)')
+      .prepare('INSERT INTO main.card (account_id, last4, numero_masque, nom, porteur_id) VALUES (?, ?, ?, ?, ?)')
       .run(accountId, numero.slice(-4), numero, 'Carte ' + numero.slice(-4), porteur ? personneId(db, porteur) : null).lastInsertRowid,
   );
-  db.prepare('INSERT INTO card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(id, mode, '1900-01-01');
+  db.prepare('INSERT INTO main.card_mode (card_id, mode, date_effet) VALUES (?, ?, ?)').run(id, mode, '1900-01-01');
   return id;
 }
 
@@ -100,7 +104,7 @@ export async function connecter(db: DB, app: Awaited<ReturnType<typeof buildApp>
 export function categoriesDesLignes(db: DB, lines: { cat?: string; parent?: string }[]): void {
   const find = (p: number | null, n: string) =>
     db.prepare('SELECT id FROM category WHERE nom = ? AND parent_id IS ?').pluck().get(n, p) as number | undefined;
-  const create = (p: number | null, n: string) => Number(db.prepare('INSERT INTO category (parent_id, nom) VALUES (?, ?)').run(p, n).lastInsertRowid);
+  const create = (p: number | null, n: string) => Number(db.prepare('INSERT INTO main.category (parent_id, nom) VALUES (?, ?)').run(p, n).lastInsertRowid);
   for (const l of lines) {
     if (!l.cat) continue;
     if (!l.parent || l.parent === l.cat) {

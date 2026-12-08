@@ -30,8 +30,8 @@ const samPerso = createAccount(db, { numero: SAM2, nom: 'Compte perso Sam', titu
 const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', titulaires: ['Alex', 'Sam'] });
 createAccount(db, { numero: LDDS, nom: 'LDDS commun', groupe: 'epargne', type: 'livret', titulaires: ['Alex', 'Sam'] });
 // Courant Sam : visible en totaux seulement ; Compte perso Sam : privé.
-db.prepare("UPDATE account SET visibilite = 'totaux' WHERE id = ?").run(sam);
-db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(samPerso);
+db.prepare("UPDATE main.account SET visibilite = 'totaux' WHERE id = ?").run(sam);
+db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(samPerso);
 createCard(db, joint, '4810********6565', 'immediate', 'Alex');
 
 const lines: Record<string, Line[]> = { [ALEX]: [], [SAM]: [], [JOINT]: [], [LDDS]: [], [SAM2]: [] };

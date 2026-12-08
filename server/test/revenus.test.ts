@@ -37,7 +37,7 @@ function lignes(): { perso: Line[]; joint: Line[] } {
 
 function setup() {
   const db = memoryDb();
-  db.prepare("INSERT INTO personne (nom, ordre) VALUES ('Alex', 1), ('Sam', 2)").run();
+  db.prepare("INSERT INTO main.personne (nom, ordre) VALUES ('Alex', 1), ('Sam', 2)").run();
   const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
   const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', titulaires: ['Alex', 'Sam'] });
   createCard(db, perso, '4810********9211', 'immediate');
@@ -117,7 +117,7 @@ describe('revenus fixes', () => {
     createRecurring(db, { nom: 'Salaire Alex', sens: 'credit', libelle_valeur: 'ACME SALAIRE', account_id: perso, montant_attendu: 260000 });
     createRecurring(db, { nom: 'Pension externe', sens: 'credit', account_id: null, montant_attendu: 40000, mois_debut: '2026-05' });
     createRecurring(db, { nom: 'Loyer', libelle_valeur: 'LOYER AGENCE', account_id: joint, montant_attendu: 120000 });
-    const cat = Number(db.prepare("INSERT INTO category (nom) VALUES ('Courses')").run().lastInsertRowid);
+    const cat = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Courses')").run().lastInsertRowid);
     setBudget(db, cat, '2026-01', 50000);
 
     const b = monthBalance(db, '2026-11', REF);
@@ -139,7 +139,7 @@ describe('revenu versé en plusieurs lignes dans le mois', () => {
   /** Salaire en deux virements (fixe le 28, variable le 30) et deux allocations le 5 sous le même libellé. */
   function setupMulti() {
     const db = memoryDb();
-    db.prepare("INSERT INTO personne (nom, ordre) VALUES ('Alex', 1)").run();
+    db.prepare("INSERT INTO main.personne (nom, ordre) VALUES ('Alex', 1)").run();
     const perso = createAccount(db, { numero: PERSO, nom: 'Compte perso', titulaires: ['Alex'] });
     const out: Line[] = [];
     for (let m = 5; m <= 11; m++) {

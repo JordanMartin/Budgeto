@@ -94,7 +94,7 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
   app.put<{ Body: { organisation?: string } }>('/api/foyer/organisation', { preHandler: requireGestion }, async (req, reply) => {
     const o = req.body?.organisation;
     if (o !== 'commun' && o !== 'separe') return reply.code(400).send({ error: 'Organisation inconnue.' });
-    db.prepare("INSERT INTO setting (key, value) VALUES ('organisation_foyer', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(o);
+    db.prepare("INSERT INTO main.setting (key, value) VALUES ('organisation_foyer', ?) ON CONFLICT (espace_id, key) DO UPDATE SET value = excluded.value").run(o);
     return { ok: true };
   });
 
@@ -110,7 +110,7 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
   });
 
   app.delete<{ Params: { id: string } }>('/api/foyer/invitations/:id', { preHandler: requireGestion }, async (req) => {
-    db.prepare('DELETE FROM invitation WHERE id = ? AND used_at IS NULL').run(Number(req.params.id));
+    db.prepare('DELETE FROM main.invitation WHERE id = ? AND used_at IS NULL').run(Number(req.params.id));
     return { ok: true };
   });
 

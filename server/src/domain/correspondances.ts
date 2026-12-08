@@ -236,7 +236,7 @@ function suggestion(ctx: Contexte, source: string, code: string): number | null 
 export function appliquerCorrespondances(db: DB): void {
   const ctx = contexte(db);
   const codes = db.prepare('SELECT DISTINCT categorie_source AS source, categorie_code AS code FROM "transaction" WHERE categorie_source IS NOT NULL AND categorie_code IS NOT NULL').all() as { source: string; code: string }[];
-  const set = db.prepare(`UPDATE "transaction" SET categorie_import_id = ? WHERE categorie_source = ? AND categorie_code = ? AND categorie_import_id IS NOT ?`);
+  const set = db.prepare(`UPDATE main."transaction" SET categorie_import_id = ? WHERE categorie_source = ? AND categorie_code = ? AND categorie_import_id IS NOT ?`);
   db.transaction(() => {
     for (const { source, code } of codes) {
       const r = resoudreAvec(ctx, source, code);
@@ -315,8 +315,8 @@ export type Choix = { categoryId: number } | { ignoree: true } | { creer: true }
 /** Enregistre le choix de l'utilisateur pour un code (« creer » : une catégorie principale au nom du code). */
 export function definirCorrespondance(db: DB, source: string, code: string, choix: Choix): { categoryId: number | null } {
   if (!source || !code) throw new CorrespondanceError('Source et code obligatoires.');
-  const upsert = db.prepare(`INSERT INTO correspondance_categorie (source, code, category_id, ignoree, modifiee_le) VALUES (?, ?, ?, ?, datetime('now'))
-    ON CONFLICT (source, code) DO UPDATE SET category_id = excluded.category_id, ignoree = excluded.ignoree, modifiee_le = excluded.modifiee_le`);
+  const upsert = db.prepare(`INSERT INTO main.correspondance_categorie (source, code, category_id, ignoree, modifiee_le) VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT (espace_id, source, code) DO UPDATE SET category_id = excluded.category_id, ignoree = excluded.ignoree, modifiee_le = excluded.modifiee_le`);
   let categoryId: number | null = null;
   db.transaction(() => {
     if ('ignoree' in choix) {
@@ -327,7 +327,7 @@ export function definirCorrespondance(db: DB, source: string, code: string, choi
         const nom = (src.lisible?.(code) ?? code).split('›').pop()!.trim();
         categoryId =
           (db.prepare('SELECT id FROM category WHERE parent_id IS NULL AND nom = ?').pluck().get(nom) as number | undefined) ??
-          Number(db.prepare('INSERT INTO category (parent_id, nom) VALUES (NULL, ?)').run(nom).lastInsertRowid);
+          Number(db.prepare('INSERT INTO main.category (parent_id, nom) VALUES (NULL, ?)').run(nom).lastInsertRowid);
       } else {
         categoryId = Number(choix.categoryId);
         if (!db.prepare('SELECT 1 FROM category WHERE id = ?').get(categoryId)) throw new CorrespondanceError('Catégorie introuvable.');
@@ -341,7 +341,7 @@ export function definirCorrespondance(db: DB, source: string, code: string, choi
 
 /** Retire le choix de l'utilisateur : l'association livrée (ou le nom) reprend la main. Sans code : toute la source. */
 export function retablirCorrespondance(db: DB, source: string, code?: string): void {
-  if (code) db.prepare('DELETE FROM correspondance_categorie WHERE source = ? AND code = ?').run(source, code);
-  else db.prepare('DELETE FROM correspondance_categorie WHERE source = ?').run(source);
+  if (code) db.prepare('DELETE FROM main.correspondance_categorie WHERE source = ? AND code = ?').run(source, code);
+  else db.prepare('DELETE FROM main.correspondance_categorie WHERE source = ?').run(source);
   appliquerCorrespondances(db);
 }

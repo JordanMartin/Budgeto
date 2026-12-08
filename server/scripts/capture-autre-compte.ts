@@ -30,8 +30,8 @@ const samPerso = createAccount(db, { numero: SAM2, nom: 'Compte perso Sam', titu
 const joint = createAccount(db, { numero: JOINT, nom: 'Compte joint', titulaires: ['Alex', 'Sam'] });
 createAccount(db, { numero: LDDS, nom: 'LDDS commun', groupe: 'epargne', type: 'livret', titulaires: ['Alex', 'Sam'] });
 // Courant Sam : visible en totaux seulement ; Compte perso Sam : privé.
-db.prepare("UPDATE account SET visibilite = 'totaux' WHERE id = ?").run(sam);
-db.prepare("UPDATE account SET visibilite = 'prive' WHERE id = ?").run(samPerso);
+db.prepare("UPDATE main.account SET visibilite = 'totaux' WHERE id = ?").run(sam);
+db.prepare("UPDATE main.account SET visibilite = 'prive' WHERE id = ?").run(samPerso);
 createCard(db, joint, '4810********6565', 'immediate', 'Alex');
 // Comptes de passage : le CERA (reconnu par son motif), le compte de l'enfant (pas encore de motif).
 const cera = createAccount(db, { nom: 'CERA prêt', nature: 'external', motif: 'VIR CERA', titulaires: ['Alex', 'Sam'], passage: true });
@@ -78,7 +78,7 @@ reconcile(db);
 categorize(db);
 
 const cat = (nom: string) => db.prepare('SELECT id FROM category WHERE nom = ?').pluck().get(nom) as number;
-db.prepare('UPDATE account SET categorie_id = ? WHERE id = ?').run(cat('Prêt immobilier'), cera);
+db.prepare('UPDATE main.account SET categorie_id = ? WHERE id = ?').run(cat('Prêt immobilier'), cera);
 categorize(db);
 setBudget(db, cat('Alimentation'), '2026-06', 50000);
 setBudget(db, cat('Loisirs'), '2026-06', 10000);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { migrate } from '../src/db.js';
+import { supprimerVuesEspace } from '../src/schema-espaces.js';
 import { commitImport } from '../src/domain/importer.js';
 import { anomalies, listTransactions } from '../src/domain/queries.js';
 import {
@@ -88,7 +89,8 @@ describe('outils des charges fixes', () => {
 describe('schéma', () => {
   it('ajoute les colonnes de recurring absentes d’une ancienne base', () => {
     const db = memoryDb();
-    db.exec('ALTER TABLE recurring DROP COLUMN repartition; ALTER TABLE recurring DROP COLUMN tolerance');
+    supprimerVuesEspace(db);
+    db.exec('ALTER TABLE main.recurring DROP COLUMN repartition; ALTER TABLE main.recurring DROP COLUMN tolerance');
     migrate(db);
     const id = createRecurring(db, { nom: 'EDF', libelle_valeur: 'EDF', tolerance: 300, repartition: { Alex: 100 } });
     expect(db.prepare('SELECT tolerance, repartition FROM recurring WHERE id = ?').get(id)).toEqual({ tolerance: 300, repartition: '{"Alex":100}' });
@@ -178,7 +180,7 @@ describe('rapprochement des charges fixes', () => {
     const { db, acc } = setup();
     const id = createRecurring(db, { account_id: acc, nom: 'Netflix', libelle_valeur: 'NETFLIX' });
     const one = db.prepare('SELECT id FROM "transaction" WHERE recurring_id = ? ORDER BY date_budget LIMIT 1').pluck().get(id) as number;
-    db.prepare('UPDATE "transaction" SET recurring_id = NULL, recurring_manuel = 1 WHERE id = ?').run(one);
+    db.prepare('UPDATE main."transaction" SET recurring_id = NULL, recurring_manuel = 1 WHERE id = ?').run(one);
     matchRecurring(db);
     expect(db.prepare('SELECT recurring_id FROM "transaction" WHERE id = ?').pluck().get(one)).toBeNull();
     deleteRecurring(db, id);
@@ -218,10 +220,10 @@ describe('rapprochement des charges fixes', () => {
 describe('écran Budget : enveloppes et charges fixes', () => {
   it("n'impute pas à une enveloppe les opérations d'une charge fixe active", () => {
     const { db, acc } = setup();
-    const energie = Number(db.prepare("INSERT INTO category (nom) VALUES ('Énergie')").run().lastInsertRowid);
-    const courses = Number(db.prepare("INSERT INTO category (nom) VALUES ('Courses')").run().lastInsertRowid);
-    db.prepare(`UPDATE "transaction" SET category_id = ? WHERE libelle_brut LIKE '%EDF%'`).run(energie);
-    db.prepare(`UPDATE "transaction" SET category_id = ? WHERE libelle_brut LIKE '%CARREFOUR%'`).run(courses);
+    const energie = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Énergie')").run().lastInsertRowid);
+    const courses = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Courses')").run().lastInsertRowid);
+    db.prepare(`UPDATE main."transaction" SET category_id = ? WHERE libelle_brut LIKE '%EDF%'`).run(energie);
+    db.prepare(`UPDATE main."transaction" SET category_id = ? WHERE libelle_brut LIKE '%CARREFOUR%'`).run(courses);
     setBudget(db, energie, '2026-03', 10000);
     const ligne = (mois: string) => budgetsForMonth(db, mois).lignes.find((l) => l.categoryId === energie)!;
     expect(ligne('2026-11').depense).toBe(9500);

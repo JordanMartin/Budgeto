@@ -18,10 +18,10 @@ describe('catégorie parente sans ses sous-catégories', () => {
         ]),
       },
     ]);
-    const parent = Number(db.prepare("INSERT INTO category (nom) VALUES ('Sorties')").run().lastInsertRowid);
-    const enfant = Number(db.prepare("INSERT INTO category (nom, parent_id) VALUES ('Restaurants', ?)").run(parent).lastInsertRowid);
-    db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB CINEMA'").run(parent);
-    db.prepare("UPDATE \"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB RESTAURANT'").run(enfant);
+    const parent = Number(db.prepare("INSERT INTO main.category (nom) VALUES ('Sorties')").run().lastInsertRowid);
+    const enfant = Number(db.prepare("INSERT INTO main.category (nom, parent_id) VALUES ('Restaurants', ?)").run(parent).lastInsertRowid);
+    db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB CINEMA'").run(parent);
+    db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut = 'CB RESTAURANT'").run(enfant);
 
     expect(listTransactions(db, { categories: [parent] }).totaux.depenses).toBe(-5000);
     const seule = listTransactions(db, { categories: [parent], exact: true });

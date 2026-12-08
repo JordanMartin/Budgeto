@@ -102,7 +102,7 @@ describe('tableau de bord', () => {
     const before = dashboard(db, '2026-11', '2026-12-03').patrimoine;
     const pea = createAccount(db, { nom: 'PEA', nature: 'external', type: 'pea', groupe: 'placement' });
     // Un vieux relevé manuel ne compte plus dès qu'il y a une ligne.
-    db.prepare("INSERT INTO balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-10-01', 999999, 'manual')").run(pea);
+    db.prepare("INSERT INTO main.balance_snapshot (account_id, date, montant, source) VALUES (?, '2026-10-01', 999999, 'manual')").run(pea);
     const cw8 = createInstrument(db, { nom: 'Amundi MSCI World', code: 'CW8', type: 'etf' });
     setPosition(db, { account_id: pea, instrument_id: cw8, quantite: 10, date: '2026-11-01' });
     setPrice(db, cw8, '2026-10-30', 500);
@@ -119,7 +119,7 @@ describe('tableau de bord', () => {
     const { db } = setup();
     expect(dashboard(db, '2026-11', '2026-12-03').aTraiter.aVerifier).toEqual({ total: 0, operations: [] });
     const id = db.prepare('SELECT id FROM "transaction" ORDER BY id LIMIT 1').pluck().get() as number;
-    db.prepare('UPDATE "transaction" SET a_verifier = 1 WHERE id = ?').run(id);
+    db.prepare('UPDATE main."transaction" SET a_verifier = 1 WHERE id = ?').run(id);
     const d = dashboard(db, '2026-11', '2026-12-03');
     expect(d.aTraiter.aVerifier.total).toBe(1);
     expect((d.aTraiter.aVerifier.operations[0] as { id: number }).id).toBe(id);
