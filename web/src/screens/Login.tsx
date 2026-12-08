@@ -8,7 +8,8 @@ import { RecoveryCodes } from './RecoveryCodes';
  * Connexion par passkey. Au tout premier lancement : création de la première passkey.
  * Avec une invitation : la personne invitée crée sa propre passkey.
  */
-export function Login({ setup, onDone, invitation, onCancel }: { setup: boolean; onDone: () => void; invitation?: string; onCancel?: () => void }) {
+export function Login({ setup, setupCode, onDone, invitation, onCancel }: { setup: boolean; setupCode?: boolean; onDone: () => void; invitation?: string; onCancel?: () => void }) {
+  const [installCode, setInstallCode] = useState('');
   const [invite, setInvite] = useState<{ personne: string; expires_at: string } | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
   useEffect(() => {
@@ -38,9 +39,10 @@ export function Login({ setup, onDone, invitation, onCancel }: { setup: boolean;
 
   const register = () =>
     run(async () => {
-      const optionsJSON = await api('/api/auth/register/options', { body: invitation ? { invitation } : {} });
+      const code = setupCode && !invitation ? { setupCode: installCode.trim() } : {};
+      const optionsJSON = await api('/api/auth/register/options', { body: invitation ? { invitation } : code });
       const response = await startRegistration({ optionsJSON });
-      const r = await api<{ recoveryCodes?: string[] }>('/api/auth/register/verify', { body: { response, nom: 'Première passkey', invitation } });
+      const r = await api<{ recoveryCodes?: string[] }>('/api/auth/register/verify', { body: { response, nom: 'Première passkey', invitation, ...code } });
       if (r.recoveryCodes) setCodes(r.recoveryCodes);
       else onDone();
     });
@@ -99,7 +101,16 @@ export function Login({ setup, onDone, invitation, onCancel }: { setup: boolean;
                 La passkey protège l’accès à toutes vos données. Des codes de récupération seront affichés juste après.
               </p>
               {error ? <Alert tone="danger" title="Passkey non créée">{error}</Alert> : null}
-              <Button variant="primary" onClick={register} disabled={busy}>Créer une passkey</Button>
+              {setupCode ? (
+                <Field
+                  label="Code d’installation"
+                  hint="Affiché dans les logs du serveur au démarrage, ou défini par la variable SETUP_TOKEN."
+                  value={installCode}
+                  onChange={(e) => setInstallCode(e.target.value)}
+                  autoComplete="off"
+                />
+              ) : null}
+              <Button variant="primary" onClick={register} disabled={busy || (!!setupCode && !installCode.trim())}>Créer une passkey</Button>
             </div>
           </Panel>
         ) : (
