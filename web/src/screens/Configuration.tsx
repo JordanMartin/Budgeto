@@ -84,6 +84,18 @@ export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: Sc
       <div id="securite">
         <Security />
       </div>
+
+      {moi?.admin ? (
+        <section id="instance" className="stack-lg" aria-labelledby="titre-instance">
+          <header className="config-section-head">
+            <div>
+              <h2 id="titre-instance" className="section-title">Instance</h2>
+              <p className="muted" style={{ margin: 0 }}>Vous administrez cette installation de Budgeto : qui peut s’inscrire, et les espaces qu’elle héberge.</p>
+            </div>
+          </header>
+          <Instance moi={moi} />
+        </section>
+      ) : null}
     </main>
   );
 }
@@ -124,6 +136,14 @@ function EspaceCard({ moi, onChange }: { moi: Moi; onChange: () => void }) {
         ) : (
           <p style={{ margin: 0 }}><b>{moi.espace?.nom}</b></p>
         )}
+        {moi.gestion ? (
+          <div className="row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+            <a className="bd-btn bd-btn-secondary bd-btn-sm" href="/api/espaces/courant/export" download style={{ textDecoration: 'none' }}>
+              <Icon name="download" /> Exporter l’espace
+            </a>
+            <span className="caption">Toutes ses données en JSON, sans les clés bancaires.</span>
+          </div>
+        ) : null}
         {error ? <Alert tone="danger" title="Action refusée">{error}</Alert> : null}
         {quitter ? (
           <Alert
@@ -506,6 +526,131 @@ function Rattachement({ multi }: { multi: boolean }) {
           : 'Ajoutez une deuxième personne pour voir le filtre Personne dans Transactions et Analyse.'}
       </p>
     </Panel>
+  );
+}
+
+interface EspaceInstance { id: number; nom: string; created_at: string; membres: number; gestionnaires: string | null; operations: number }
+interface LienInscription { id: number; note: string | null; expires_at: string; used_at: string | null; inscrit: string | null; etat: 'actif' | 'utilise' | 'expire' }
+
+/** Administration de l'instance : liens d'inscription et espaces hébergés. */
+function Instance({ moi }: { moi: Moi }) {
+  const espaces = useApi<{ inscriptionLibre: boolean; espaces: EspaceInstance[] }>('/api/admin/espaces');
+  const liens = useApi<LienInscription[]>('/api/admin/inscriptions');
+  const [note, setNote] = useState('');
+  const [lien, setLien] = useState<{ lien: string; expires_at: string } | null>(null);
+  const [copie, setCopie] = useState(false);
+  const [supprimer, setSupprimer] = useState<EspaceInstance | null>(null);
+  const [confirmation, setConfirmation] = useState('');
+  const { error, run } = useSave(() => (espaces.reload(), liens.reload()));
+  const creer = () =>
+    run(async () => {
+      setLien(await api<{ lien: string; expires_at: string }>('/api/admin/inscriptions', { body: { note: note.trim() || undefined } }));
+      setCopie(false);
+      setNote('');
+    });
+  const ETATS = { actif: 'Valable', utilise: 'Utilisé', expire: 'Expiré' } as const;
+
+  return (
+    <>
+      <Panel
+        title="Inscription"
+        icon="key"
+        subtitle={
+          espaces.data?.inscriptionLibre
+            ? 'Inscription libre ouverte (INSCRIPTION_LIBRE) : chacun peut créer son compte depuis la page de connexion. Les liens restent utilisables.'
+            : 'Sur lien seulement : chaque lien crée un compte et son espace, une seule fois, pendant 7 jours. L’inscription libre s’active par INSCRIPTION_LIBRE=1.'
+        }
+      >
+        <div className="stack">
+          <form className="row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }} onSubmit={(e) => (e.preventDefault(), creer())}>
+            <Field label="Pour qui (note pour vous)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={80} placeholder="Camille" />
+            <Button type="submit" icon="plus">Créer un lien d’inscription</Button>
+          </form>
+          {lien ? (
+            <Alert tone="success" title="Lien créé, à envoyer">
+              <div className="stack" style={{ marginTop: 8 }}>
+                <Field label="Lien d’inscription" value={lien.lien} readOnly onFocus={(e) => e.target.select()} />
+                <div>
+                  <Button
+                    size="sm"
+                    icon={copie ? 'check' : 'copy'}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(lien.lien);
+                        setCopie(true);
+                      } catch {
+                        /* le lien reste affiché */
+                      }
+                    }}
+                  >
+                    {copie ? 'Lien copié' : 'Copier le lien'}
+                  </Button>
+                </div>
+              </div>
+            </Alert>
+          ) : null}
+          {(liens.data ?? []).map((l) => (
+            <div key={l.id} className="row config-line">
+              <div className="stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                <b>{l.note || 'Lien sans note'}</b>
+                <span className="caption">
+                  {l.etat === 'utilise' ? `Utilisé par ${l.inscrit ?? 'un compte supprimé'}` : l.etat === 'actif' ? `Valable encore ${restant(l.expires_at)}` : 'Expiré'}
+                </span>
+              </div>
+              <Badge tone={l.etat === 'actif' ? 'brand' : l.etat === 'utilise' ? 'credit' : 'neutral'}>{ETATS[l.etat]}</Badge>
+              {l.etat === 'actif' ? (
+                <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/admin/inscriptions/${l.id}`, { method: 'DELETE' }))}>Annuler</Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </Panel>
+      <Panel title="Espaces" icon="layers" subtitle="Les espaces de l’instance. Vous ne voyez pas leurs données, seulement leur volume.">
+        <div className="stack">
+          {(espaces.data?.espaces ?? []).map((e) => (
+            <div key={e.id} className="row config-line">
+              <div className="stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                <b>
+                  {e.nom}
+                  {e.id === moi.espace?.id ? ' (ouvert)' : ''}
+                </b>
+                <span className="caption">
+                  {e.gestionnaires ? `Géré par ${e.gestionnaires}` : 'Sans gestionnaire'} · {e.membres} membre{e.membres > 1 ? 's' : ''} ·{' '}
+                  {e.operations.toLocaleString('fr-FR')} opération{e.operations > 1 ? 's' : ''} · créé le {formatDate(e.created_at.slice(0, 10))}
+                </span>
+              </div>
+              <Button size="sm" variant="quiet" icon="trash" onClick={() => (setSupprimer(e), setConfirmation(''))}>Supprimer</Button>
+            </div>
+          ))}
+          {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
+        </div>
+      </Panel>
+      {supprimer ? (
+        <Modal
+          title={`Supprimer « ${supprimer.nom} » ?`}
+          subtitle="Ses comptes, opérations, catégories et budget sont effacés définitivement. Ses membres gardent leur connexion et leurs autres espaces."
+          onClose={() => setSupprimer(null)}
+        >
+          <form
+            className="stack"
+            onSubmit={(ev) => (
+              ev.preventDefault(),
+              run(async () => {
+                await api(`/api/admin/espaces/${supprimer.id}`, { method: 'DELETE', body: { confirmation } });
+                setSupprimer(null);
+                if (supprimer.id === moi.espace?.id) window.location.reload();
+              })
+            )}
+          >
+            <Field label={`Saisissez « ${supprimer.nom} » pour confirmer`} value={confirmation} onChange={(ev) => setConfirmation(ev.target.value)} autoComplete="off" />
+            <div className="row row-end">
+              <Button variant="quiet" onClick={() => setSupprimer(null)}>Annuler</Button>
+              <Button variant="danger" type="submit" disabled={confirmation.trim() !== supprimer.nom}>Supprimer l’espace</Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+    </>
   );
 }
 
