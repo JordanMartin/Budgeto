@@ -491,7 +491,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
         {data && data.total === 0 ? (
           <div className="empty">
             <p>Aucune transaction pour ces filtres.</p>
-            {hasFilters ? <Button onClick={clear}>Effacer les filtres</Button> : <a href="#/import">Importer des exports CSV</a>}
+            {hasFilters ? <Button onClick={clear}>Effacer les filtres</Button> : <a href="#/import">Connecter une source</a>}
           </div>
         ) : (
           <>

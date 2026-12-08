@@ -3,6 +3,7 @@ import type { DB } from './db.js';
 import type { Config } from './config.js';
 import { createInvitation } from './auth.js';
 import { comptesDe } from './domain/stats.js';
+import { etapeDemarrage } from './domain/demarrage.js';
 
 /**
  * Membres de l'espace ouvert : qui y a accès avec sa connexion, invitations, rôle « gestion » (inviter, retirer,
@@ -76,7 +77,9 @@ export function registerMembresRoutes(app: FastifyInstance, db: DB, config: Conf
     // Comptes dont la personne est seule titulaire : le périmètre de la vue Moi (voir domain/perimetre.ts).
     const comptes = u.personne_id == null ? [] : comptesDe(db, u.personne_id).siens;
     const espace = u.espace_id == null ? null : (db.prepare('SELECT id, nom FROM espace WHERE id = ?').get(u.espace_id) as { id: number; nom: string });
-    return { id: u.id, admin: u.admin, espace, personne_id: u.personne_id, personne: nom, gestion: u.gestion, consultation: u.consultation, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes };
+    // Parcours de premier lancement à montrer (null : fini, passé ou consultation).
+    const demarrage = etapeDemarrage(db, u);
+    return { id: u.id, admin: u.admin, espace, personne_id: u.personne_id, personne: nom, gestion: u.gestion, consultation: u.consultation, vue: u.personne_id == null ? 'foyer' : u.vue, libres, comptes, demarrage };
   });
 
   app.patch<{ Body: { vue?: string; personne_id?: number } }>('/api/moi', async (req, reply) => {

@@ -48,6 +48,8 @@ export interface Moi {
   libres: { id: number; nom: string }[];
   /** Comptes dont la personne est seule titulaire : le périmètre de la vue Moi (vide : foyer « tout en commun »). */
   comptes?: number[];
+  /** Étape du premier lancement à montrer (null : parcours fini ou passé). */
+  demarrage?: 'foyer' | 'source' | null;
 }
 
 export interface Meta {

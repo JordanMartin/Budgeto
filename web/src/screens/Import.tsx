@@ -33,7 +33,7 @@ const FORMATS: Record<string, string> = {
   brut: 'Export brut', livret: 'Export brut (livret)', mixte: 'Mixte', vide: 'Vide', 'qonto-api': 'Synchronisation', 'enablebanking-api': 'Synchronisation',
 };
 
-interface QontoStatus {
+export interface QontoStatus {
   connecte: boolean;
   source: 'env' | 'config' | null;
   login: string | null;
@@ -41,7 +41,7 @@ interface QontoStatus {
   /** IBAN des comptes Qonto laissés de côté par la synchronisation. */
   ignores?: string[];
 }
-interface Connexion {
+export interface Connexion {
   id: number;
   banque: string;
   pays: string;
@@ -61,7 +61,7 @@ interface Connexion {
   }[];
   comptes_ignores?: string[];
 }
-interface EbStatus {
+export interface EbStatus {
   configure: boolean;
   source: 'env' | 'config' | null;
   appId: string | null;
@@ -79,7 +79,7 @@ interface Aspsp {
 /** Ce que montre l'aperçu : des fichiers déposés, ou une source synchronisée. */
 type Origine = { kind: 'csv' } | { kind: 'qonto' } | { kind: 'eb'; id: number; banque: string };
 
-const RETOUR_BANQUE = 'budgeto-retour-banque';
+export const RETOUR_BANQUE = 'budgeto-retour-banque';
 const n = (x: number) => x.toLocaleString('fr-FR');
 const DAY = 86_400_000;
 
@@ -92,7 +92,7 @@ function joursRestants(iso: string | null): number | null {
 }
 
 /** Catégories des opérations importées : classées par le carnet, proposées, sans catégorie. */
-interface BilanCategories {
+export interface BilanCategories {
   operations: number;
   carnet: number;
   proposees: number;
@@ -169,11 +169,13 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
         const c = await api<Connexion>('/api/enablebanking/retour', {
           body: { code: q.get('code'), state: q.get('state'), error: q.get('error'), error_description: q.get('error_description') },
         });
+        // Comptes autorisés créés d'office (titulaire : vous ; modifiable), puis l'aperçu des opérations. Une carte au
+        // compte débité ambigu reste à régler depuis la carte de la source, sans bloquer le reste.
+        if (c.nbAConfigurer > 0) await api('/api/demarrage/configurer', { body: { source: 'eb', id: c.id } });
         eb.reload();
+        refreshMeta();
         setBusy(false);
-        // Comptes à configurer d'abord (tous dans un seul formulaire), puis l'aperçu des opérations.
-        if (c.nbAConfigurer > 0) setConfigComptes(c.id);
-        else await analyse([], { kind: 'eb', id: c.id, banque: c.banque });
+        await analyse([], { kind: 'eb', id: c.id, banque: c.banque });
       } catch (e) {
         setError((e as Error).message);
         setBusy(false);
@@ -217,6 +219,11 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
     setBusy(true);
     setError(null);
     try {
+      // Comptes et cartes inconnus : créés avec les valeurs par défaut, sans fenêtre de configuration.
+      if (!preview!.pret)
+        await api('/api/demarrage/configurer', {
+          body: origine.kind === 'csv' ? { source: 'csv', files } : origine.kind === 'qonto' ? { source: 'qonto' } : { source: 'eb', id: origine.id },
+        });
       if (origine.kind === 'csv') {
         const r = await api<{ categorisation?: BilanCategories }>('/api/import', { body: { files } });
         setBilan(r.categorisation ?? null);
@@ -260,6 +267,10 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
         : null
     : null;
   const unknownCount = preview ? preview.comptesInconnus.length + preview.cartesInconnues.length : 0;
+  // Inconnus créés d'office à l'import, sauf une carte de fichier dont le compte n'est pas déductible ; les sources
+  // synchronisées se règlent par un membre qui gère le foyer (une carte ambiguë est laissée de côté).
+  const carteSansCompte = (c: Preview['cartesInconnues'][number]) => origine.kind === 'csv' && c.parentAccountId == null && c.parentNumero == null;
+  const autoConfig = !!preview && (origine.kind === 'csv' || gestion) && !preview.cartesInconnues.some(carteSansCompte);
   const detected = preview ? [...new Set(preview.fichiers.flatMap((f) => f.comptes.map((c) => c.nom ?? c.libelleCompte)))] : [];
   const synchro = origine.kind !== 'csv';
   const managed = managing?.kind === 'eb' ? eb.data?.connexions.find((c) => c.id === managing.id) : null;
@@ -391,7 +402,7 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
               <Stat label="Nouvelles" value={n(preview.total.nouvelles)} hint="transactions" />
               <Stat label="Ignorées" value={n(preview.total.ignorees)} hint="déjà importées" />
               <Stat label="Comptes détectés" value={detected.length} hint={detected.join(', ').toLowerCase() || '—'} />
-              <Stat label="Inconnus" value={unknownCount} hint={unknownCount ? 'à configurer' : 'tout est configuré'} />
+              <Stat label="Nouveaux" value={unknownCount} hint={unknownCount ? (autoConfig ? 'créés à l’import' : 'à configurer') : 'tout est déjà suivi'} />
             </div>
             <div className="bd-table-wrap">
               <table className="bd-table simple-table">
@@ -428,28 +439,36 @@ function ImportContenu({ meta, refreshMeta, moi, params }: ScreenProps) {
               <Alert
                 key={c.numero}
                 tone="info"
-                title={`Nouveau compte détecté : ${c.libelleCompte}`}
+                title={`Nouveau compte : ${c.libelleCompte}`}
                 action={synchro && gestion ? <Button size="sm" variant="quiet" onClick={() => ignorerCompte(c.numero)}>Ne pas synchroniser ce compte</Button> : undefined}
               >
-                N° <span className="raw">{c.numero}</span> ({c.fichier.startsWith(c.institution) ? c.fichier : `${c.institution}, ${c.fichier}`}). Configurez-le avant d’importer.
+                N° <span className="raw">{c.numero}</span> ({c.fichier.startsWith(c.institution) ? c.fichier : `${c.institution}, ${c.fichier}`}).{' '}
+                {autoConfig
+                  ? `Il sera créé à l’import${(meta?.personnes.length ?? 0) > 1 ? ', à votre nom : vous direz depuis l’accueil s’il est partagé' : ''}.`
+                  : 'À configurer par un membre qui gère le foyer.'}
               </Alert>
             ))}
             {preview.cartesInconnues.map((c) => (
-              <Alert key={c.numero} tone="info" title={`Nouvelle carte détectée : … ${c.last4}`}>
-                Elle apparaît dans {c.fichier}. Configurez-la (compte, mode de débit) avant d’importer ses opérations.
+              <Alert key={c.numero} tone={carteSansCompte(c) ? 'warning' : 'info'} title={`Nouvelle carte : … ${c.last4}`}>
+                Elle apparaît dans {c.fichier}.{' '}
+                {carteSansCompte(c)
+                  ? 'Le fichier contient plusieurs comptes : choisissez celui qu’elle débite avant d’importer.'
+                  : origine.kind === 'eb'
+                    ? 'Elle sera rattachée à son compte si Budgeto le reconnaît ; sinon, elle restera à régler sans bloquer le reste.'
+                    : 'Elle sera rattachée à son compte, en débit différé (modifiable dans Comptes).'}
               </Alert>
             ))}
             <div className="row row-end">
               <Button variant="quiet" onClick={() => (setPreview(null), setFiles([]))}>Annuler</Button>
               {synchro && preview.pret && preview.total.nouvelles === 0 ? <span className="muted">Tout est déjà à jour.</span> : null}
               {nextUnknown && origine.kind === 'eb' && gestion ? (
-                <Button onClick={() => setConfigComptes(origine.id)}>Configurer les comptes</Button>
+                <Button variant="quiet" onClick={() => setConfigComptes(origine.id)}>Régler les comptes moi-même</Button>
               ) : nextUnknown ? (
-                <Button onClick={() => setConfiguring(nextUnknown)}>
+                <Button variant={autoConfig ? 'quiet' : 'secondary'} onClick={() => setConfiguring(nextUnknown)}>
                   {nextUnknown.kind === 'account' ? `Configurer le compte ${nextUnknown.item.libelleCompte}` : `Configurer la carte … ${nextUnknown.item.last4}`}
                 </Button>
               ) : null}
-              <Button variant="primary" icon="upload" onClick={commit} disabled={busy || !preview.pret || preview.total.nouvelles === 0}>
+              <Button variant="primary" icon="upload" onClick={commit} disabled={busy || (!preview.pret && !autoConfig) || preview.total.nouvelles === 0}>
                 {preview.total.nouvelles === 0
                   ? 'Rien de nouveau à importer'
                   : `${synchro ? 'Synchroniser' : 'Importer'} ${n(preview.total.nouvelles)} transaction${preview.total.nouvelles > 1 ? 's' : ''}`}
@@ -660,7 +679,7 @@ function AddSourceDialog({
 }
 
 /** Identifiant + clé secrète Qonto, vérifiés avant d'être enregistrés. */
-function QontoForm({ initialLogin = '', onDone, onCancel }: { initialLogin?: string; onDone: () => void; onCancel?: () => void }) {
+export function QontoForm({ initialLogin = '', onDone, onCancel }: { initialLogin?: string; onDone: () => void; onCancel?: () => void }) {
   const [login, setLogin] = useState(initialLogin);
   const [secret, setSecret] = useState('');
   const [saving, setSaving] = useState(false);
@@ -699,7 +718,7 @@ function QontoForm({ initialLogin = '', onDone, onCancel }: { initialLogin?: str
  * Application Enable Banking du foyer : chaque installation de Budgeto a la sienne (gratuite pour
  * ses propres comptes), qui signe les accès aux banques.
  */
-function EbAppForm({ status, onDone, onCancel }: { status: EbStatus; onDone: () => void; onCancel?: () => void }) {
+export function EbAppForm({ status, onDone, onCancel }: { status: EbStatus; onDone: () => void; onCancel?: () => void }) {
   const [appId, setAppId] = useState(status.appId ?? '');
   const [privateKey, setPrivateKey] = useState('');
   const [saving, setSaving] = useState(false);
@@ -770,7 +789,7 @@ const PAYS = [
 ].map(([value, label]) => ({ value, label }));
 
 /** Choix de la banque, puis départ vers son écran d'identification. */
-function BankPicker({ onManageApp }: { onManageApp: () => void }) {
+export function BankPicker({ onManageApp }: { onManageApp: () => void }) {
   const [pays, setPays] = useState('FR');
   const [psu, setPsu] = useState<'personal' | 'business'>('personal');
   const [q, setQ] = useState('');

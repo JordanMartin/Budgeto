@@ -17,6 +17,7 @@ import { Configuration } from './screens/Configuration';
 import { Categories } from './screens/Categorisation';
 import { Analyse } from './screens/Analyse';
 import { BudgetScreen } from './screens/Budget';
+import { Demarrage } from './screens/Demarrage';
 
 const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budget', 'comptes', 'anomalies', 'configuration', 'categories'] as const;
 export type Screen = (typeof SCREENS)[number];
@@ -213,6 +214,8 @@ export function App() {
   };
   // Connexion rattachée à aucun espace : en créer un.
   if (moi && !moi.espace) return <SansEspace onLogout={logout} />;
+  // Premier lancement : foyer puis première source, avant l'application.
+  if (moi?.demarrage) return <Demarrage moi={moi} meta={meta} refreshMoi={refreshMoi} refreshMeta={refreshMeta} />;
   // Bascule proposée dès que le foyer compte au moins deux personnes.
   const multi = (meta?.personnes.length ?? 0) > 1;
 

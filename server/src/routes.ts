@@ -303,6 +303,8 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
         if ('titulaires' in req.body) {
           const r = setTitulaires(db, id, req.body.titulaires);
           if ('error' in r) throw new Error(r.error);
+          // Titulaires choisis à la main : plus rien à confirmer dans « Pour bien démarrer ».
+          db.prepare('UPDATE main.account SET titulaires_a_confirmer = 0 WHERE id = ?').run(id);
         }
       })();
     } catch (e) {
