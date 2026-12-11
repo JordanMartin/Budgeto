@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Moi } from '../api';
-import { Alert, Button, Field, Floating, Icon, Logo, MenuKeys, Panel } from '../ds';
+import { Alert, Button, Field, Floating, Icon, Logo, MenuKeys, Panel, Segmented } from '../ds';
 import { Modal } from '../Modal';
 
 /**
@@ -98,17 +98,44 @@ export function EspaceMenu({ moi }: { moi: Moi }) {
   );
 }
 
+export type JeuCategories = 'personnel' | 'pro';
+
+/** Jeu de catégories installé à la création d'un espace. Tout reste ensuite modifiable dans Catégories. */
+export function ChoixCategories({ value, onChange }: { value: JeuCategories; onChange: (v: JeuCategories) => void }) {
+  return (
+    <div className="bd-field">
+      <span className="bd-field-label">Catégories de départ</span>
+      <Segmented
+        label="Catégories de départ"
+        options={[
+          { value: 'personnel', label: 'Personnel ou foyer' },
+          { value: 'pro', label: 'Professionnel' },
+        ]}
+        value={value}
+        onChange={onChange}
+      />
+      <span className="bd-field-hint">
+        {value === 'pro'
+          ? 'Chiffre d’affaires, achats, sous-traitance, locaux, personnel, TVA et cotisations…'
+          : 'Logement, alimentation, transports, santé, loisirs, revenus…'}{' '}
+        Modifiables ensuite.
+      </span>
+    </div>
+  );
+}
+
 /** Nom de l'espace et de la personne qui le crée ; à la création, on y entre. */
 function NouvelEspaceForm({ personne, onCancel }: { personne?: string | null; onCancel?: () => void }) {
   const [nom, setNom] = useState('');
   const [qui, setQui] = useState(personne ?? '');
+  const [jeu, setJeu] = useState<JeuCategories>('personnel');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const creer = async () => {
     setBusy(true);
     setError(null);
     try {
-      await api('/api/espaces', { body: { nom: nom.trim(), personne: qui.trim() || undefined } });
+      await api('/api/espaces', { body: { nom: nom.trim(), personne: qui.trim() || undefined, categories: jeu } });
       recharger();
     } catch (e) {
       setError((e as Error).message);
@@ -119,6 +146,7 @@ function NouvelEspaceForm({ personne, onCancel }: { personne?: string | null; on
     <form className="stack" onSubmit={(e) => (e.preventDefault(), creer())}>
       <Field label="Nom de l’espace" hint="Par exemple « Mes comptes » ou « Maison »." value={nom} onChange={(e) => setNom(e.target.value)} maxLength={60} autoFocus />
       <Field label="Votre prénom" hint="Vous serez la première personne de cet espace." value={qui} onChange={(e) => setQui(e.target.value)} maxLength={60} />
+      <ChoixCategories value={jeu} onChange={setJeu} />
       {error ? <Alert tone="danger" title="Espace non créé">{error}</Alert> : null}
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         {onCancel ? <Button variant="quiet" onClick={onCancel}>Annuler</Button> : null}

@@ -1,4 +1,5 @@
 import { creerEspace } from './espaces.js';
+import { jeuValide } from './domain/categories-defaut.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -368,7 +369,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     return options;
   });
 
-  app.post<{ Body: { response: any; nom?: string; invitation?: string; setupCode?: string; inscription?: string; prenom?: string; espace?: string } }>(
+  app.post<{ Body: { response: any; nom?: string; invitation?: string; setupCode?: string; inscription?: string; prenom?: string; espace?: string; categories?: string } }>(
     '/api/auth/register/verify',
     async (req, reply) => {
     if (bloque(req, reply)) return;
@@ -402,7 +403,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
       else if (who.kind === 'first') id = createUtilisateur(db, { premier: true });
       else if (who.kind === 'inscription') {
         id = Number(db.prepare('INSERT INTO utilisateur (nom) VALUES (?)').run(prenom).lastInsertRowid);
-        nouvelEspace = creerEspace(db, id, texte(req.body.espace) ?? `Espace de ${prenom}`, prenom);
+        nouvelEspace = creerEspace(db, id, texte(req.body.espace) ?? `Espace de ${prenom}`, prenom, jeuValide(req.body.categories));
         db.prepare('UPDATE utilisateur SET espace_id = ? WHERE id = ?').run(nouvelEspace, id);
         if (who.ins) db.prepare("UPDATE inscription SET used_at = datetime('now'), utilisateur_id = ? WHERE id = ?").run(id, who.ins.id);
       } else {
