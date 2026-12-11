@@ -3,6 +3,7 @@ import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import { api } from '../api';
 import { Alert, Button, Field, Logo, Panel } from '../ds';
 import { RecoveryCodes } from './RecoveryCodes';
+import { ChoixCategories, type JeuCategories } from './Espaces';
 
 /**
  * Connexion par passkey. Au tout premier lancement : création de la première passkey.
@@ -30,6 +31,7 @@ export function Login({
   const [inscrire, setInscrire] = useState<string | null>(inscription ?? null);
   const [prenom, setPrenom] = useState('');
   const [nomEspace, setNomEspace] = useState('');
+  const [jeu, setJeu] = useState<JeuCategories>('personnel');
   const [lienInvalide, setLienInvalide] = useState<string | null>(null);
   useEffect(() => {
     if (!inscription || inscription === 'libre') return;
@@ -66,7 +68,7 @@ export function Login({
   const register = () =>
     run(async () => {
       const code = setupCode && !invitation ? { setupCode: installCode.trim() } : {};
-      const compte = inscrire ? { inscription: inscrire, prenom: prenom.trim(), espace: nomEspace.trim() || undefined } : {};
+      const compte = inscrire ? { inscription: inscrire, prenom: prenom.trim(), espace: nomEspace.trim() || undefined, categories: jeu } : {};
       const optionsJSON = await api('/api/auth/register/options', { body: invitation ? { invitation } : { ...code, ...compte } });
       const response = await startRegistration({ optionsJSON });
       const r = await api<{ recoveryCodes?: string[] }>('/api/auth/register/verify', { body: { response, nom: 'Première passkey', invitation, ...code, ...compte } });
@@ -114,6 +116,7 @@ export function Login({
               <form className="stack" onSubmit={(e) => (e.preventDefault(), register())}>
                 <Field label="Votre prénom" value={prenom} onChange={(e) => setPrenom(e.target.value)} maxLength={60} autoComplete="given-name" autoFocus />
                 <Field label="Nom de votre espace" hint={`Facultatif. Par défaut : « Espace de ${prenom.trim() || '…'} ».`} value={nomEspace} onChange={(e) => setNomEspace(e.target.value)} maxLength={60} />
+                <ChoixCategories value={jeu} onChange={setJeu} />
                 <p className="muted" style={{ margin: 0 }}>La passkey protège l’accès à vos données. Des codes de récupération s’afficheront juste après.</p>
                 {error ? <Alert tone="danger" title="Compte non créé">{error}</Alert> : null}
                 <Button variant="primary" type="submit" disabled={busy || !prenom.trim()}>Créer ma passkey</Button>

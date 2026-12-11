@@ -182,6 +182,16 @@ describe('espaces', () => {
     expect(() => avecEspace(2, () => f.db.prepare("INSERT INTO main.category (nom, espace_id) VALUES ('x', 1)").run())).toThrow(/espace courant/);
   });
 
+  it('crée un espace professionnel avec le jeu de catégories pro', async () => {
+    const f = await deuxEspaces();
+    const cree = await f.app.inject({ method: 'POST', url: '/api/espaces', cookies: f.alice.cookies, payload: { nom: 'Ma société', personne: 'Alice', categories: 'pro' } });
+    expect(cree.statusCode).toBe(200);
+    const noms = (await f.app.inject({ method: 'GET', url: '/api/meta', cookies: f.alice.cookies })).json().categories.map((c: { nom: string }) => c.nom);
+    expect(noms).toContain('URSSAF et cotisations sociales');
+    expect(noms).toContain('Sous-traitance et prestataires');
+    expect(noms).not.toContain('Logement');
+  });
+
   it('crée un espace, y entre seul, passe de l’un à l’autre', async () => {
     const f = await deuxEspaces();
     const post = (url: string, payload?: object) => f.app.inject({ method: 'POST', url, cookies: f.alice.cookies, payload });
@@ -196,6 +206,7 @@ describe('espaces', () => {
     expect(meta.accounts).toEqual([]);
     expect(meta.categories.length).toBeGreaterThan(50);
     expect(contientA(JSON.stringify(meta))).toBeUndefined();
+    expect(meta.categories.some((c: { nom: string }) => c.nom === 'Logement')).toBe(true);
     const espaces = (await f.app.inject({ method: 'GET', url: '/api/espaces', cookies: f.alice.cookies })).json().espaces;
     expect(espaces.map((e: { id: number; courant: boolean }) => [e.id, e.courant])).toEqual([
       [1, false],

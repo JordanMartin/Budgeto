@@ -137,8 +137,78 @@ export const CATEGORIES_DEFAUT: CategorieDefaut[] = [
   ]) },
 ];
 
+/**
+ * Jeu « Professionnel » : pour un espace qui suit l'activité d'une entreprise ou d'un indépendant.
+ * Ses clés ne recoupent pas celles du jeu « Personnel » : les associations des importeurs listent
+ * une clé par jeu, et la première présente dans l'espace l'emporte.
+ */
+export const CATEGORIES_PRO: CategorieDefaut[] = [
+  { cle: 'ca', nom: "Chiffre d'affaires", icone: 'briefcase-pro', couleur: c(14), enfants: sous('ca', [
+    ['ventes', 'Ventes et prestations', 'store'],
+    ['autres', 'Autres produits', 'euro'],
+    ['remboursements', 'Remboursements reçus', 'undo'],
+    ['subventions', 'Subventions et aides', 'coins'],
+  ]) },
+  { cle: 'achats', nom: 'Achats', icone: 'cart', couleur: c(6), enfants: sous('achats', [
+    ['marchandises', 'Marchandises et matières', 'package'],
+    ['materiel', 'Matériel et équipement', 'hammer'],
+    ['informatique', 'Informatique et électronique', 'laptop'],
+    ['fournitures', 'Fournitures de bureau', 'printer'],
+  ]) },
+  { cle: 'services', nom: 'Services extérieurs', icone: 'handshake', couleur: c(1), enfants: sous('services', [
+    ['sous-traitance', 'Sous-traitance et prestataires', 'users'],
+    ['comptabilite', 'Comptabilité et juridique', 'scale'],
+    ['logistique', 'Logistique et livraison', 'truck'],
+  ]) },
+  { cle: 'logiciels', nom: 'Logiciels et abonnements', icone: 'cloud', couleur: c(2), enfants: sous('logiciels', [
+    ['en-ligne', 'Services en ligne', 'cloud'],
+    ['abonnements', 'Abonnements', 'repeat'],
+    ['telecoms', 'Téléphone et internet', 'smartphone'],
+  ]) },
+  { cle: 'locaux', nom: 'Locaux', icone: 'immeuble', couleur: c(3), enfants: sous('locaux', [
+    ['loyer', 'Loyer et bureaux', 'key'],
+    ['energie', 'Énergie et eau', 'zap'],
+    ['entretien', 'Entretien', 'spray'],
+  ]) },
+  { cle: 'deplacements', nom: 'Déplacements et repas', icone: 'luggage', couleur: c(10), enfants: sous('deplacements', [
+    ['transport', 'Transport', 'train'],
+    ['carburant', 'Carburant', 'fuel'],
+    ['hebergement', 'Hébergement', 'bed'],
+    ['restaurants', 'Restaurants', 'utensils'],
+    ['alimentation', 'Alimentation', 'cart'],
+    ['peages', 'Péages et stationnement', 'parking'],
+  ]) },
+  { cle: 'marketing', nom: 'Marketing et communication', icone: 'megaphone', couleur: c(4), enfants: sous('marketing', [
+    ['publicite', 'Publicité', 'megaphone'],
+    ['evenements', 'Événements et cadeaux clients', 'gift'],
+  ]) },
+  { cle: 'personnel', nom: 'Personnel', icone: 'users', couleur: c(5), enfants: sous('personnel', [
+    ['salaires', 'Salaires', 'briefcase'],
+    ['dirigeant', 'Rémunération du dirigeant', 'briefcase-pro'],
+    ['avantages', 'Titres-restaurant et avantages', 'soup'],
+    ['notes-de-frais', 'Notes de frais', 'receipt'],
+  ]) },
+  { cle: 'fiscal', nom: 'Impôts, taxes et cotisations', icone: 'landmark', couleur: c(8), enfants: sous('fiscal', [
+    ['tva', 'TVA', 'percent'],
+    ['cotisations', 'URSSAF et cotisations sociales', 'shield'],
+    ['benefices', 'Impôt sur les bénéfices', 'landmark'],
+    ['locales', 'CFE et taxes locales', 'building'],
+  ]) },
+  { cle: 'finance', nom: 'Banque et assurances', icone: 'building', couleur: c(11), enfants: sous('finance', [
+    ['frais', 'Frais bancaires', 'building'],
+    ['assurances', 'Assurances', 'shield'],
+    ['emprunts', 'Emprunts', 'landmark'],
+    ['especes', "Retraits d'espèces", 'banknote'],
+  ]) },
+  { cle: 'autres', nom: 'Autres dépenses', icone: 'tag', couleur: c(12) },
+];
+
+export type JeuCategories = 'personnel' | 'pro';
+export const JEUX: Record<JeuCategories, CategorieDefaut[]> = { personnel: CATEGORIES_DEFAUT, pro: CATEGORIES_PRO };
+export const jeuValide = (v: unknown): JeuCategories => (v === 'pro' ? 'pro' : 'personnel');
+
 /** Toutes les clés livrées (catégories et sous-catégories). */
-export const CLES_DEFAUT = new Set(CATEGORIES_DEFAUT.flatMap((p) => [p.cle, ...(p.enfants ?? []).map((e) => e.cle)]));
+export const CLES_DEFAUT = new Set([...CATEGORIES_DEFAUT, ...CATEGORIES_PRO].flatMap((p) => [p.cle, ...(p.enfants ?? []).map((e) => e.cle)]));
 
 const INSTALLEES = 'categories_defaut_installees';
 
@@ -146,12 +216,12 @@ const INSTALLEES = 'categories_defaut_installees';
  * Installe les catégories par défaut dans une base neuve (ni catégorie, ni opération), une seule fois :
  * une base dont on a ensuite tout supprimé ne les retrouve pas. Renvoie le nombre de catégories créées.
  */
-export function installerCategoriesParDefaut(db: DB): number {
+export function installerCategoriesParDefaut(db: DB, jeu: JeuCategories = 'personnel'): number {
   if (db.prepare('SELECT 1 FROM setting WHERE key = ?').get(INSTALLEES)) return 0;
   const vide = !db.prepare('SELECT 1 FROM category LIMIT 1').get() && !db.prepare('SELECT 1 FROM "transaction" LIMIT 1').get();
   let n = 0;
   db.transaction(() => {
-    if (vide) n = creerCategories(db, CATEGORIES_DEFAUT);
+    if (vide) n = creerCategories(db, JEUX[jeu]);
     db.prepare('INSERT INTO main.setting (key, value) VALUES (?, ?)').run(INSTALLEES, vide ? '1' : '0');
   })();
   return n;

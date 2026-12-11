@@ -61,7 +61,7 @@ describe('conversion des opérations Qonto', () => {
     expect(rows.map((r) => r.nature)).toEqual(['virement', 'carte', 'prelevement', 'frais']);
     expect(rows.every((r) => r.carteReglee === null)).toBe(true);
     expect(rows[2]).toMatchObject({ categorie: 'utility', sourceCategorie: 'qonto' });
-    expect(rows[3].categorie).toBeNull();
+    expect(rows[3].categorie).toBe('other_expense');
     // Le solde n'est gardé que sur la dernière opération de la journée.
     expect(rows.map((r) => r.solde)).toEqual([520000, null, 509590, 508690]);
   });

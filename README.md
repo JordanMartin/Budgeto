@@ -1,6 +1,6 @@
 # Budgeto
 
-Application de budget pour un foyer : import des relevés bancaires, transactions catégorisées, analyse des dépenses et revenus, pilotage du mois (charges fixes, enveloppes, projets, épargne). Plusieurs membres, chacun avec sa connexion par passkey. Aucune donnée propre à un foyer n'est en dur : une installation neuve démarre sans personne, sans compte ni marchand au carnet, avec des catégories par défaut que le foyer renomme, fusionne ou supprime à sa guise.
+Application de budget pour un foyer : import des relevés bancaires, transactions catégorisées, analyse des dépenses et revenus, pilotage du mois (charges fixes, enveloppes, projets, épargne). Plusieurs membres, chacun avec sa connexion par passkey. Aucune donnée propre à un foyer n'est en dur : une installation neuve démarre sans personne, sans compte ni marchand au carnet, avec des catégories par défaut que le foyer renomme, fusionne ou supprime à sa guise. À la création d'un espace (ou à l'inscription), on choisit le jeu de départ : « Personnel ou foyer », ou « Professionnel » (chiffre d'affaires, achats, sous-traitance, locaux, personnel, TVA et cotisations…), pour suivre le compte d'une entreprise ou d'un indépendant.
 
 ## Fonctionnement
 
@@ -60,7 +60,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
   - `src/domain/importer.ts` : aperçu, import tracé et annulable, empreintes de dédoublonnage.
   - `src/domain/matching.ts`, `src/domain/reconcile.ts` : rapprochement des règlements carte, appariement des transferts, contrôle des soldes, recalcul idempotent des types d'opération.
   - `src/domain/marchands.ts`, `src/domain/revue.ts`, `src/domain/annuaire.ts` : carnet des tiers et recalcul des catégories (`categorize`), revue par tiers, annuaire d'enseignes qui propose. `src/domain/rules.ts` : outils sur les libellés. `src/domain/categories.ts`, `src/domain/categorisation.ts` : création, suppression et fusion des catégories, vue d'ensemble.
-  - `src/domain/categories-defaut.ts` : catégories installées dans une base neuve (clés stables) ; `src/domain/correspondances.ts` : correspondances des catégories d'import par source (associations livrées, dictionnaire de libellés, choix de l'utilisateur) ; `src/domain/mcc.ts` : codes commerçant.
+  - `src/domain/categories-defaut.ts` : jeux de catégories installés dans un espace neuf, personnel ou professionnel (clés stables, distinctes d'un jeu à l'autre) ; `src/domain/correspondances.ts` : correspondances des catégories d'import par source (associations livrées, dictionnaire de libellés, choix de l'utilisateur) ; `src/domain/mcc.ts` : codes commerçant.
   - `src/domain/personnes.ts` : personne de chaque opération (porteur de carte, titulaire du compte).
   - `src/domain/recurring.ts` : charges et revenus fixes (rattachement par motif, échéances, alertes, détection, répartition).
   - `src/domain/stats.ts`, `src/domain/budgets.ts`, `src/domain/pilotage.ts`, `src/domain/dashboard.ts` : analyse, enveloppes, pilotage du mois et de l'année, accueil. Ils lisent la vue SQL `ligne_budget` (une ligne par opération, ou par part, avec la frontière du foyer).
