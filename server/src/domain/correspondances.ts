@@ -19,8 +19,8 @@ export const IGNORER = 'ignorer';
 export interface SourceCategories {
   /** Nom affiché de la source. */
   libelle: string;
-  /** Association livrée : clé de catégorie par défaut, IGNORER, ou null. */
-  defaut: (code: string) => string | null;
+  /** Association livrée : clé de catégorie par défaut (ou plusieurs, la première présente l'emporte), IGNORER, ou null. */
+  defaut: (code: string) => string | string[] | null;
   /** Code tel qu'affiché. */
   lisible?: (code: string) => string;
 }
@@ -173,6 +173,18 @@ function contexte(db: DB): Contexte {
   return { choix, cles, cats };
 }
 
+/**
+ * Catégorie d'une clé livrée (ou de la première présente d'une liste) ; une clé supprimée retombe sur sa parente.
+ * Les clés de chaque jeu de catégories sont distinctes : un espace n'a que celles de son jeu.
+ */
+function parCle(ctx: Contexte, cle: string | string[] | null): number | null {
+  if (!cle || cle === IGNORER) return null;
+  const liste = typeof cle === 'string' ? [cle] : cle;
+  for (const k of liste) if (ctx.cles.has(k)) return ctx.cles.get(k)!;
+  for (const k of liste) if (ctx.cles.has(k.split('.')[0])) return ctx.cles.get(k.split('.')[0])!;
+  return null;
+}
+
 /** Catégorie qui porte exactement le nom du code (avec sa parente si le code en a une). */
 function parNom(ctx: Contexte, code: string): number | null {
   const [a, b] = code.split('›').map((s) => norm(s));
@@ -196,11 +208,8 @@ function resoudreAvec(ctx: Contexte, source: string, code: string): Resolution {
   }
   const cle = sourceDe(source).defaut(code);
   if (cle === IGNORER) return { categoryId: null, etat: 'ignoree' };
-  if (cle) {
-    // Clé livrée : sa catégorie, sinon (supprimée) celle de la parente.
-    const id = ctx.cles.get(cle) ?? ctx.cles.get(cle.split('.')[0]);
-    if (id != null) return { categoryId: id, etat: 'defaut' };
-  }
+  const id = parCle(ctx, cle);
+  if (id != null) return { categoryId: id, etat: 'defaut' };
   const nom = parNom(ctx, code);
   if (nom != null) return { categoryId: nom, etat: 'nom' };
   return { categoryId: null, etat: 'a_associer' };
@@ -212,11 +221,8 @@ export function resoudre(db: DB, source: string, code: string): Resolution {
 
 /** Suggestion pour un code à associer : la clé du dictionnaire, sinon le nom de catégorie qui partage le plus de mots. */
 function suggestion(ctx: Contexte, source: string, code: string): number | null {
-  const cle = dictionnaire(code) ?? sourceDe(source).defaut(code);
-  if (cle && cle !== IGNORER) {
-    const id = ctx.cles.get(cle) ?? ctx.cles.get(cle.split('.')[0]);
-    if (id != null) return id;
-  }
+  const id = parCle(ctx, dictionnaire(code)) ?? parCle(ctx, sourceDe(source).defaut(code));
+  if (id != null) return id;
   // Mots vagues (divers, autres…) : pas de rapprochement sur eux.
   const VAGUES = new Set(['divers', 'diverses', 'autre', 'autres', 'general', 'generale', 'quotidienne', 'courant', 'courante']);
   const mots = new Set(norm(code).split(' ').filter((w) => w.length >= 4 && !VAGUES.has(w)));

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { CATEGORIES_DEFAUT, installerCategoriesParDefaut } from '../src/domain/categories-defaut.js';
+import { CATEGORIES_DEFAUT, CATEGORIES_PRO, installerCategoriesParDefaut } from '../src/domain/categories-defaut.js';
 import { deleteCategory, mergeCategory } from '../src/domain/categories.js';
 import { definirCorrespondance, dictionnaire, listerCorrespondances, resoudre, retablirCorrespondance } from '../src/domain/correspondances.js';
 import { toRows } from '../src/domain/enablebanking.js';
 import { commitImport, commitSources } from '../src/domain/importer.js';
 import { mccDefaut } from '../src/domain/mcc.js';
+import { QONTO_CATEGORIES } from '../src/domain/qonto.js';
 import { categorize, createMarchand } from '../src/domain/marchands.js';
 import { connecter, createAccount, csvBrut, memoryDb } from './helpers.js';
 
@@ -152,6 +153,22 @@ describe('correspondances des catégories d’import', () => {
     expect(resoudre(db, 'mcc', '6011').categoryId).toBe(cle('banque.especes'));
     expect(mccDefaut('5812')).toBe('loisirs.restaurants');
     expect(mccDefaut('0000')).toBeNull();
+  });
+
+  it('jeu professionnel : chaque code Qonto trouve sa catégorie pro', () => {
+    const db = memoryDb();
+    const attendu = CATEGORIES_PRO.reduce((n, p) => n + 1 + (p.enfants?.length ?? 0), 0);
+    expect(installerCategoriesParDefaut(db, 'pro')).toBe(attendu);
+    const cle = (k: string) => db.prepare('SELECT category_id FROM category_cle WHERE cle = ?').pluck().get(k);
+    expect(cle('loisirs.restaurants')).toBeUndefined();
+    expect(resoudre(db, 'qonto', 'restaurant_and_bar').categoryId).toBe(cle('deplacements.restaurants'));
+    expect(resoudre(db, 'qonto', 'sales').categoryId).toBe(cle('ca.ventes'));
+    expect(resoudre(db, 'qonto', 'tax').categoryId).toBe(cle('fiscal'));
+    expect(resoudre(db, 'qonto', 'other_expense').categoryId).toBe(cle('autres'));
+    for (const code of Object.keys(QONTO_CATEGORIES)) expect(resoudre(db, 'qonto', code).etat, code).toBe('defaut');
+    // Sous-catégorie supprimée : la parente prend le relais.
+    db.prepare('DELETE FROM main.category WHERE id = ?').run(cle('deplacements.restaurants'));
+    expect(resoudre(db, 'qonto', 'restaurant_and_bar').categoryId).toBe(cle('deplacements'));
   });
 
   it('reprend le code commerçant d’une synchronisation Enable Banking', () => {

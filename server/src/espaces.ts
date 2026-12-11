@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DB } from './db.js';
 import { avecEspace } from './acces.js';
 import { ajouterMembre, ouvrirEspace } from './auth.js';
-import { installerCategoriesParDefaut } from './domain/categories-defaut.js';
+import { installerCategoriesParDefaut, jeuValide, type JeuCategories } from './domain/categories-defaut.js';
 import { categorize, convertirRegles } from './domain/marchands.js';
 import { reconcile } from './domain/reconcile.js';
 import { TABLES_ESPACE } from './schema-espaces.js';
@@ -49,15 +49,15 @@ export function preparerEspace(db: DB, espaceId: number) {
 
 /**
  * Crée un espace dont l'utilisateur est gestionnaire. Il y est représenté par une personne à son nom (vue Moi),
- * et l'espace reçoit les catégories par défaut.
+ * et l'espace reçoit le jeu de catégories par défaut choisi (personnel ou professionnel).
  */
-export function creerEspace(db: DB, utilisateurId: number, nom: string, nomPersonne: string | null): number {
+export function creerEspace(db: DB, utilisateurId: number, nom: string, nomPersonne: string | null, jeu: JeuCategories = 'personnel'): number {
   return db.transaction(() => {
     const id = Number(db.prepare('INSERT INTO espace (nom, cree_par) VALUES (?, ?)').run(nom, utilisateurId).lastInsertRowid);
     avecEspace(id, () => {
       const personneId = nomPersonne ? Number(db.prepare('INSERT INTO main.personne (nom, ordre) VALUES (?, 1)').run(nomPersonne).lastInsertRowid) : null;
       ajouterMembre(db, id, utilisateurId, personneId, true);
-      installerCategoriesParDefaut(db);
+      installerCategoriesParDefaut(db, jeu);
     });
     return id;
   })();
@@ -78,15 +78,18 @@ export function registerEspacesRoutes(app: FastifyInstance, db: DB) {
     return { espaces: espacesDe(db, u.id, u.espace_id) };
   });
 
-  /** Nouvel espace, ouvert aussitôt. Le créateur y est représenté par une personne (son nom, ou celui donné). */
-  app.post<{ Body: { nom?: string; personne?: string } }>('/api/espaces', async (req, reply) => {
+  /**
+   * Nouvel espace, ouvert aussitôt. Le créateur y est représenté par une personne (son nom, ou celui donné).
+   * `categories` : jeu de catégories installé, « personnel » (défaut) ou « pro ».
+   */
+  app.post<{ Body: { nom?: string; personne?: string; categories?: string } }>('/api/espaces', async (req, reply) => {
     const u = req.utilisateur!;
     const nom = nomValide(req.body?.nom);
     if (!nom) return reply.code(400).send({ error: `Donnez un nom à l’espace (${NOM_MAX} caractères au plus).` });
     const connu = db.prepare('SELECT nom FROM utilisateur WHERE id = ?').pluck().get(u.id) as string | null;
     const personne = nomValide(req.body?.personne) ?? connu;
     if (!personne) return reply.code(400).send({ error: 'Indiquez votre prénom : il vous représente dans l’espace.' });
-    const id = creerEspace(db, u.id, nom, personne);
+    const id = creerEspace(db, u.id, nom, personne, jeuValide(req.body?.categories));
     if (!connu) db.prepare('UPDATE utilisateur SET nom = ? WHERE id = ?').run(personne, u.id);
     ouvrirEspace(db, req, id);
     return { id };

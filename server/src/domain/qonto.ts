@@ -201,38 +201,43 @@ function categoryOf(t: QontoTransaction): string | null {
   if (named) return named;
   // « transfer », « treasury_and_interco » : le mode de paiement ou un mouvement interne, pas une catégorie.
   const slug = t.category?.trim().toLowerCase();
-  if (!slug || /^(other|other_expense|other_income|uncategorized|transfer|treasury_and_interco|fallback|pending)$/.test(slug)) return null;
+  if (!slug || /^(other|uncategorized|transfer|treasury_and_interco|fallback|pending)$/.test(slug)) return null;
   return slug;
 }
 
-/** Catégories Qonto (codes de l'API) → catégories par défaut (clés). « ignorer » : pas une dépense ni un revenu. */
-export const QONTO_CATEGORIES: Record<string, string> = {
-  restaurant_and_bar: 'loisirs.restaurants',
-  food_and_grocery: 'alimentation.courses',
-  transport: 'transports',
-  gas_station: 'transports.carburant',
-  hotel_and_lodging: 'voyages.hebergement',
-  it_and_electronics: 'shopping.high-tech',
-  hardware_and_equipment: 'pro.fournitures',
-  office_supply: 'pro.fournitures',
-  office_rental: 'pro.bureaux',
-  utility: 'logement.energie',
-  insurance: 'banque.assurances',
-  logistics: 'pro.logistique',
-  online_service: 'abonnements.logiciels',
-  subscription: 'abonnements.logiciels',
-  legal_and_accounting: 'pro.comptabilite',
-  marketing: 'pro.marketing',
-  manufacturing: 'pro.fournitures',
-  other_service: 'pro',
-  finance: 'banque.frais',
-  fees: 'banque.frais',
-  tax: 'impots',
-  salary: 'revenus.salaire',
-  sales: 'revenus.chiffre-affaires',
-  refund: 'remboursements.avoirs',
-  atm: 'banque.especes',
-  voucher: 'pro',
+/**
+ * Catégories Qonto (codes de l'API) → catégories par défaut : la clé du jeu « Professionnel » d'abord, puis
+ * celle du jeu « Personnel ». La première présente dans l'espace l'emporte (voir correspondances.ts).
+ */
+export const QONTO_CATEGORIES: Record<string, string[]> = {
+  sales: ['ca.ventes', 'revenus.chiffre-affaires'],
+  other_income: ['ca.autres', 'revenus.autres'],
+  refund: ['ca.remboursements', 'remboursements.avoirs'],
+  manufacturing: ['achats.marchandises', 'pro.fournitures'],
+  hardware_and_equipment: ['achats.materiel', 'pro.fournitures'],
+  it_and_electronics: ['achats.informatique', 'shopping.high-tech'],
+  office_supply: ['achats.fournitures', 'pro.fournitures'],
+  other_service: ['services.sous-traitance', 'pro'],
+  legal_and_accounting: ['services.comptabilite', 'pro.comptabilite'],
+  logistics: ['services.logistique', 'pro.logistique'],
+  online_service: ['logiciels.en-ligne', 'abonnements.logiciels'],
+  subscription: ['logiciels.abonnements', 'abonnements.logiciels'],
+  office_rental: ['locaux.loyer', 'pro.bureaux'],
+  utility: ['locaux.energie', 'logement.energie'],
+  transport: ['deplacements.transport', 'transports'],
+  gas_station: ['deplacements.carburant', 'transports.carburant'],
+  hotel_and_lodging: ['deplacements.hebergement', 'voyages.hebergement'],
+  restaurant_and_bar: ['deplacements.restaurants', 'loisirs.restaurants'],
+  food_and_grocery: ['deplacements.alimentation', 'alimentation.courses'],
+  marketing: ['marketing.publicite', 'pro.marketing'],
+  salary: ['personnel.salaires', 'revenus.salaire'],
+  voucher: ['personnel.avantages', 'pro'],
+  tax: ['fiscal', 'impots'],
+  fees: ['finance.frais', 'banque.frais'],
+  finance: ['finance.frais', 'banque.frais'],
+  insurance: ['finance.assurances', 'banque.assurances'],
+  atm: ['finance.especes', 'banque.especes'],
+  other_expense: ['autres'],
 };
 
 /** Libellé lisible d'un code Qonto (restaurant_and_bar → Restaurant and bar). */
