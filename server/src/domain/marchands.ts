@@ -3,11 +3,11 @@ import { categoriesParCle, entreeAnnuaire } from './annuaire.js';
 import { normalizeLabel, ruleMatches, type RuleConditions } from './rules.js';
 
 /**
- * Carnet de marchands et catégorisation automatique.
+ * Carnet des tiers et catégorisation automatique.
  *
- * Chaque opération est rattachée à un marchand par la clé tirée de son libellé (cleMarchand). L'ordre de
+ * Chaque opération est rattachée à un tiers par la clé tirée de son libellé (cleMarchand). L'ordre de
  * décision pour une opération dont la catégorie n'a pas été choisie à la main :
- *   1. le marchand du carnet : l'une de ses exceptions, sinon sa catégorie (validée, source « marchand ») ;
+ *   1. le tiers du carnet : l'une de ses exceptions, sinon sa catégorie (validée, source « marchand ») ;
  *   2. la catégorie du compte de passage en contrepartie (validée, source « compte ») ;
  *   3. la catégorie envoyée par la banque, traduite par les correspondances (proposée, source « import ») ;
  *   4. l'annuaire d'enseignes (proposée, source « annuaire ») ou un mot du libellé (proposée, source « mot ») ;
@@ -25,7 +25,7 @@ const MOYENS = /^(?:PAIEMENT PAR CARTE|PAIEMENT CB|PAIEMENT CARTE|ACHAT CB|FACTU
 
 const cles = new Map<string, string>();
 /**
- * Clé du marchand : le libellé sans ce qui change d'une opération à l'autre ni ce qui tient au moyen de
+ * Clé du tiers : le libellé sans ce qui change d'une opération à l'autre ni ce qui tient au moyen de
  * paiement (préfixe carte ou prélèvement, dates, numéros de magasin, références, intermédiaire).
  *   « CARTE 30/11/26 MGP*VINTED 0402593 » → « VINTED »
  *   « PRLV SEPA EDF CLIENTS PARTICULIERS 004512 » → « EDF CLIENTS PARTICULIERS »
@@ -52,7 +52,7 @@ export function cleMarchand(libelleBrut: string): string {
   return cle;
 }
 
-/** « GRAND FRAIS LOZANNE » → « Grand Frais Lozanne » : nom proposé pour un marchand inconnu de l'annuaire. */
+/** « GRAND FRAIS LOZANNE » → « Grand Frais Lozanne » : nom proposé pour un tiers inconnu de l'annuaire. */
 export function nomDepuisCle(cle: string): string {
   return cle.toLowerCase().replace(/(^|[\s.'-])([a-zà-ÿ])/g, (_m, a: string, b: string) => a + b.toUpperCase());
 }
@@ -122,7 +122,7 @@ const exceptionVaut = (e: ExceptionMarchand, t: { montant: number; account_id: n
 export type Compteurs = { marchand: number; compte: number; import: number; annuaire: number; mot: number; aucune: number };
 
 /**
- * Recalcule le marchand de chaque opération et la catégorie de celles qui n'ont pas été classées à la
+ * Recalcule le tiers de chaque opération et la catégorie de celles qui n'ont pas été classées à la
  * main (idempotent). Les opérations découpées gardent leurs parts ; leur catégorie propre est recalculée
  * mais ne sert plus aux statistiques.
  */
@@ -146,7 +146,7 @@ export function categorize(db: DB): Compteurs {
     const alias = db.prepare('INSERT OR IGNORE INTO main.marchand_alias (cle, marchand_id) VALUES (?, ?)');
     for (const t of txs) {
       const { marchand: m, parEnseigne } = carnet.resoudre(t.libelle_brut);
-      // Une variante du libellé reconnue par l'enseigne rejoint les libellés du marchand.
+      // Une variante du libellé reconnue par l'enseigne rejoint les libellés du tiers.
       if (m && parEnseigne) alias.run(cleMarchand(t.libelle_brut), m.id);
       const mid = m?.id ?? null;
       if (t.category_source === 'manual') {
@@ -182,8 +182,8 @@ export interface MarchandListe extends Marchand {
 }
 
 /**
- * Le carnet vu par le membre connecté : les marchands dont il voit au moins une opération en détail, et
- * ceux qui n'en ont encore aucune. Un marchand qui n'existe que sur le compte privé d'un autre membre
+ * Le carnet vu par le membre connecté : les tiers dont il voit au moins une opération en détail, et
+ * ceux qui n'en ont encore aucune. Un tiers qui n'existe que sur le compte privé d'un autre membre
  * ne lui est pas montré (son nom viendrait d'un libellé qu'il ne doit pas lire).
  */
 export function listMarchands(db: DB): MarchandListe[] {
@@ -201,7 +201,7 @@ export function listMarchands(db: DB): MarchandListe[] {
     .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
 }
 
-/** Le membre connecté voit-il ce marchand dans son carnet ? */
+/** Le membre connecté voit-il ce tiers dans son carnet ? */
 export function marchandVisible(db: DB, id: number): boolean {
   const r = db.prepare('SELECT COUNT(*) AS toutes, COALESCE(SUM(acces(account_id) = 2), 0) AS n FROM "transaction" WHERE marchand_id = ?').get(id) as { toutes: number; n: number };
   return !!db.prepare('SELECT 1 FROM marchand WHERE id = ?').get(id) && (!r.toutes || r.n > 0);
@@ -240,19 +240,19 @@ export interface MarchandInput {
 }
 
 /**
- * Crée un marchand. Ses libellés (alias) sont des clés ou des libellés bruts ; une clé déjà rattachée à
- * un autre marchand est refusée.
+ * Crée un tiers. Ses libellés (alias) sont des clés ou des libellés bruts ; une clé déjà rattachée à
+ * un autre tiers est refusée.
  */
 export function createMarchand(db: DB, input: MarchandInput): number {
   const alias = [...new Set((input.alias ?? []).map((a) => cleMarchand(String(a))).filter(Boolean))];
   const nom = input.nom?.trim() || (alias[0] ? nomDepuisCle(alias[0]) : '');
-  if (!nom) throw new MarchandError('Nom du marchand obligatoire.');
-  if (!alias.length && !input.enseigne) throw new MarchandError('Un marchand se reconnaît à au moins un libellé.');
+  if (!nom) throw new MarchandError('Nom du tiers obligatoire.');
+  if (!alias.length && !input.enseigne) throw new MarchandError('Un tiers se reconnaît à au moins un libellé.');
   if (input.categorie_id != null && !categorieExiste(db, input.categorie_id)) throw new MarchandError('Catégorie introuvable.');
   if (input.categorie_id == null && !input.a_chaque_fois && !input.exceptions?.length) throw new MarchandError('Choisissez une catégorie, ou « demander à chaque fois ».');
   return db.transaction(() => {
     const pris = alias.find((a) => db.prepare('SELECT 1 FROM marchand_alias WHERE cle = ?').get(a));
-    if (pris) throw new MarchandError(`Le libellé « ${pris} » appartient déjà à un marchand du carnet.`);
+    if (pris) throw new MarchandError(`Le libellé « ${pris} » appartient déjà à un tiers du carnet.`);
     if (input.enseigne && db.prepare('SELECT 1 FROM marchand WHERE enseigne = ?').get(input.enseigne)) throw new MarchandError(`L’enseigne « ${input.enseigne} » est déjà dans le carnet.`);
     const id = Number(
       db
@@ -266,10 +266,10 @@ export function createMarchand(db: DB, input: MarchandInput): number {
   })();
 }
 
-/** Modifie un marchand ; `alias` et `exceptions`, s'ils sont donnés, remplacent les listes existantes. */
+/** Modifie un tiers ; `alias` et `exceptions`, s'ils sont donnés, remplacent les listes existantes. */
 export function updateMarchand(db: DB, id: number, input: MarchandInput): void {
   const cur = getMarchand(db, id);
-  if (!cur) throw new MarchandError('Marchand inconnu.');
+  if (!cur) throw new MarchandError('Tiers inconnu.');
   if (input.categorie_id != null && !categorieExiste(db, input.categorie_id)) throw new MarchandError('Catégorie introuvable.');
   db.transaction(() => {
     db.prepare('UPDATE main.marchand SET nom = ?, categorie_id = ?, a_chaque_fois = ? WHERE id = ?').run(
@@ -280,9 +280,9 @@ export function updateMarchand(db: DB, id: number, input: MarchandInput): void {
     );
     if (input.alias) {
       const alias = [...new Set(input.alias.map((a) => cleMarchand(String(a))).filter(Boolean))];
-      if (!alias.length && !cur.enseigne) throw new MarchandError('Un marchand se reconnaît à au moins un libellé.');
+      if (!alias.length && !cur.enseigne) throw new MarchandError('Un tiers se reconnaît à au moins un libellé.');
       const pris = alias.find((a) => db.prepare('SELECT 1 FROM marchand_alias WHERE cle = ? AND marchand_id <> ?').get(a, id));
-      if (pris) throw new MarchandError(`Le libellé « ${pris} » appartient déjà à un autre marchand.`);
+      if (pris) throw new MarchandError(`Le libellé « ${pris} » appartient déjà à un autre tiers.`);
       db.prepare('DELETE FROM main.marchand_alias WHERE marchand_id = ?').run(id);
       const ins = db.prepare('INSERT INTO main.marchand_alias (cle, marchand_id) VALUES (?, ?)');
       for (const a of alias) ins.run(a, id);
@@ -291,16 +291,16 @@ export function updateMarchand(db: DB, id: number, input: MarchandInput): void {
   })();
 }
 
-/** Retire un marchand du carnet : ses opérations reviennent aux propositions (ou restent classées à la main). */
+/** Retire un tiers du carnet : ses opérations reviennent aux propositions (ou restent classées à la main). */
 export function deleteMarchand(db: DB, id: number): void {
   db.prepare('DELETE FROM main.marchand WHERE id = ?').run(id);
 }
 
-/** Fusionne un marchand dans un autre : ses libellés rejoignent la cible, qui garde sa catégorie. */
+/** Fusionne un tiers dans un autre : ses libellés rejoignent la cible, qui garde sa catégorie. */
 export function fusionnerMarchands(db: DB, id: number, versId: number): void {
   const a = getMarchand(db, id);
   const b = getMarchand(db, versId);
-  if (!a || !b || id === versId) throw new MarchandError('Choisissez un autre marchand du carnet.');
+  if (!a || !b || id === versId) throw new MarchandError('Choisissez un autre tiers du carnet.');
   db.transaction(() => {
     db.prepare('UPDATE main.marchand_alias SET marchand_id = ? WHERE marchand_id = ?').run(versId, id);
     db.prepare('DELETE FROM main.marchand WHERE id = ?').run(id);
@@ -336,11 +336,11 @@ export function apprendre(db: DB, libelleBrut: string, categoryId: number): numb
 // ---------------------------------------------------------------------------
 
 /**
- * Convertit les anciennes règles de catégorisation en marchands du carnet, une fois : chaque libellé que
- * la règle classait devient un marchand avec sa catégorie ; les conditions particulières (sens, montant,
+ * Convertit les anciennes règles de catégorisation en tiers du carnet, une fois : chaque libellé que
+ * la règle classait devient un tiers avec sa catégorie ; les conditions particulières (sens, montant,
  * compte) deviennent une exception sur sa fiche. Les règles de base livrées avec l'application ne sont
  * pas reprises : l'annuaire les remplace et ne fait que proposer. Une règle sans libellé (compte seul)
- * laisse ses opérations classées à la main. Renvoie le nombre de marchands créés ; categorize() ensuite.
+ * laisse ses opérations classées à la main. Renvoie le nombre de tiers créés ; categorize() ensuite.
  */
 export function convertirRegles(db: DB): number {
   const regles = db.prepare("SELECT id, nom, origine, conditions, actions FROM rule WHERE actif = 1 ORDER BY priorite DESC, id").all() as {

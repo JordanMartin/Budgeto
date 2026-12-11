@@ -10,8 +10,8 @@ import { CategoryIcon } from '../icons';
 import { useLectureSeule } from '../lecture';
 
 /**
- * Revue des catégories : une ligne par marchand dont la catégorie n'est pas validée, les plus gros
- * montants d'abord. Valider classe toutes ses opérations, passées et à venir (le marchand entre au
+ * Revue des catégories : une ligne par tiers dont la catégorie n'est pas validée, les plus gros
+ * montants d'abord. Valider classe toutes ses opérations, passées et à venir (le tiers entre au
  * carnet). Au clavier : ↑ ↓ pour se déplacer, Entrée pour accepter la proposition, quelques lettres
  * pour chercher une autre catégorie, Ctrl+Z (ou Cmd+Z) pour annuler la dernière validation.
  */
@@ -76,10 +76,10 @@ function chercher(meta: Meta | null, q: string, groupe: GroupeRevue): Choix[] {
     const p = c.parent_id ? cats.find((x) => x.id === c.parent_id) : undefined;
     return { value: String(c.id), nom: c.nom, parent: p?.nom ?? null, couleur: c.couleur ?? p?.couleur ?? null };
   };
-  const chaqueFois: Choix = { value: A_CHAQUE_FOIS, nom: 'Demander à chaque fois', parent: 'Marchand généraliste', couleur: null };
+  const chaqueFois: Choix = { value: A_CHAQUE_FOIS, nom: 'Demander à chaque fois', parent: 'Tiers généraliste', couleur: null };
   const k = fold(q);
   if (!k) {
-    // Sans saisie : la proposition, les catégories habituelles du marchand, puis les grandes catégories.
+    // Sans saisie : la proposition, les catégories habituelles du tiers, puis les grandes catégories.
     const ids = [...(groupe.proposition ? [groupe.proposition.category_id] : []), ...groupe.raccourcis, ...cats.filter((c) => c.parent_id === null).map((c) => c.id)];
     const out = [...new Set(ids)].map(choix).filter((x): x is Choix => !!x).slice(0, 7);
     return groupe.type === 'marchand' ? [...out, chaqueFois] : out;
@@ -106,7 +106,7 @@ export function RevueSummary({ revue }: { revue: Revue | null }) {
   const top = revue.groupes.slice(0, 4).map((g) => g.nom);
   return (
     <p className="fold-line">
-      <strong>{revue.groupes.length}</strong> marchand{revue.groupes.length > 1 ? 's' : ''} à revoir pour {p.restantes} opération{p.restantes > 1 ? 's' : ''} ({formatCents(p.montantRestant)}), dont {p.proposees} avec une proposition
+      <strong>{revue.groupes.length}</strong> tiers à revoir pour {p.restantes} opération{p.restantes > 1 ? 's' : ''} ({formatCents(p.montantRestant)}), dont {p.proposees} avec une proposition
       {top.length ? ` : ${top.join(', ')}${revue.groupes.length > top.length ? '…' : ''}` : ''}
     </p>
   );
@@ -154,8 +154,8 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
   const p = revue.data?.progression;
   const f = revue.data?.filtre;
   const filtres = !!(qDiffere.trim() || periode || origine);
-  // « Tout accepter » : les marchands du filtre qui ont une proposition. Les opérations d'un marchand
-  // « à chaque fois » et les marchands sans proposition restent à traiter un par un.
+  // « Tout accepter » : les tiers du filtre qui ont une proposition. Les opérations d'un tiers
+  // « à chaque fois » et les tiers sans proposition restent à traiter un par un.
   const acceptables = useMemo(() => tous.filter((g) => g.type === 'marchand' && g.proposition), [tous]);
   const courant: GroupeRevue | undefined = groupes[Math.min(sel, groupes.length - 1)];
   const choix = useMemo(() => (pick && courant ? chercher(meta, pick.q, courant) : []), [pick, courant, meta]);
@@ -225,7 +225,7 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
       const decisions = acceptables.map((g) => ({ id: g.id, categoryId: g.proposition!.category_id, nom: nomDe(g) }));
       const r = await api<{ annulation: { marchands: number[]; operations: number[] } }>('/api/revue', { body: { decisions } });
       const n = decisions.length;
-      const texte = `${n} marchand${n > 1 ? 's' : ''} validé${n > 1 ? 's' : ''} avec ${n > 1 ? 'leur' : 'sa'} catégorie proposée.`;
+      const texte = `${n} tiers validé${n > 1 ? 's' : ''} avec ${n > 1 ? 'leur' : 'sa'} catégorie proposée.`;
       setAnnulables((a) => [...a, { ...r.annulation, texte }]);
       setInfo(texte);
       setToutConfirme(false);
@@ -245,7 +245,7 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
     setError(null);
     try {
       const r = await api<{ classees: number }>(`/api/revue/reste?${params}`, { body: { categoryId: Number(categoryId) } });
-      setInfo(`${r.classees} opération${r.classees > 1 ? 's' : ''} sans catégorie ${texteCategorie(categoryId).replace('classé', r.classees > 1 ? 'classées' : 'classée')}, sans marchand au carnet.`);
+      setInfo(`${r.classees} opération${r.classees > 1 ? 's' : ''} sans catégorie ${texteCategorie(categoryId).replace('classé', r.classees > 1 ? 'classées' : 'classée')}, sans tiers au carnet.`);
       setReste(null);
       await revue.reload();
       onChanged();
@@ -298,20 +298,20 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
   const pctOps = p && p.total ? Math.round((100 * (p.total - p.restantes)) / p.total) : 100;
 
   return (
-    <div className="revue" ref={cadre} tabIndex={0} onKeyDown={onKey} aria-label="Revue des catégories par marchand">
+    <div className="revue" ref={cadre} tabIndex={0} onKeyDown={onKey} aria-label="Revue des catégories par tiers">
       {p ? (
         <div className="tri-progress" aria-label="Progression">
           <div className="tri-progress-bar">
             <span style={{ width: `${pctMontant}%` }} />
           </div>
           <span className="caption">
-            <strong>{pctMontant} %</strong> des montants et {pctOps} % des opérations ont une catégorie validée · {tous.length} marchand{tous.length > 1 ? 's' : ''} à revoir{filtres ? ' dans ce filtre' : ''}
+            <strong>{pctMontant} %</strong> des montants et {pctOps} % des opérations ont une catégorie validée · {tous.length} tiers à revoir{filtres ? ' dans ce filtre' : ''}
           </span>
         </div>
       ) : null}
 
       <div className="tri-filtres">
-        <input className="bd-input tri-q" type="search" placeholder="Chercher un marchand ou un libellé" aria-label="Chercher un marchand ou un libellé" value={q} onChange={(e) => (setQ(e.target.value), setSel(0))} />
+        <input className="bd-input tri-q" type="search" placeholder="Chercher un tiers ou un libellé" aria-label="Chercher un tiers ou un libellé" value={q} onChange={(e) => (setQ(e.target.value), setSel(0))} />
         <select className="bd-input" aria-label="Période" value={periode} onChange={(e) => (setPeriode(e.target.value), setSel(0))}>
           {PERIODES.map((x) => (
             <option key={x.value} value={x.value}>
@@ -345,7 +345,7 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
           toutConfirme ? (
             <span className="tri-reste-confirm">
               <span>
-                Valider la catégorie proposée de <strong>{acceptables.length} marchand{acceptables.length > 1 ? 's' : ''}</strong>
+                Valider la catégorie proposée de <strong>{acceptables.length} tiers</strong>
                 {filtres ? ' de ce filtre' : ''} ?
               </span>
               <Button size="sm" variant="primary" disabled={busy} onClick={toutAccepter}>
@@ -356,7 +356,7 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
               </Button>
             </span>
           ) : (
-            <Button size="sm" variant="secondary" icon="check" disabled={busy} title="Valide d'un coup la catégorie proposée de chaque marchand affiché (selon les filtres). Annulable juste après." onClick={() => (setToutConfirme(true), setReste(null))}>
+            <Button size="sm" variant="secondary" icon="check" disabled={busy} title="Valide d'un coup la catégorie proposée de chaque tiers affiché (selon les filtres). Annulable juste après." onClick={() => (setToutConfirme(true), setReste(null))}>
               Tout accepter ({acceptables.length})
             </Button>
           )
@@ -375,7 +375,7 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
               </Button>
             </span>
           ) : (
-            <span className="tri-affecter" title="Pour la longue traîne : chaque opération sans catégorie (selon les filtres) reçoit celle-ci, sans créer de marchand.">
+            <span className="tri-affecter" title="Pour la longue traîne : chaque opération sans catégorie (selon les filtres) reçoit celle-ci, sans créer de tiers.">
               <CategoryPicker meta={meta} aria-label="Classer tout le reste" emptyLabel={null} placeholder="Classer tout le reste en…" value="" onChange={setReste} />
             </span>
           )
@@ -396,7 +396,7 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
 
       {groupes.length && courant ? (
         <div className="revue-body">
-          <ul className="revue-rows" role="listbox" aria-label="Marchands à revoir">
+          <ul className="revue-rows" role="listbox" aria-label="Tiers à revoir">
             {groupes.map((g, i) => {
               const prop = g.proposition ? categoryLabel(meta, g.proposition.category_id) : null;
               const actif = g === courant;
@@ -481,10 +481,10 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
             ) : null}
           </ul>
 
-          <aside className="revue-side" aria-label="Détail du marchand">
+          <aside className="revue-side" aria-label="Détail du tiers">
             <div>
               <label className="revue-lab" htmlFor="revue-nom">
-                {courant.type === 'operation' ? 'Marchand (à chaque fois)' : 'Marchand'}
+                {courant.type === 'operation' ? 'Tiers (à chaque fois)' : 'Tiers'}
               </label>
               {courant.type === 'operation' ? (
                 <h3 className="revue-titre">{courant.nom}</h3>
@@ -526,7 +526,7 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
         </div>
       ) : revue.data ? (
         <div className="empty">
-          <p>{filtres ? 'Aucun marchand à revoir pour ce filtre.' : 'Tout est classé : chaque opération a une catégorie validée.'}</p>
+          <p>{filtres ? 'Aucun tiers à revoir pour ce filtre.' : 'Tout est classé : chaque opération a une catégorie validée.'}</p>
         </div>
       ) : null}
 
@@ -542,12 +542,12 @@ function RevueContenu({ meta, onChanged }: { meta: Meta | null; onChanged: () =>
 }
 
 function pourquoi(g: GroupeRevue): string {
-  if (g.type === 'operation') return g.raccourcis.length ? 'Ce marchand demande une catégorie à chaque opération. Ses catégories habituelles sont proposées en premier.' : 'Ce marchand demande une catégorie à chaque opération.';
+  if (g.type === 'operation') return g.raccourcis.length ? 'Ce tiers demande une catégorie à chaque opération. Ses catégories habituelles sont proposées en premier.' : 'Ce tiers demande une catégorie à chaque opération.';
   switch (g.proposition?.origine) {
     case 'annuaire':
       return 'Enseigne présente dans l’annuaire livré avec l’application. Valider l’ajoute à votre carnet.';
     case 'mot':
-      return 'Proposition tirée d’un mot du libellé. Valider classe ce marchand, pas tous ceux qui portent ce mot.';
+      return 'Proposition tirée d’un mot du libellé. Valider classe ce tiers, pas tous ceux qui portent ce mot.';
     case 'import':
       return 'Catégorie donnée par la banque, traduite par les correspondances d’import.';
     default:

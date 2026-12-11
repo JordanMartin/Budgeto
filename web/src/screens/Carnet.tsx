@@ -10,7 +10,7 @@ import { Modal } from '../Modal';
 import { useSave } from './Tables';
 
 /**
- * Carnet de marchands : ce que l'application a retenu. Chaque marchand a un nom, les libellés qui y
+ * Carnet des tiers : ce que l'application a retenu. Chaque marchand a un nom, les libellés qui y
  * mènent, sa catégorie et d'éventuelles exceptions (selon le sens, le compte ou le montant). Il remplace
  * les règles de catégorisation : on y lit et on y change ce qui classe les opérations.
  */
@@ -40,13 +40,13 @@ const ORIGINES: Record<string, string> = { revue: 'Appris dans la revue', correc
 const PAGE = 80;
 
 export function CarnetSummary({ marchands }: { marchands: Marchand[] }) {
-  if (!marchands.length) return <p className="fold-line">Le carnet est vide : validez des marchands dans la revue ci-dessus pour le remplir.</p>;
+  if (!marchands.length) return <p className="fold-line">Le carnet est vide : validez des tiers dans la revue ci-dessus pour le remplir.</p>;
   const ops = marchands.reduce((s, m) => s + m.operations, 0);
   const chaque = marchands.filter((m) => m.a_chaque_fois).length;
   const top = [...marchands].sort((a, b) => b.operations - a.operations).slice(0, 5).map((m) => m.nom);
   return (
     <p className="fold-line">
-      <strong>{marchands.length}</strong> marchand{marchands.length > 1 ? 's' : ''} classe{marchands.length > 1 ? 'nt' : ''} {ops} opération{ops > 1 ? 's' : ''}
+      <strong>{marchands.length}</strong> tiers classe{marchands.length > 1 ? 'nt' : ''} {ops} opération{ops > 1 ? 's' : ''}
       {chaque ? `, dont ${chaque} demandé${chaque > 1 ? 's' : ''} à chaque fois` : ''} : {top.join(', ')}
       {marchands.length > top.length ? '…' : ''}
     </p>
@@ -80,9 +80,9 @@ export function CarnetPanel({ meta, marchands, onChanged }: { meta: Meta | null;
   return (
     <>
       <div className="rules-bar">
-        <input className="bd-input" type="search" placeholder="Chercher un marchand, un libellé, une catégorie" aria-label="Chercher dans le carnet" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="bd-input" type="search" placeholder="Chercher un tiers, un libellé, une catégorie" aria-label="Chercher dans le carnet" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="bd-input" aria-label="Filtrer le carnet" value={filtre} onChange={(e) => setFiltre(e.target.value as typeof filtre)}>
-          <option value="">Tous les marchands ({marchands.length})</option>
+          <option value="">Tous les tiers ({marchands.length})</option>
           <option value="chaque">Demandés à chaque fois ({marchands.filter((m) => m.a_chaque_fois).length})</option>
           <option value="exceptions">Avec exception ({marchands.filter((m) => m.exceptions.length).length})</option>
           <option value="sans">Sans catégorie ({marchands.filter((m) => m.categorie_id == null && !m.a_chaque_fois).length})</option>
@@ -92,7 +92,7 @@ export function CarnetPanel({ meta, marchands, onChanged }: { meta: Meta | null;
           Consulter l’annuaire
         </Button>
         <Button data-ecriture size="sm" icon="plus" onClick={() => setEdition('nouveau')}>
-          Ajouter un marchand
+          Ajouter un tiers
         </Button>
       </div>
       {marchands.length ? (
@@ -100,7 +100,7 @@ export function CarnetPanel({ meta, marchands, onChanged }: { meta: Meta | null;
           <table className="bd-table simple-table carnet-table">
             <thead>
               <tr>
-                <th>Marchand</th>
+                <th>Tiers</th>
                 <th>Reconnu dans</th>
                 <th>Catégorie</th>
                 <th className="bd-num">Opérations</th>
@@ -163,11 +163,11 @@ export function CarnetPanel({ meta, marchands, onChanged }: { meta: Meta | null;
               </Button>
             </p>
           ) : null}
-          {!visibles.length ? <p className="caption rules-info">Aucun marchand pour ce filtre.</p> : null}
+          {!visibles.length ? <p className="caption rules-info">Aucun tiers pour ce filtre.</p> : null}
         </div>
       ) : (
         <div className="empty">
-          <p>Le carnet est vide. Validez des marchands dans la revue, ou corrigez la catégorie d’une opération en choisissant « toujours ».</p>
+          <p>Le carnet est vide. Validez des tiers dans la revue, ou corrigez la catégorie d’une opération en choisissant « toujours ».</p>
         </div>
       )}
       {edition ? <MarchandDialog marchand={edition === 'nouveau' ? null : edition} tous={marchands} meta={meta} onClose={() => setEdition(null)} onSaved={() => (setEdition(null), onChanged())} /> : null}
@@ -224,7 +224,7 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
   const pret = nom.trim() && (alias.length || nouvelAlias.trim() || marchand?.enseigne) && (chaqueFois || categorie || exceptions.length) && exceptions.every((e) => e.categorie);
 
   return (
-    <Modal title={marchand ? `Modifier ${marchand.nom}` : 'Ajouter un marchand'} subtitle={marchand ? `${ORIGINES[marchand.origine] ?? ''}${marchand.operations ? ` · ${marchand.operations} opération${marchand.operations > 1 ? 's' : ''}` : ''}` : 'Ses opérations, passées et à venir, prendront sa catégorie.'} large onClose={onClose}>
+    <Modal title={marchand ? `Modifier ${marchand.nom}` : 'Ajouter un tiers'} subtitle={marchand ? `${ORIGINES[marchand.origine] ?? ''}${marchand.operations ? ` · ${marchand.operations} opération${marchand.operations > 1 ? 's' : ''}` : ''}` : 'Ses opérations, passées et à venir, prendront sa catégorie.'} large onClose={onClose}>
       <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
         <Field label="Nom" value={nom} onChange={(e) => setNom(e.target.value)} />
         <div className="bd-field">
@@ -258,7 +258,7 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
         <label className="row carnet-chaque">
           <input type="checkbox" checked={chaqueFois} onChange={(e) => setChaqueFois(e.target.checked)} />
           <span>
-            Demander la catégorie à chaque opération <span className="muted">(marchand généraliste : chaque opération passe par la revue)</span>
+            Demander la catégorie à chaque opération <span className="muted">(tiers généraliste : chaque opération passe par la revue)</span>
           </span>
         </label>
         {chaqueFois ? null : <CategoryField label="Catégorie" meta={meta} value={categorie} onChange={setCategorie} emptyLabel="Aucune (exceptions seulement)" />}
@@ -295,7 +295,7 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
           </button>
         </fieldset>
 
-        {error ? <Alert tone="danger" title="Marchand non enregistré">{error}</Alert> : null}
+        {error ? <Alert tone="danger" title="Tiers non enregistré">{error}</Alert> : null}
         <div className="row row-end carnet-pied">
           {marchand ? (
             <>
@@ -304,7 +304,7 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
               </Button>
               {tous.length > 1 ? (
                 <span className="carnet-fusion">
-                  <select className="bd-input" aria-label="Fusionner dans un autre marchand" value={fusion} onChange={(e) => setFusion(e.target.value)}>
+                  <select className="bd-input" aria-label="Fusionner dans un autre tiers" value={fusion} onChange={(e) => setFusion(e.target.value)}>
                     <option value="">Fusionner dans…</option>
                     {tous.filter((m) => m.id !== marchand.id).map((m) => (
                       <option key={m.id} value={m.id}>
@@ -325,7 +325,7 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
             Annuler
           </Button>
           <Button variant="primary" type="submit" disabled={!pret}>
-            {marchand ? 'Enregistrer le marchand' : 'Ajouter le marchand'}
+            {marchand ? 'Enregistrer le tiers' : 'Ajouter le tiers'}
           </Button>
         </div>
       </form>

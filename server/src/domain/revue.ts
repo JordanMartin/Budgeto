@@ -5,8 +5,8 @@ import { normalizeLabel } from './rules.js';
 
 /**
  * Revue des catégories : les opérations dont la catégorie n'est pas validée (proposée ou absente),
- * regroupées par marchand et triées par enjeu. Valider un groupe crée le marchand au carnet : toutes ses
- * opérations, passées et à venir, sont classées. Les opérations d'un marchand « à chaque fois »
+ * regroupées par tiers et triées par enjeu. Valider un groupe crée le tiers au carnet : toutes ses
+ * opérations, passées et à venir, sont classées. Les opérations d'un tiers « à chaque fois »
  * arrivent une par une.
  */
 
@@ -22,12 +22,12 @@ export interface FiltresRevue {
 }
 
 export interface GroupeRevue {
-  /** Identifiant stable du groupe : « e:Enseigne », « c:CLE », « m:12 » (marchand du carnet sans catégorie) ou « o:123 » (une opération). */
+  /** Identifiant stable du groupe : « e:Enseigne », « c:CLE », « m:12 » (tiers du carnet sans catégorie) ou « o:123 » (une opération). */
   id: string;
   type: 'marchand' | 'operation';
   nom: string;
   enseigne: string | null;
-  /** Libellés nettoyés regroupés sous ce marchand. */
+  /** Libellés nettoyés regroupés sous ce tiers. */
   cles: string[];
   nb: number;
   total: number;
@@ -126,7 +126,7 @@ export function groupesARevoir(db: DB, f: FiltresRevue = {}) {
   };
 }
 
-/** Catégories déjà données à la main aux opérations d'un marchand, les plus fréquentes d'abord (au plus 4). */
+/** Catégories déjà données à la main aux opérations d'un tiers, les plus fréquentes d'abord (au plus 4). */
 function raccourcis(db: DB, marchandId: number): number[] {
   return db
     .prepare(`SELECT category_id FROM "transaction" WHERE marchand_id = ? AND category_source = 'manual' AND category_id IS NOT NULL GROUP BY category_id ORDER BY COUNT(*) DESC, MAX(date_budget) DESC LIMIT 4`)
@@ -144,7 +144,7 @@ export interface DecisionRevue {
   /** Identifiant du groupe (GroupeRevue.id). */
   id: string;
   categoryId?: number | null;
-  /** Marchand généraliste : demander la catégorie à chaque opération. */
+  /** Tiers généraliste : demander la catégorie à chaque opération. */
   aChaqueFois?: boolean;
   nom?: string;
 }
@@ -155,14 +155,14 @@ export interface DecisionRevue {
  * quoi annuler ; categorize() est à appeler ensuite.
  */
 export function validerRevue(db: DB, decisions: DecisionRevue[]): { marchands: number[]; operations: number[] } {
-  if (!decisions?.length) throw new MarchandError('Choisissez au moins un marchand.');
+  if (!decisions?.length) throw new MarchandError('Choisissez au moins un tiers.');
   const groupes = new Map(groupesARevoir(db).groupes.map((g) => [g.id, g]));
   const out = { marchands: [] as number[], operations: [] as number[] };
   const manuel = db.prepare(`UPDATE main."transaction" SET category_id = ?, category_source = 'manual' WHERE id = ?`);
   db.transaction(() => {
     for (const d of decisions) {
       const g = groupes.get(String(d.id));
-      if (!g) throw new MarchandError('Ce marchand n’est plus à revoir : rechargez la revue.');
+      if (!g) throw new MarchandError('Ce tiers n’est plus à revoir : rechargez la revue.');
       const cat = d.categoryId == null ? null : Number(d.categoryId);
       if (g.type === 'operation') {
         if (cat == null || !db.prepare('SELECT 1 FROM category WHERE id = ?').get(cat)) throw new MarchandError('Catégorie introuvable.');
@@ -181,7 +181,7 @@ export function validerRevue(db: DB, decisions: DecisionRevue[]): { marchands: n
   return out;
 }
 
-/** Annule une validation : les marchands quittent le carnet, les opérations reviennent au calcul automatique. */
+/** Annule une validation : les tiers quittent le carnet, les opérations reviennent au calcul automatique. */
 export function annulerRevue(db: DB, annulation: { marchands?: number[]; operations?: number[] }): void {
   const auto = db.prepare(`UPDATE main."transaction" SET category_source = NULL WHERE id = ? AND category_source = 'manual' AND acces(account_id) = 2`);
   db.transaction(() => {
@@ -192,7 +192,7 @@ export function annulerRevue(db: DB, annulation: { marchands?: number[]; operati
 
 /**
  * « Classer tout le reste » : les opérations sans aucune catégorie qui passent les filtres reçoivent la
- * catégorie choisie, comme un choix fait à la main (la longue traîne ne mérite pas un marchand par ligne).
+ * catégorie choisie, comme un choix fait à la main (la longue traîne ne mérite pas un tiers par ligne).
  */
 export function classerReste(db: DB, f: FiltresRevue, categoryId: number): number {
   if (!categoryId || !db.prepare('SELECT 1 FROM category WHERE id = ?').get(categoryId)) throw new MarchandError('Catégorie introuvable.');

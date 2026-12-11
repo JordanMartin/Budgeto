@@ -17,7 +17,7 @@ export interface Account {
   titulaires: number[];
   /** Compte de passage : externe, sans solde, reconnu dans les libellés ; ce qu'on y verse est une dépense. */
   passage: number;
-  /** Compte de passage : catégorie donnée à ses opérations (après le carnet de marchands). */
+  /** Compte de passage : catégorie donnée à ses opérations (après le carnet des tiers). */
   categorie_id?: number | null;
   /** Ce que voient les membres du foyer qui n'en sont pas titulaires. */
   visibilite?: 'tout' | 'totaux' | 'prive';
@@ -209,7 +209,7 @@ export function AccountDialog({
                 value={a.categorie_id != null ? String(a.categorie_id) : ''}
                 onChange={(v) => set('categorie_id', v ? Number(v) : null)}
               />
-              <span className="bd-field-hint">Donnée à ses virements quand le carnet de marchands ne les classe pas, par exemple « Prêt immobilier ».</span>
+              <span className="bd-field-hint">Donnée à ses virements quand le carnet des tiers ne les classe pas, par exemple « Prêt immobilier ».</span>
             </div>
           ) : null}
         </div>
@@ -312,7 +312,7 @@ function SuppressionCompte({ id, nom, onCancel, onClose, onDeleted }: { id: numb
         i.releves ? nb(i.releves, 'relevé de solde', 'relevés de solde') : null,
         i.positions ? nb(i.positions, 'position de placement', 'positions de placement') : null,
         i.cartes ? nb(i.cartes, 'carte', 'cartes') : null,
-        i.exceptionsMarchands ? nb(i.exceptionsMarchands, 'exception de marchand du carnet qui ne vaut que pour ce compte', 'exceptions de marchands du carnet qui ne valent que pour ce compte') : null,
+        i.exceptionsMarchands ? nb(i.exceptionsMarchands, 'exception de tiers du carnet qui ne vaut que pour ce compte', 'exceptions de tiers du carnet qui ne valent que pour ce compte') : null,
         i.imports ? nb(i.imports, 'import qui ne contient que ce compte (historique des imports)', 'imports qui ne contiennent que ce compte (historique des imports)') : null,
       ].filter(Boolean)
     : [];

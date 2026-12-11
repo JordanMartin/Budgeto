@@ -473,7 +473,7 @@ function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbP
     <a className="bd-panel config-card" href="#/categories">
       <span className="config-card-head">
         <span className="bd-panel-ico" aria-hidden="true"><Icon name="tags" /></span>
-        <span className="config-card-title">Catégories et marchands</span>
+        <span className="config-card-title">Catégories et tiers</span>
         <ChevronRight size={18} className="config-card-chev" aria-hidden="true" />
       </span>
       {overview.data ? (
@@ -485,7 +485,7 @@ function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbP
             {parts.map((p) => (n(p.k) ? <span key={p.k} className={`is-${p.k}`} style={{ width: `${pct(n(p.k))}%` }} title={`${n(p.k)} ${p.label}`} /> : null))}
           </span>
           <span className="config-card-facts">
-            {plural(nbParents, 'catégorie')} · {plural(nbCategories - nbParents, 'sous-catégorie')} · {plural(overview.data.marchands, 'marchand')} au carnet
+            {plural(nbParents, 'catégorie')} · {plural(nbCategories - nbParents, 'sous-catégorie')} · {plural(overview.data.marchands, 'tiers', 'tiers')} au carnet
           </span>
           {overview.data.aValider.operations ? (
             <span className="config-card-todo">

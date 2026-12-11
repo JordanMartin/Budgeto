@@ -478,8 +478,8 @@ export function listeDemarrage(
       id: 'categories', groupe: 'justes', fait: reste === 0,
       titre: reste ? 'Valider les catégories proposées' : 'Catégories validées',
       detail: reste
-        ? `${marchands ? `${s(marchands, 'marchand')} à revoir` : `${s(reste, 'opération')} à revoir`}${pct ? `, ${pct} % des montants` : ''}. Une touche par marchand.`
-        : 'Les prochaines opérations des mêmes marchands seront rangées toutes seules.',
+        ? `${marchands ? `${s(marchands, 'tiers', 'tiers')} à revoir` : `${s(reste, 'opération')} à revoir`}${pct ? `, ${pct} % des montants` : ''}. Une touche par tiers.`
+        : 'Les prochaines opérations des mêmes tiers seront rangées toutes seules.',
       action: reste ? { label: 'Commencer la revue', href: '#/categories?voir=revue' } : undefined,
     });
   }
