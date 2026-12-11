@@ -116,6 +116,7 @@ function restant(utc: string) {
   const ms = Date.parse(utc.replace(' ', 'T') + 'Z') - Date.now();
   if (ms <= 0) return 'expirée';
   const h = Math.floor(ms / 3600000);
+  if (h >= 48) return `${Math.round(h / 24)} j`;
   return h >= 1 ? `${h} h` : `${Math.max(1, Math.round(ms / 60000))} min`;
 }
 
@@ -199,7 +200,7 @@ function CetEspace({ moi, organisation, onChange }: { moi: Moi | null; organisat
                 <Icon name="download" /> Exporter
               </a>
             ) : null}
-            <Button size="sm" variant="quiet" icon="logout" onClick={() => setQuitter(true)}>Quitter</Button>
+            <Button size="sm" variant="quiet" icon="logout" onClick={() => setQuitter(true)}>Quitter l’espace</Button>
             {gestion ? <Button size="sm" icon="plus" onClick={() => setEditing({})}>Ajouter une personne</Button> : null}
           </>
         }
