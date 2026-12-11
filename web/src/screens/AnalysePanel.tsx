@@ -393,7 +393,7 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
         </section>
       ) : null}
       <section className="an-psection">
-        <h3 className="an-psection-title">{ctx.sens === 'depenses' ? 'Par commerçant' : 'Par origine'} <span className="caption">opérations au même libellé regroupées</span></h3>
+        <h3 className="an-psection-title">Par tiers <span className="caption">opérations au même libellé regroupées</span></h3>
         <GroupesBlock ctx={ctx} params={txParams(ctx, id, firstDay(ctx.from), endDay(ctx.to))} onOpen={onOpen} showCategory={hasChildren} />
       </section>
       <section className="an-psection">

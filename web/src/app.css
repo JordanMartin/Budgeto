@@ -1353,3 +1353,32 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .aqui-compte-exclu { background: var(--surface-sunken); }
 .aqui-compte-exclu .aqui-nom b { color: var(--ink-muted); text-decoration: line-through; }
 .aqui-exclu { color: var(--danger); }
+
+/* Configuration en onglets par portée (Cet espace, Ma connexion, Budget et catégories, Instance). */
+.config-onglets { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.config-onglet { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--ink-muted); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.config-onglet svg { width: 16px; height: 16px; }
+.config-onglet:hover { color: var(--ink); }
+.config-onglet[aria-selected="true"] { color: var(--brand); border-bottom-color: var(--brand); }
+.config-onglet:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius-sm, 6px); }
+/* Personnes et accès : une ligne par personne. */
+.acces-liste { display: flex; flex-direction: column; }
+.acces-ligne { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.acces-entete { padding: 0 0 6px; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
+.acces-entete span:last-child { text-align: right; padding-right: 34px; }
+.acces-qui { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acces-role { display: flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.acces-menu-vide { display: inline-block; width: 28px; flex: none; }
+.acces-orga { padding-top: 4px; }
+.acces-rattachement { font-size: 13px; color: var(--ink-muted); }
+.acces-rattachement summary { cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.acces-rattachement summary svg { width: 16px; height: 16px; }
+.acces-rattachement[open] summary { margin-bottom: 8px; color: var(--ink); }
+.acces-rattachement ol { margin: 0 0 8px; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.inscription-mode { padding: 8px 12px; border-radius: var(--radius-md); background: var(--surface-sunken); }
+@media (max-width: 720px) {
+  .acces-ligne { grid-template-columns: 1fr auto; row-gap: 2px; }
+  .acces-cnx { grid-column: 1; grid-row: 2; }
+  .acces-role { grid-column: 2; grid-row: 1 / span 2; }
+  .acces-entete { display: none; }
+}

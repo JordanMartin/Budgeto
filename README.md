@@ -12,7 +12,7 @@ Application de budget pour un foyer : import des relevés bancaires, transaction
 
 **Frontière du foyer.** Un virement entre deux comptes du périmètre regardé est neutre ; ce qui en sort ou y entre (compte privé d'un autre membre, compte externe) est une dépense ou un revenu. Deux sortes de comptes externes : placement (PEA, assurance-vie… : solde saisi à la main, compte dans le patrimoine) et compte de passage (un compte qui sert à payer, comme un prêt : ce qu'on y verse est une dépense, avec une catégorie par défaut). Les placements peuvent être suivis par positions (quantités et cours saisis).
 
-**Catégories.** Deux niveaux, avec icône et couleur. La catégorie d'une opération vient de son marchand : le libellé, débarrassé de la date, des numéros et du moyen de paiement, mène à un marchand du carnet, qui porte une catégorie et d'éventuelles exceptions (selon le sens, le compte ou le montant). Classer un marchand range toutes ses opérations, passées et à venir ; corriger une opération propose de l'apprendre « toujours ». Ce que l'application devine sans l'avoir appris reste une proposition, affichée en pointillé avec son origine : catégorie de la banque (correspondances d'import), annuaire d'enseignes livré avec l'application, mot du libellé. Les propositions comptent dans le budget et l'analyse, et se valident dans la revue : une ligne par marchand, les plus gros montants d'abord, au clavier (Entrée accepte, quelques lettres cherchent une autre catégorie, Ctrl+Z ou Cmd+Z annule ; « Tout accepter » valide d'un coup les propositions affichées). Un marchand généraliste peut être marqué « à chaque fois » : chacune de ses opérations passe par la revue. Une catégorie se supprime (ses opérations reviennent aux propositions, les marchands et enveloppes qui la citent sont supprimés) ou se fusionne dans une autre (opérations, marchands, enveloppes, charges fixes et sous-catégories passent sur la cible). Une opération peut être découpée en plusieurs catégories.
+**Catégories.** Deux niveaux, avec icône et couleur. La catégorie d'une opération vient de son marchand : le libellé, débarrassé de la date, des numéros et du moyen de paiement, mène à un tiers du carnet, qui porte une catégorie et d'éventuelles exceptions (selon le sens, le compte ou le montant). Classer un tiers range toutes ses opérations, passées et à venir ; corriger une opération propose de l'apprendre « toujours ». Ce que l'application devine sans l'avoir appris reste une proposition, affichée en pointillé avec son origine : catégorie de la banque (correspondances d'import), annuaire d'enseignes livré avec l'application, mot du libellé. Les propositions comptent dans le budget et l'analyse, et se valident dans la revue : une ligne par tiers, les plus gros montants d'abord, au clavier (Entrée accepte, quelques lettres cherchent une autre catégorie, Ctrl+Z ou Cmd+Z annule ; « Tout accepter » valide d'un coup les propositions affichées). Un tiers généraliste peut être marqué « à chaque fois » : chacune de ses opérations passe par la revue. Une catégorie se supprime (ses opérations reviennent aux propositions, les tiers et enveloppes qui la citent sont supprimés) ou se fusionne dans une autre (opérations, marchands, enveloppes, charges fixes et sous-catégories passent sur la cible). Une opération peut être découpée en plusieurs catégories.
 
 **Analyse.** Dépenses et revenus par mois et par catégorie, par personne, épargne, flux du foyer, avec un panneau de détail par mois ou par poste.
 
@@ -26,7 +26,7 @@ Application de budget pour un foyer : import des relevés bancaires, transaction
 2. Configuration → Foyer : ajouter chaque personne ; Configuration → Membres : inviter les autres.
 3. Importer les relevés (ou connecter sa banque, Qonto) : chaque compte inconnu demande ses titulaires et sa visibilité, chaque carte son porteur.
 4. Comptes : déclarer les comptes externes (placements, comptes de passage).
-5. Catégories : associer les catégories de banque « à associer », ajuster les catégories par défaut, puis valider les marchands dans la revue (les plus gros montants d'abord).
+5. Catégories : associer les catégories de banque « à associer », ajuster les catégories par défaut, puis valider les tiers dans la revue (les plus gros montants d'abord).
 6. Budget : valider les charges et revenus fixes détectés, poser les enveloppes, les projets et l'objectif d'épargne.
 
 ## Démarrer en local
@@ -49,7 +49,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
 
 | Commande | Rôle |
 | --- | --- |
-| `npm test` | Tests de l'API (import, rapprochements, authentification et membres, visibilité des comptes, carnet de marchands et catégories, statistiques, budget, charges fixes, projets) |
+| `npm test` | Tests de l'API (import, rapprochements, authentification et membres, visibilité des comptes, carnet des tiers et catégories, statistiques, budget, charges fixes, projets) |
 | `npm run typecheck` | Types de l'API et du front |
 | `npm run build` | Build du front (`web/dist`) et de l'API (`server/dist`) |
 
@@ -59,7 +59,7 @@ cd server && npx tsx scripts/demo-data.ts demo   # écrit demo/export-*.csv
   - `src/domain/csv.ts`, `src/domain/qonto.ts`, `src/domain/enablebanking.ts` : lecture des exports Boursorama, synchronisation Qonto et Enable Banking, vers des lignes d'import neutres (nature d'opération comprise). Seuls ces fichiers connaissent la banque.
   - `src/domain/importer.ts` : aperçu, import tracé et annulable, empreintes de dédoublonnage.
   - `src/domain/matching.ts`, `src/domain/reconcile.ts` : rapprochement des règlements carte, appariement des transferts, contrôle des soldes, recalcul idempotent des types d'opération.
-  - `src/domain/marchands.ts`, `src/domain/revue.ts`, `src/domain/annuaire.ts` : carnet de marchands et recalcul des catégories (`categorize`), revue par marchand, annuaire d'enseignes qui propose. `src/domain/rules.ts` : outils sur les libellés. `src/domain/categories.ts`, `src/domain/categorisation.ts` : création, suppression et fusion des catégories, vue d'ensemble.
+  - `src/domain/marchands.ts`, `src/domain/revue.ts`, `src/domain/annuaire.ts` : carnet des tiers et recalcul des catégories (`categorize`), revue par tiers, annuaire d'enseignes qui propose. `src/domain/rules.ts` : outils sur les libellés. `src/domain/categories.ts`, `src/domain/categorisation.ts` : création, suppression et fusion des catégories, vue d'ensemble.
   - `src/domain/categories-defaut.ts` : catégories installées dans une base neuve (clés stables) ; `src/domain/correspondances.ts` : correspondances des catégories d'import par source (associations livrées, dictionnaire de libellés, choix de l'utilisateur) ; `src/domain/mcc.ts` : codes commerçant.
   - `src/domain/personnes.ts` : personne de chaque opération (porteur de carte, titulaire du compte).
   - `src/domain/recurring.ts` : charges et revenus fixes (rattachement par motif, échéances, alertes, détection, répartition).

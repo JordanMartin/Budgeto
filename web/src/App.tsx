@@ -237,10 +237,9 @@ export function App() {
     // En consultation, la revue des catégories (à valider) appartient à qui gère l'espace.
     { id: 'configuration', label: 'Configuration', icon: 'settings', count: (!moi?.consultation && meta?.aValider) || undefined, subs: [
       ...(meta?.aValider && !moi?.consultation ? [{ label: `À valider (${meta.aValider.toLocaleString('fr-FR')})`, href: '#/categories?voir=revue' }] : []),
-      { label: 'Foyer', href: '#/configuration?voir=foyer' },
-      { label: 'Membres', href: '#/configuration?voir=membres' },
+      { label: 'Cet espace', href: '#/configuration?voir=espace' },
+      { label: 'Ma connexion', href: '#/configuration?voir=connexion' },
       { label: 'Catégories', href: '#/categories' },
-      { label: 'Sécurité', href: '#/configuration?voir=securite' },
       ...(moi?.admin ? [{ label: 'Instance', href: '#/configuration?voir=instance' }] : []),
     ] },
   ];
@@ -277,7 +276,7 @@ export function App() {
                   />
                 </div>
               ) : (
-                <a className="nav-vue-choisir caption" href="#/configuration?voir=membres">
+                <a className="nav-vue-choisir caption" href="#/configuration?voir=espace">
                   Qui êtes-vous dans le foyer ?
                 </a>
               )

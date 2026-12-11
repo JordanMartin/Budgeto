@@ -26,7 +26,7 @@ interface Category { id: number; parent_id: number | null; nom: string; couleur:
 const COLORS = Array.from({ length: 16 }, (_, i) => ({ value: `var(--chart-${i + 1})`, label: `Couleur ${i + 1}` }));
 
 /**
- * Écran Catégories : la revue des marchands à valider, le carnet de ce que l'application a retenu,
+ * Écran Catégories : la revue des tiers à valider, le carnet de ce que l'application a retenu,
  * les correspondances d'import et les catégories elles-mêmes, repliés par défaut.
  */
 export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
@@ -79,7 +79,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
         <div className="page-head-text">
           <a className="page-crumb" href="#/configuration">Configuration ›</a>
           <h1 className="page-title">Catégories</h1>
-          <p className="page-sub">Classer un marchand range toutes ses opérations, passées et à venir. Ce que l'application devine reste une proposition, à valider.</p>
+          <p className="page-sub">Classer un tiers range toutes ses opérations, passées et à venir. Ce que l'application devine reste une proposition, à valider.</p>
         </div>
       </header>
 
@@ -97,7 +97,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
         id="revue"
         icon="todo"
         title="Revue des catégories"
-        subtitle="Les marchands dont la catégorie n'est pas validée, les plus gros montants d'abord. Une touche par marchand."
+        subtitle="Les tiers dont la catégorie n'est pas validée, les plus gros montants d'abord. Une touche par tiers."
         detailLabel="Revoir"
         foldable={!!revue.data?.groupes.length}
         summary={<RevueSummary revue={revue.data} />}
@@ -108,9 +108,9 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
 
       <FoldPanel
         id="carnet"
-        title="Carnet de marchands"
+        title="Carnet des tiers"
         icon="list"
-        subtitle="Ce que l'application a retenu : pour chaque marchand, les libellés qui y mènent, sa catégorie et ses exceptions."
+        subtitle="Ce que l'application a retenu : pour chaque tiers, les libellés qui y mènent, sa catégorie et ses exceptions."
         detailLabel="Voir le carnet"
         foldable
         summary={<CarnetSummary marchands={carnet.data ?? []} />}
@@ -270,7 +270,7 @@ interface Usage { operations: number; parts: number; marchands: number; charges:
 const nb = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
 
 /**
- * Supprimer une catégorie, ou la fusionner dans une autre : ce qu'elle porte (opérations, marchands du carnet,
+ * Supprimer une catégorie, ou la fusionner dans une autre : ce qu'elle porte (opérations, tiers du carnet,
  * enveloppes, charges fixes) passe sur la cible ou repart en catégorie automatique.
  */
 function RetraitCategorie({ category, meta, gestion, onCancel, onClose, onDone }: {
@@ -287,7 +287,7 @@ function RetraitCategorie({ category, meta, gestion, onCancel, onClose, onDone }
     ? [
         u.operations ? nb(u.operations, 'opération', 'opérations') : null,
         u.parts ? nb(u.parts, 'part d’opération découpée', 'parts d’opérations découpées') : null,
-        u.marchands ? nb(u.marchands, 'marchand du carnet', 'marchands du carnet') : null,
+        u.marchands ? nb(u.marchands, 'tiers du carnet', 'tiers du carnet') : null,
         u.enveloppes ? nb(u.enveloppes, 'enveloppe', 'enveloppes') : null,
         u.charges ? nb(u.charges, 'charge ou revenu fixe', 'charges ou revenus fixes') : null,
         u.comptes ? nb(u.comptes, 'compte de passage', 'comptes de passage') : null,
@@ -308,13 +308,13 @@ function RetraitCategorie({ category, meta, gestion, onCancel, onClose, onDone }
         ) : null}
         <div className="vis-pick" role="radiogroup" aria-label="Que faire de cette catégorie">
           {[
-            { m: 'fusion' as const, label: 'La fusionner dans une autre', hint: 'Opérations, marchands du carnet, enveloppes et charges fixes passent sur la catégorie choisie. Deux enveloppes du même mois s’additionnent.' },
+            { m: 'fusion' as const, label: 'La fusionner dans une autre', hint: 'Opérations, tiers du carnet, enveloppes et charges fixes passent sur la catégorie choisie. Deux enveloppes du même mois s’additionnent.' },
             {
               m: 'suppression' as const,
               label: 'La supprimer',
               hint: u?.sousCategories
                 ? 'Impossible tant qu’elle a des sous-catégories : fusionnez-la, ou supprimez-les d’abord.'
-                : 'Ses opérations reviennent aux propositions (banque, annuaire) ou restent sans catégorie. Les marchands du carnet qui la posaient le quittent, ses enveloppes sont supprimées.',
+                : 'Ses opérations reviennent aux propositions (banque, annuaire) ou restent sans catégorie. Les tiers du carnet qui la posaient le quittent, ses enveloppes sont supprimées.',
             },
           ].map((o) => (
             <label key={o.m} className={'vis-opt' + (mode === o.m ? ' is-on' : '')}>

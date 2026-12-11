@@ -8,7 +8,7 @@ import { useLectureSeule } from '../lecture';
 
 const SOURCES: Record<string, string> = {
   manual: 'choisie à la main',
-  marchand: 'celle du marchand, dans le carnet',
+  marchand: 'celle du tiers, dans le carnet',
   compte: 'celle du compte de passage',
   import: 'proposée d’après la catégorie de la banque, à valider',
   annuaire: 'proposée par l’annuaire d’enseignes, à valider',
@@ -234,7 +234,7 @@ export function TransactionDrawer({
                   <label className="row">
                     <input type="radio" name="portee" checked={toujours} onChange={() => setToujours(true)} />
                     <span>
-                      Toujours pour <strong>{tx.marchand_propose ?? 'ce marchand'}</strong> : ses autres opérations et les suivantes
+                      Toujours pour <strong>{tx.marchand_propose ?? 'ce tiers'}</strong> : ses autres opérations et les suivantes
                     </span>
                   </label>
                   <label className="row">
@@ -254,7 +254,7 @@ export function TransactionDrawer({
                       onSaved();
                     }}
                   >
-                    Valider pour {tx.marchand_propose ?? 'ce marchand'}
+                    Valider pour {tx.marchand_propose ?? 'ce tiers'}
                   </Button>
                 </div>
               ) : null}

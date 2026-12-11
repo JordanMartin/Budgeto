@@ -613,7 +613,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     let needsCategorize = false;
     if ('category_id' in b) {
       if (b.category_id === 'auto') {
-        // Retour à la catégorie automatique (marchand du carnet, compte, ou proposition).
+        // Retour à la catégorie automatique (tiers du carnet, compte, ou proposition).
         v.category_source = null;
         needsCategorize = true;
       } else {
@@ -621,7 +621,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
         v.category_source = 'manual';
       }
     }
-    // « Oui, toujours » : le marchand de l'opération retient la catégorie, pour ses autres opérations et les suivantes.
+    // « Oui, toujours » : le tiers de l'opération retient la catégorie, pour ses autres opérations et les suivantes.
     if (b.apprendre && b.category_id && b.category_id !== 'auto') {
       const t = db.prepare('SELECT libelle_brut FROM "transaction" WHERE id = ?').get(id) as { libelle_brut: string };
       try {
@@ -630,7 +630,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
         if (e instanceof MarchandError) return reply.code(400).send({ error: e.message });
         throw e;
       }
-      // C'est le marchand qui porte désormais la catégorie de cette opération.
+      // C'est le tiers qui porte désormais la catégorie de cette opération.
       v.category_source = null;
       needsCategorize = true;
     }
@@ -715,7 +715,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     }
   });
 
-  // ---------------------------------------------------------------- Carnet de marchands
+  // ---------------------------------------------------------------- Carnet des tiers
   const marchandFail = (reply: any, e: unknown) => {
     if (e instanceof MarchandError) return reply.code(400).send({ error: e.message });
     throw e;
@@ -732,7 +732,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     }
   });
   app.patch<{ Params: { id: string }; Body: MarchandInput }>('/api/marchands/:id', async (req, reply) => {
-    if (!marchandVisible(db, Number(req.params.id))) return reply.code(404).send({ error: 'Marchand inconnu.' });
+    if (!marchandVisible(db, Number(req.params.id))) return reply.code(404).send({ error: 'Tiers inconnu.' });
     try {
       updateMarchand(db, Number(req.params.id), req.body ?? {});
       return categorize(db);
@@ -741,7 +741,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     }
   });
   app.post<{ Params: { id: string }; Body: { vers?: number } }>('/api/marchands/:id/fusion', async (req, reply) => {
-    if (!marchandVisible(db, Number(req.params.id)) || !marchandVisible(db, Number(req.body?.vers))) return reply.code(404).send({ error: 'Marchand inconnu.' });
+    if (!marchandVisible(db, Number(req.params.id)) || !marchandVisible(db, Number(req.body?.vers))) return reply.code(404).send({ error: 'Tiers inconnu.' });
     try {
       fusionnerMarchands(db, Number(req.params.id), Number(req.body?.vers));
       return categorize(db);
@@ -750,7 +750,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     }
   });
   app.delete<{ Params: { id: string } }>('/api/marchands/:id', async (req, reply) => {
-    if (!marchandVisible(db, Number(req.params.id))) return reply.code(404).send({ error: 'Marchand inconnu.' });
+    if (!marchandVisible(db, Number(req.params.id))) return reply.code(404).send({ error: 'Tiers inconnu.' });
     deleteMarchand(db, Number(req.params.id));
     return categorize(db);
   });
@@ -763,7 +763,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
   // ---------------------------------------------------------------- Catégorisation : vue d'ensemble
   app.get('/api/categorisation', async () => categorisationOverview(db));
 
-  // ---------------------------------------------------------------- Revue des catégories, par marchand
+  // ---------------------------------------------------------------- Revue des catégories, par tiers
   const filtresRevue = (q: Record<string, string | undefined>): FiltresRevue => ({
     q: q.q || undefined,
     from: /^\d{4}-\d{2}-\d{2}$/.test(q.from ?? '') ? q.from : undefined,
@@ -784,7 +784,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     annulerRevue(db, req.body ?? {});
     return categorize(db);
   });
-  // Tout le reste sans catégorie (selon les filtres, passés en paramètres de requête) dans une catégorie, sans marchand.
+  // Tout le reste sans catégorie (selon les filtres, passés en paramètres de requête) dans une catégorie, sans tiers.
   app.post<{ Querystring: Record<string, string | undefined>; Body: { categoryId?: number } }>('/api/revue/reste', async (req, reply) => {
     try {
       const n = classerReste(db, filtresRevue(req.query), Number(req.body?.categoryId));

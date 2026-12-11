@@ -19,7 +19,7 @@ const TYPE_LABELS: Record<TypeKey, string> = {
 };
 const DEFAULT_TYPES: TypeKey[] = ['normal'];
 const SOURCE_LABELS: Record<string, string> = {
-  marchand: 'Validée : carnet de marchands',
+  marchand: 'Validée : carnet des tiers',
   manual: 'Validée : choisie à la main',
   compte: 'Validée : compte de passage',
   import: 'Proposée : banque',
@@ -539,7 +539,7 @@ export function Transactions({ meta, params, refreshMeta, moi }: ScreenProps) {
                 <span className="tx-masse-pick">
                   <CategoryPicker meta={meta} aria-label="Catégoriser les opérations cochées" emptyLabel={null} placeholder="Catégoriser…" value="" onChange={categoriser} />
                 </span>
-                <Button size="sm" variant="quiet" disabled={masse.busy} onClick={() => categoriser('auto')} title="Retirer le choix fait à la main : le carnet de marchands et les propositions reprennent la main">
+                <Button size="sm" variant="quiet" disabled={masse.busy} onClick={() => categoriser('auto')} title="Retirer le choix fait à la main : le carnet des tiers et les propositions reprennent la main">
                   Catégorie automatique
                 </Button>
                 <Button size="sm" variant="quiet" icon="x" onClick={() => setCoches(new Set())}>
