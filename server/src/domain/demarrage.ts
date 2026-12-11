@@ -420,7 +420,7 @@ export function listeDemarrage(
       : foyer
         ? `${liste(personnes.map((p) => p.nom))}, ${separe ? 'chacun ses comptes' : 'tout en commun'}`
         : `${personnes[0].nom} uniquement, sans foyer`,
-    action: personnes.length ? undefined : { label: 'Compléter', href: '#/configuration?voir=foyer' },
+    action: personnes.length ? undefined : { label: 'Compléter', href: '#/configuration?voir=espace' },
   });
 
   // 2. Une source
@@ -527,7 +527,7 @@ export function listeDemarrage(
       id: 'inviter', groupe: 'loin', fait: sans.length === 0,
       titre: sans.length ? `Inviter ${liste(sans)}` : 'Tout le foyer a son accès',
       detail: sans.length ? `${sans.length > 1 ? 'Chacun aura' : `${sans[0]} aura`} son propre accès, connectera ses comptes et verra le budget commun.` : 'Chaque personne se connecte avec sa passkey.',
-      action: sans.length ? { label: 'Créer un lien', href: '#/configuration?voir=membres' } : undefined,
+      action: sans.length ? { label: 'Créer un lien', href: '#/configuration?voir=espace' } : undefined,
     });
   }
 

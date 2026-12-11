@@ -2,169 +2,105 @@ import { useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import { api, type Moi } from '../api';
 import type { ScreenProps } from '../App';
-import { Alert, Badge, Button, Field, Icon, Panel, PersonTag, Segmented, SelectField } from '../ds';
+import { Alert, Badge, Button, Field, Icon, Panel, PersonTag, RowMenu, Segmented, SelectField, type IconName, type RowMenuItem } from '../ds';
 import { ChevronRight } from 'lucide-react';
 import { formatCents, formatDate, parseCents, todayIso } from '../format';
 import { useApi } from '../hooks';
 import { Modal } from '../Modal';
 import { RecoveryCodes } from './RecoveryCodes';
+import type { EspaceResume } from './Espaces';
 import { useSave } from './Tables';
 
 /**
- * Configuration : personnes du foyer, rattachement des opérations à une personne, synthèse des catégories
- * (lien vers leur écran) et sécurité. Les comptes et cartes se règlent sur l'écran Comptes.
+ * Configuration, en onglets par portée :
+ * - Cet espace : son nom, ses personnes et leur accès (connexion, rôle, invitation), l'organisation des nouveaux comptes ;
+ * - Ma connexion : ce qui suit l'utilisateur d'un espace à l'autre (passkeys, codes, ses espaces) ;
+ * - Budget et catégories : réglages de l'espace hors personnes ;
+ * - Instance (administrateur) : les espaces hébergés et les liens d'inscription, en une liste.
+ * Les comptes et cartes se règlent sur l'écran Comptes.
  */
 
 interface Personne { id: number; nom: string; ordre: number; usage: { comptes: number; cartes: number; charges: number; transactions: number } }
 
+type Onglet = 'espace' | 'connexion' | 'reglages' | 'instance';
+/** Anciennes ancres (`voir=foyer`, `membres`, `securite`…) : elles ouvrent l'onglet qui les contient désormais. */
+const ONGLET_DE: Record<string, Onglet> = {
+  espace: 'espace', foyer: 'espace', membres: 'espace', personnes: 'espace',
+  connexion: 'connexion', securite: 'connexion',
+  reglages: 'reglages', budget: 'reglages', categories: 'reglages',
+  instance: 'instance', inscription: 'instance',
+};
+
 export function Configuration({ meta, refreshMeta, params, moi, refreshMoi }: ScreenProps) {
-  const personnes = useApi<Personne[]>('/api/personnes');
-  const voir = params.get('voir');
-
-  useEffect(() => {
-    if (voir) document.getElementById(voir)?.scrollIntoView({ block: 'start' });
-  }, [voir]);
-
-  const refresh = () => {
-    personnes.reload();
-    refreshMeta();
-  };
+  const voir = params.get('voir') ?? '';
+  const onglets: { id: Onglet; label: string; icon: IconName }[] = [
+    { id: 'espace', label: 'Cet espace', icon: 'layers' },
+    { id: 'connexion', label: 'Ma connexion', icon: 'key' },
+    { id: 'reglages', label: 'Budget et catégories', icon: 'tags' },
+    ...(moi?.admin ? [{ id: 'instance' as const, label: 'Instance', icon: 'server' as IconName }] : []),
+  ];
+  const demande = ONGLET_DE[voir] ?? 'espace';
+  const onglet = onglets.some((o) => o.id === demande) ? demande : 'espace';
 
   return (
     <main className="main">
       <header className="page-head">
         <div className="page-head-text">
           <h1 className="page-title">Configuration</h1>
-          <p className="page-sub">Foyer, catégories et sécurité. Les comptes et cartes ont leur propre écran.</p>
+          <p className="page-sub">Ce qui vaut pour cet espace, pour vous, et pour l’installation. Les comptes et cartes ont leur propre écran.</p>
         </div>
         <div className="page-actions">
           <a className="bd-btn bd-btn-secondary" href="#/comptes" style={{ textDecoration: 'none' }}>Comptes et cartes</a>
         </div>
       </header>
 
-      <section id="foyer" className="stack-lg" aria-labelledby="titre-foyer">
-        <header className="config-section-head">
-          <div>
-            <h2 id="titre-foyer" className="section-title">Foyer</h2>
-            <p className="muted" style={{ margin: 0 }}>Les personnes du foyer sont titulaires des comptes, porteuses des cartes et ont leur part des charges fixes. Chaque opération est rattachée à une personne, ce qui permet de filtrer ses dépenses et ses revenus.</p>
-          </div>
-        </header>
-        {moi?.espace ? <EspaceCard moi={moi} onChange={refreshMoi} /> : null}
-        <Personnes personnes={personnes.data ?? []} onChange={refresh} gestion={!!moi?.gestion} />
-        <Rattachement multi={(personnes.data?.length ?? 0) > 1} />
-      </section>
-
-      <section id="membres" className="stack-lg" aria-labelledby="titre-membres">
-        <header className="config-section-head">
-          <div>
-            <h2 id="titre-membres" className="section-title">Membres et connexions</h2>
-            <p className="muted" style={{ margin: 0 }}>Chaque personne du foyer peut avoir sa propre connexion. Elle voit ses opérations en vue Moi, et tout le foyer en vue Foyer.</p>
-          </div>
-        </header>
-        <Membres moi={moi} personnes={personnes.data ?? []} organisation={meta?.organisation ?? 'commun'} onChange={() => (refresh(), refreshMoi())} />
-      </section>
-
-      <section id="budget" className="stack-lg" aria-labelledby="titre-budget">
-        <header className="config-section-head">
-          <div>
-            <h2 id="titre-budget" className="section-title">Budget</h2>
-            <p className="muted" style={{ margin: 0 }}>Une dépense hors enveloppe et hors charge fixe au-delà de ce seuil est un achat ponctuel : l’écran Budget propose de la financer par un projet, de l’étaler, de la prendre sur l’épargne ou de la garder dans le mois.</p>
-          </div>
-        </header>
-        <SeuilAchatPonctuel gestion={!!moi?.gestion} />
-      </section>
-
-      <section id="categories" className="stack-lg" aria-labelledby="titre-categories">
-        <header className="config-section-head">
-          <h2 id="titre-categories" className="section-title">Catégories</h2>
-        </header>
-        <CategoriesCard nbCategories={meta?.categories.length ?? 0} nbParents={meta?.categories.filter((c) => c.parent_id === null).length ?? 0} />
-      </section>
-
-      <div id="securite">
-        <Security />
-      </div>
-
-      {moi?.admin ? (
-        <section id="instance" className="stack-lg" aria-labelledby="titre-instance">
-          <header className="config-section-head">
-            <div>
-              <h2 id="titre-instance" className="section-title">Instance</h2>
-              <p className="muted" style={{ margin: 0 }}>Vous administrez cette installation de Budgeto : qui peut s’inscrire, et les espaces qu’elle héberge.</p>
-            </div>
-          </header>
-          <Instance moi={moi} />
-        </section>
-      ) : null}
-    </main>
-  );
-}
-
-/** Espace ouvert : son nom (modifiable par qui le gère) et la possibilité de le quitter. */
-function EspaceCard({ moi, onChange }: { moi: Moi; onChange: () => void }) {
-  const [nom, setNom] = useState(moi.espace?.nom ?? '');
-  const [error, setError] = useState<string | null>(null);
-  const [quitter, setQuitter] = useState(false);
-  const modifie = nom.trim() !== '' && nom.trim() !== moi.espace?.nom;
-  const run = async (fn: () => Promise<void>) => {
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-  const renommer = () =>
-    run(async () => {
-      await api('/api/espaces/courant', { method: 'PATCH', body: { nom: nom.trim() } });
-      onChange();
-    });
-  const partir = () =>
-    run(async () => {
-      await api('/api/espaces/courant/moi', { method: 'DELETE' });
-      window.location.hash = '#/accueil';
-      window.location.reload();
-    });
-  return (
-    <Panel title="Espace" icon="layers" subtitle="Comptes, catégories et budget de cet espace. Vous passez d’un espace à l’autre depuis le haut du menu.">
-      <div className="stack">
-        {moi.gestion ? (
-          <form className="row" style={{ alignItems: 'flex-end' }} onSubmit={(e) => (e.preventDefault(), renommer())}>
-            <Field label="Nom de l’espace" value={nom} onChange={(e) => setNom(e.target.value)} maxLength={60} />
-            <Button type="submit" disabled={!modifie}>Renommer</Button>
-          </form>
-        ) : (
-          <p style={{ margin: 0 }}><b>{moi.espace?.nom}</b></p>
-        )}
-        {moi.gestion ? (
-          <div className="row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
-            <a className="bd-btn bd-btn-secondary bd-btn-sm" href="/api/espaces/courant/export" download style={{ textDecoration: 'none' }}>
-              <Icon name="download" /> Exporter l’espace
-            </a>
-            <span className="caption">Toutes ses données en JSON, sans les clés bancaires.</span>
-          </div>
-        ) : null}
-        {error ? <Alert tone="danger" title="Action refusée">{error}</Alert> : null}
-        {quitter ? (
-          <Alert
-            tone="warning"
-            title="Quitter cet espace ?"
-            action={
-              <div className="row">
-                <Button variant="quiet" onClick={() => setQuitter(false)}>Annuler</Button>
-                <Button onClick={partir}>Quitter</Button>
-              </div>
-            }
+      <nav className="config-onglets" role="tablist" aria-label="Portée des réglages">
+        {onglets.map((o) => (
+          <a
+            key={o.id}
+            role="tab"
+            id={`onglet-${o.id}`}
+            aria-selected={o.id === onglet}
+            aria-controls="config-panneau"
+            href={`#/configuration?voir=${o.id}`}
+            className="config-onglet"
           >
-            Vous ne le verrez plus ; il faudra une nouvelle invitation pour y revenir. Votre connexion et vos autres espaces sont conservés.
-          </Alert>
-        ) : (
-          <div>
-            <Button variant="quiet" size="sm" icon="logout" onClick={() => setQuitter(true)}>Quitter cet espace</Button>
-          </div>
-        )}
+            <Icon name={o.icon} />
+            {o.label}
+          </a>
+        ))}
+      </nav>
+
+      <div id="config-panneau" role="tabpanel" aria-labelledby={`onglet-${onglet}`} className="stack-lg">
+        {onglet === 'espace' ? <CetEspace moi={moi} organisation={meta?.organisation ?? 'commun'} onChange={() => (refreshMeta(), refreshMoi())} /> : null}
+        {onglet === 'connexion' ? (
+          <>
+            <Security />
+            <MesEspaces />
+          </>
+        ) : null}
+        {onglet === 'reglages' ? (
+          <>
+            <section className="stack" aria-labelledby="titre-budget">
+              <header className="config-section-head">
+                <div>
+                  <h2 id="titre-budget" className="section-title">Budget</h2>
+                  <p className="muted" style={{ margin: 0 }}>Une dépense hors enveloppe et hors charge fixe au-delà de ce seuil est un achat ponctuel : l’écran Budget propose de la financer par un projet, de l’étaler, de la prendre sur l’épargne ou de la garder dans le mois.</p>
+                </div>
+              </header>
+              <SeuilAchatPonctuel gestion={!!moi?.gestion} />
+            </section>
+            <section className="stack" aria-labelledby="titre-categories">
+              <header className="config-section-head">
+                <h2 id="titre-categories" className="section-title">Catégories</h2>
+              </header>
+              <CategoriesCard nbCategories={meta?.categories.length ?? 0} nbParents={meta?.categories.filter((c) => c.parent_id === null).length ?? 0} />
+            </section>
+          </>
+        ) : null}
+        {onglet === 'instance' && moi?.admin ? <Instance moi={moi} /> : null}
       </div>
-    </Panel>
+    </main>
   );
 }
 
@@ -195,17 +131,33 @@ const ROLES = [
 ];
 const roleDe = (u: { gestion: number; consultation: number }) => (u.gestion ? 'gestion' : u.consultation ? 'consultation' : 'membre');
 
-function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; personnes: Personne[]; organisation: 'commun' | 'separe'; onChange: () => void }) {
-  const membres = useApi<{ moi: number; gestion: number; membres: Membre[] }>(`/api/foyer/membres?n=${personnes.length}`);
+
+/** Personne de l'espace avec son accès : la liste « Personnes du foyer » et la liste « Membres » réunies. */
+type Ligne = Membre & { usage: Personne['usage'] | null };
+
+/**
+ * Onglet « Cet espace » : une seule carte, titrée du nom de l'espace (renommer, exporter, quitter), avec une ligne par
+ * personne (son usage, sa connexion, son accès) et l'organisation des nouveaux comptes.
+ */
+function CetEspace({ moi, organisation, onChange }: { moi: Moi | null; organisation: 'commun' | 'separe'; onChange: () => void }) {
+  const personnes = useApi<Personne[]>('/api/personnes');
+  const membres = useApi<{ moi: number; gestion: number; membres: Membre[] }>(`/api/foyer/membres?n=${personnes.data?.length ?? 0}`);
   const [lien, setLien] = useState<{ nom: string; lien: string; expires_at: string } | null>(null);
   const [copie, setCopie] = useState(false);
   const [retirer, setRetirer] = useState<Membre | null>(null);
   const [choix, setChoix] = useState('');
-  // Invitation en préparation : la personne et le rôle qu'elle aura.
   const [aInviter, setAInviter] = useState<{ membre: Membre; role: RoleInvite } | null>(null);
-  const { error, run } = useSave(() => (membres.reload(), onChange()));
-  const gestion = !!membres.data?.gestion;
+  const [editing, setEditing] = useState<Partial<Personne> | null>(null);
+  const [renommer, setRenommer] = useState(false);
+  const [quitter, setQuitter] = useState(false);
+  const recharger = () => (personnes.reload(), membres.reload(), onChange());
+  const { error, run } = useSave(recharger);
+  const gestion = !!moi?.gestion;
   const nbGestion = membres.data?.membres.filter((m) => m.utilisateur?.gestion).length ?? 0;
+
+  const usages = new Map((personnes.data ?? []).map((p) => [p.id, p]));
+  const lignes: Ligne[] = (membres.data?.membres ?? []).map((m) => ({ ...m, usage: usages.get(m.id)?.usage ?? null }));
+  const nbConnexions = lignes.filter((l) => l.utilisateur).length;
 
   const inviter = (m: Membre, role: RoleInvite) =>
     run(async () => {
@@ -223,117 +175,179 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
       /* copie refusée : le lien reste affiché, à sélectionner */
     }
   };
+  const partir = () =>
+    run(async () => {
+      await api('/api/espaces/courant/moi', { method: 'DELETE' });
+      window.location.hash = '#/accueil';
+      window.location.reload();
+    });
+
+  const nomEspace = moi?.espace?.nom ?? 'Espace';
+  const sousTitre = `${pluriel(lignes.length, 'personne')}${lignes.length ? `, dont ${nbConnexions} avec une connexion` : ''}. Vous changez d’espace depuis le haut du menu.`;
 
   return (
-    <Panel title="Membres" icon="users" subtitle={gestion ? 'Vous gérez le foyer : vous invitez et retirez les membres.' : 'Seuls les membres qui gèrent le foyer invitent ou retirent quelqu’un.'}>
-      <div className="stack">
-        {moi && moi.personne_id == null ? (
-          <Alert tone="info" title="Qui êtes-vous dans le foyer ?">
-            <div className="stack" style={{ marginTop: 8 }}>
-              <span>Choisissez votre personne pour activer la vue Moi.</span>
-              {moi.libres.length ? (
-                <div className="row" style={{ flexWrap: 'wrap' }}>
-                  <SelectField
-                    label="Je suis"
-                    value={choix}
-                    onChange={(e) => setChoix(e.target.value)}
-                    options={[{ value: '', label: 'Choisir…' }, ...moi.libres.map((p) => ({ value: String(p.id), label: p.nom }))]}
-                  />
-                  <Button variant="primary" disabled={!choix} onClick={() => run(() => api('/api/moi', { method: 'PATCH', body: { personne_id: Number(choix) } }))}>
-                    Valider
-                  </Button>
-                </div>
-              ) : (
-                <span className="caption">Ajoutez d’abord votre prénom dans « Personnes du foyer ».</span>
-              )}
-            </div>
-          </Alert>
-        ) : null}
-        {(membres.data?.membres ?? []).map((m, i) => {
-          const u = m.utilisateur;
-          const vous = u?.id === membres.data?.moi;
-          return (
-            <div key={m.id} className="row config-line membre-line">
-              <div className="row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
-                <PersonTag name={m.nom} index={i} label={vous ? `${m.nom} (vous)` : m.nom} />
-                {u ? (
-                  <span className="caption">
-                    {u.passkeys} passkey{u.passkeys > 1 ? 's' : ''}
-                    {u.derniere_connexion ? ` · connecté le ${formatDate(u.derniere_connexion.slice(0, 10))}` : ''}
-                  </span>
-                ) : m.invitation ? (
-                  <span className="caption">
-                    Invitation {m.invitation.consultation ? 'en consultation ' : ''}envoyée, valable encore {restant(m.invitation.expires_at)}
-                  </span>
+    <>
+      <Panel
+        title={nomEspace}
+        icon="layers"
+        subtitle={sousTitre}
+        actions={
+          <>
+            {gestion ? <Button size="sm" variant="quiet" icon="pencil" onClick={() => setRenommer(true)} aria-label="Renommer l’espace">Renommer</Button> : null}
+            {gestion ? (
+              <a className="bd-btn bd-btn-quiet bd-btn-sm" href="/api/espaces/courant/export" download title="Toutes ses données en JSON, sans les clés bancaires" style={{ textDecoration: 'none' }}>
+                <Icon name="download" /> Exporter
+              </a>
+            ) : null}
+            <Button size="sm" variant="quiet" icon="logout" onClick={() => setQuitter(true)}>Quitter</Button>
+            {gestion ? <Button size="sm" icon="plus" onClick={() => setEditing({})}>Ajouter une personne</Button> : null}
+          </>
+        }
+      >
+        <div className="stack">
+          {moi && moi.personne_id == null ? (
+            <Alert tone="info" title="Qui êtes-vous dans l’espace ?">
+              <div className="stack" style={{ marginTop: 8 }}>
+                <span>Choisissez votre personne pour activer la vue Moi.</span>
+                {moi.libres.length ? (
+                  <div className="row" style={{ flexWrap: 'wrap' }}>
+                    <SelectField
+                      label="Je suis"
+                      value={choix}
+                      onChange={(e) => setChoix(e.target.value)}
+                      options={[{ value: '', label: 'Choisir…' }, ...moi.libres.map((p) => ({ value: String(p.id), label: p.nom }))]}
+                    />
+                    <Button variant="primary" disabled={!choix} onClick={() => run(() => api('/api/moi', { method: 'PATCH', body: { personne_id: Number(choix) } }))}>
+                      Valider
+                    </Button>
+                  </div>
                 ) : (
-                  <span className="caption">Pas de connexion</span>
+                  <span className="caption">Ajoutez d’abord votre prénom avec « Ajouter une personne ».</span>
                 )}
               </div>
-              <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                {gestion && u && !vous ? (
-                  <>
-                    <select
-                      className="bd-input membre-role"
-                      aria-label={`Rôle de ${m.nom}`}
-                      value={roleDe(u)}
-                      onChange={(e) => changerRole(u, e.target.value)}
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r.value} value={r.value}>{r.label}</option>
-                      ))}
-                    </select>
-                    <Button size="sm" variant="quiet" onClick={() => setRetirer(m)}>Retirer l’accès</Button>
-                  </>
-                ) : u ? (
-                  <Badge tone={u.gestion ? 'brand' : u.consultation ? 'neutral' : 'credit'}>{ROLES.find((r) => r.value === roleDe(u))!.label}</Badge>
-                ) : m.invitation ? (
-                  <Badge tone="warning">Invité</Badge>
-                ) : null}
-                {gestion && vous && u?.gestion && nbGestion > 1 ? (
-                  <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { gestion: false } }))}>
-                    Ne plus gérer
-                  </Button>
-                ) : null}
-                {gestion && !u ? (
-                  <>
-                    {m.invitation ? (
-                      <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/foyer/invitations/${m.invitation!.id}`, { method: 'DELETE' }))}>Annuler</Button>
-                    ) : null}
-                    <Button size="sm" icon="send" onClick={() => setAInviter({ membre: m, role: 'consultation' })}>{m.invitation ? 'Nouveau lien' : 'Inviter'}</Button>
-                  </>
-                ) : null}
+            </Alert>
+          ) : null}
+
+          {lignes.length ? (
+            <div className="acces-liste" role="table" aria-label="Personnes et accès">
+              <div className="acces-ligne acces-entete caption" role="row">
+                <span role="columnheader">Personne</span>
+                <span role="columnheader">Connexion</span>
+                <span role="columnheader">Accès à l’espace</span>
               </div>
+              {lignes.map((m, i) => {
+                const u = m.utilisateur;
+                const vous = !!u && u.id === membres.data?.moi;
+                const menu: RowMenuItem[] = [];
+                if (gestion) menu.push({ label: 'Renommer', icon: 'pencil', onClick: () => setEditing(usages.get(m.id) ?? { id: m.id, nom: m.nom }) });
+                if (gestion && !u && m.invitation) {
+                  menu.push({ label: 'Nouveau lien', icon: 'send', onClick: () => setAInviter({ membre: m, role: m.invitation!.consultation ? 'consultation' : 'membre' }) });
+                  menu.push({ label: 'Annuler l’invitation', icon: 'x', onClick: () => run(() => api(`/api/foyer/invitations/${m.invitation!.id}`, { method: 'DELETE' })) });
+                }
+                if (gestion && u && !vous) menu.push({ label: 'Retirer l’accès', icon: 'logout', onClick: () => setRetirer(m) });
+                if (gestion && vous && u?.gestion && nbGestion > 1)
+                  menu.push({ label: 'Ne plus gérer l’espace', icon: 'user', onClick: () => run(() => api(`/api/foyer/membres/${u.id}`, { method: 'PATCH', body: { gestion: false } })) });
+                return (
+                  <div key={m.id} className="acces-ligne" role="row">
+                    <div className="acces-qui" role="cell">
+                      <PersonTag name={m.nom} index={i} label={vous ? `${m.nom} (vous)` : m.nom} />
+                      <span className="caption">{m.usage ? usageTexte(m.usage) : ''}</span>
+                    </div>
+                    <div className="acces-cnx caption" role="cell">
+                      {u ? (
+                        <>
+                          {pluriel(u.passkeys, 'passkey')}
+                          {u.derniere_connexion ? ` · connecté le ${formatDate(u.derniere_connexion.slice(0, 10))}` : ''}
+                        </>
+                      ) : m.invitation ? (
+                        `Lien envoyé, valable encore ${restant(m.invitation.expires_at)}`
+                      ) : (
+                        'Pas de connexion'
+                      )}
+                    </div>
+                    <div className="acces-role" role="cell">
+                      {gestion && u && !vous ? (
+                        <select className="bd-input membre-role" aria-label={`Rôle de ${m.nom}`} value={roleDe(u)} onChange={(e) => changerRole(u, e.target.value)}>
+                          {ROLES.map((r) => (
+                            <option key={r.value} value={r.value}>{r.label}</option>
+                          ))}
+                        </select>
+                      ) : u ? (
+                        <Badge tone={u.gestion ? 'brand' : u.consultation ? 'neutral' : 'credit'}>{ROLES.find((r) => r.value === roleDe(u))!.label}</Badge>
+                      ) : m.invitation ? (
+                        <Badge tone="warning">Invité{m.invitation.consultation ? ' en consultation' : ''}</Badge>
+                      ) : gestion ? (
+                        <Button size="sm" icon="send" onClick={() => setAInviter({ membre: m, role: 'consultation' })}>Inviter</Button>
+                      ) : null}
+                      {menu.length ? <RowMenu label={`Actions pour ${m.nom}`} items={menu} /> : <span className="acces-menu-vide" aria-hidden="true" />}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          );
-        })}
-        {!membres.data?.membres.length ? <span className="muted">Ajoutez d’abord les personnes du foyer ci-dessus.</span> : null}
-        {(membres.data?.membres.length ?? 0) > 1 ? (
-          <div className="foyer-orga" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-            <div className="stack" style={{ gap: 2, minWidth: 0, flex: '1 1 260px' }}>
-              <b>Organisation du foyer</b>
-              <span className="caption">
-                {organisation === 'separe'
-                  ? 'Un nouveau compte personnel ne partage que ses totaux (solde et montants par catégorie). Chaque titulaire peut le changer compte par compte.'
-                  : 'Un nouveau compte est visible en entier par tout le foyer. Chaque titulaire peut le changer compte par compte.'}
-              </span>
+          ) : (
+            <Alert tone="info" title="Aucune personne dans cet espace">
+              Ajoutez les personnes de l’espace (par exemple vous et la personne avec qui vous partagez un compte commun) : elles sont titulaires des comptes,
+              porteuses des cartes et ont leur part des charges fixes.
+            </Alert>
+          )}
+
+          {lignes.length > 1 ? (
+            <div className="foyer-orga acces-orga">
+              <div className="stack" style={{ gap: 2, minWidth: 0, flex: '1 1 260px' }}>
+                <b>Nouveaux comptes</b>
+                <span className="caption">
+                  {organisation === 'separe'
+                    ? 'Un nouveau compte personnel ne partage que ses totaux (solde et montants par catégorie). Chaque titulaire peut le changer compte par compte.'
+                    : 'Un nouveau compte est visible en entier par tout l’espace. Chaque titulaire peut le changer compte par compte.'}
+                </span>
+              </div>
+              {gestion ? (
+                <Segmented
+                  label="Organisation de l’espace"
+                  value={organisation}
+                  onChange={(o) => run(() => api('/api/foyer/organisation', { method: 'PUT', body: { organisation: o } }))}
+                  options={[
+                    { value: 'commun', label: 'Tout en commun' },
+                    { value: 'separe', label: 'Chacun ses comptes' },
+                  ]}
+                />
+              ) : (
+                <Badge>{organisation === 'separe' ? 'Chacun ses comptes' : 'Tout en commun'}</Badge>
+              )}
             </div>
-            {gestion ? (
-              <Segmented
-                label="Organisation du foyer"
-                value={organisation}
-                onChange={(o) => run(() => api('/api/foyer/organisation', { method: 'PUT', body: { organisation: o } }))}
-                options={[
-                  { value: 'commun', label: 'Tout en commun' },
-                  { value: 'separe', label: 'Chacun ses comptes' },
-                ]}
-              />
-            ) : (
-              <Badge>{organisation === 'separe' ? 'Chacun ses comptes' : 'Tout en commun'}</Badge>
-            )}
+          ) : null}
+
+          <details className="acces-rattachement">
+            <summary>
+              <Icon name="info" /> Comment une opération reçoit sa personne
+            </summary>
+            <ol>
+              <li><b>Paiement par carte</b> : le porteur de la carte.</li>
+              <li><b>Virement reçu d’un autre compte</b> : le titulaire du compte d’où vient l’argent, qu’il soit importé ou non (un compte de passage, comme celui d’un proche). C’est ce qui montre qui alimente un compte partagé.</li>
+              <li><b>Toute autre opération</b> : le titulaire du compte, s’il est seul.</li>
+              <li>Sinon l’opération reste <b>partagée</b>.</li>
+            </ol>
+            <p className="caption" style={{ margin: 0 }}>
+              {lignes.length > 1
+                ? 'Titulaires, porteurs et comptes de passage se règlent sur l’écran Comptes. Une opération peut aussi être rattachée à la main depuis son détail.'
+                : 'Ajoutez une deuxième personne pour voir le filtre Personne dans Transactions et Analyse.'}
+            </p>
+          </details>
+          {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
+        </div>
+      </Panel>
+
+      {editing ? <PersonneDialog personne={editing} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), recharger())} /> : null}
+      {renommer && moi?.espace ? <RenommerEspace nom={moi.espace.nom} onClose={() => setRenommer(false)} onSaved={() => (setRenommer(false), onChange())} /> : null}
+      {quitter ? (
+        <Modal title={`Quitter « ${nomEspace} » ?`} subtitle="Vous ne le verrez plus ; il faudra une nouvelle invitation pour y revenir. Votre connexion et vos autres espaces sont conservés." onClose={() => setQuitter(false)}>
+          <div className="row row-end">
+            <Button variant="quiet" onClick={() => setQuitter(false)}>Annuler</Button>
+            <Button variant="danger" icon="logout" onClick={partir}>Quitter l’espace</Button>
           </div>
-        ) : null}
-        {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
-      </div>
+        </Modal>
+      ) : null}
       {aInviter ? (
         <Modal title={`Inviter ${aInviter.membre.nom}`} subtitle="Un lien à usage unique, à lui envoyer. Ce rôle se change ensuite à tout moment." onClose={() => setAInviter(null)}>
           <div className="stack">
@@ -379,6 +393,61 @@ function Membres({ moi, personnes, organisation, onChange }: { moi: Moi | null; 
           </div>
         </Modal>
       ) : null}
+    </>
+  );
+}
+
+const pluriel = (v: number, un: string, plusieurs = un + 's') => `${v.toLocaleString('fr-FR')} ${v > 1 ? plusieurs : un}`;
+
+function usageTexte(u: Personne['usage']) {
+  return (
+    [
+      u.comptes ? pluriel(u.comptes, 'compte') : null,
+      u.cartes ? pluriel(u.cartes, 'carte') : null,
+      u.charges ? pluriel(u.charges, 'charge fixe', 'charges fixes') : null,
+      u.transactions ? pluriel(u.transactions, 'opération') : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Pas encore utilisée'
+  );
+}
+
+function RenommerEspace({ nom, onClose, onSaved }: { nom: string; onClose: () => void; onSaved: () => void }) {
+  const [valeur, setValeur] = useState(nom);
+  const { error, run } = useSave(onSaved);
+  const ok = valeur.trim() !== '' && valeur.trim() !== nom;
+  return (
+    <Modal title="Renommer l’espace" onClose={onClose}>
+      <form className="stack" onSubmit={(e) => (e.preventDefault(), ok && run(() => api('/api/espaces/courant', { method: 'PATCH', body: { nom: valeur.trim() } })))}>
+        <Field label="Nom de l’espace" value={valeur} onChange={(e) => setValeur(e.target.value)} maxLength={60} autoFocus />
+        {error ? <Alert tone="danger" title="Nom refusé">{error}</Alert> : null}
+        <div className="row row-end">
+          <Button variant="quiet" onClick={onClose}>Annuler</Button>
+          <Button type="submit" variant="primary" disabled={!ok}>Renommer</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Onglet « Ma connexion » : les espaces où l'utilisateur entre avec cette connexion. */
+function MesEspaces() {
+  const r = useApi<{ espaces: EspaceResume[] }>('/api/espaces');
+  const espaces = r.data?.espaces ?? [];
+  return (
+    <Panel title="Mes espaces" icon="layers" subtitle="Votre connexion vous ouvre ces espaces. Vous passez de l’un à l’autre, ou en créez un, depuis le haut du menu.">
+      <div className="stack">
+        {espaces.map((e) => (
+          <div key={e.id} className="row config-line">
+            <div className="stack" style={{ gap: 2, minWidth: 0 }}>
+              <b>{e.nom}{e.courant ? ' (ouvert)' : ''}</b>
+              <span className="caption">{pluriel(e.membres, 'membre')}</span>
+            </div>
+            {e.gestion ? <Badge tone="brand">Vous le gérez</Badge> : null}
+          </div>
+        ))}
+        {r.data && !espaces.length ? <span className="muted">Aucun espace.</span> : null}
+      </div>
     </Panel>
   );
 }
@@ -432,50 +501,6 @@ function CategoriesCard({ nbCategories, nbParents }: { nbCategories: number; nbP
   );
 }
 
-/** Personnes du foyer : ajoutées, renommées et supprimées par les membres qui gèrent le foyer. */
-function Personnes({ personnes, onChange, gestion }: { personnes: Personne[]; onChange: () => void; gestion: boolean }) {
-  const [editing, setEditing] = useState<Partial<Personne> | null>(null);
-  const usage = (u: Personne['usage']) =>
-    [
-      u.comptes ? `${u.comptes} compte${u.comptes > 1 ? 's' : ''}` : null,
-      u.cartes ? `${u.cartes} carte${u.cartes > 1 ? 's' : ''}` : null,
-      u.charges ? `${u.charges} charge${u.charges > 1 ? 's' : ''} fixe${u.charges > 1 ? 's' : ''}` : null,
-      u.transactions ? `${u.transactions} opération${u.transactions > 1 ? 's' : ''}` : null,
-    ].filter(Boolean).join(' · ') || 'Pas encore utilisée';
-  return (
-    <Panel
-      title="Personnes du foyer"
-      icon="users"
-      subtitle={
-        gestion
-          ? 'Prénoms ou libellés libres. Un compte avec plusieurs titulaires est un compte partagé.'
-          : 'Un compte avec plusieurs titulaires est un compte partagé. Seuls les membres qui gèrent le foyer ajoutent ou modifient les personnes.'
-      }
-      actions={gestion ? <Button size="sm" icon="plus" onClick={() => setEditing({})}>Ajouter une personne</Button> : undefined}
-    >
-      {personnes.length ? (
-        <div className="stack">
-          {personnes.map((p) => (
-            <div key={p.id} className="row config-line">
-              <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                <b>{p.nom}</b>
-                <span className="caption">{usage(p.usage)}</span>
-              </div>
-              {gestion ? <Button size="sm" variant="quiet" onClick={() => setEditing(p)}>Modifier</Button> : null}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <Alert tone="info" title="Aucune personne configurée">
-          Ajoutez les membres du foyer (par exemple vous et la personne avec qui vous partagez un compte commun) pour suivre les dépenses de chacun et
-          la répartition des charges.
-        </Alert>
-      )}
-      {editing ? <PersonneDialog personne={editing} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), onChange())} /> : null}
-    </Panel>
-  );
-}
-
 function PersonneDialog({ personne, onClose, onSaved }: { personne: Partial<Personne>; onClose: () => void; onSaved: () => void }) {
   const [nom, setNom] = useState(personne.nom ?? '');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -510,121 +535,124 @@ function PersonneDialog({ personne, onClose, onSaved }: { personne: Partial<Pers
   );
 }
 
-/** Explique comment une opération reçoit sa personne : pas de réglage ici, tout vient des comptes et des cartes. */
-function Rattachement({ multi }: { multi: boolean }) {
-  return (
-    <Panel title="Rattachement des opérations" icon="handCoins" subtitle="Comment chaque opération reçoit sa personne, dans cet ordre">
-      <ol className="stack" style={{ margin: 0, paddingLeft: 20 }}>
-        <li><b>Paiement par carte</b> : le porteur de la carte.</li>
-        <li><b>Virement reçu d’un autre compte</b> : le titulaire du compte d’où vient l’argent, qu’il soit importé ou non (un compte de passage, comme celui d’un proche). C’est ce qui montre qui alimente un compte partagé.</li>
-        <li><b>Toute autre opération</b> : le titulaire du compte, s’il est seul.</li>
-        <li>Sinon l’opération reste <b>partagée</b>.</li>
-      </ol>
-      <p className="caption" style={{ margin: '12px 0 0' }}>
-        {multi
-          ? 'Titulaires, porteurs et comptes de passage se règlent sur l’écran Comptes. Une opération peut aussi être rattachée à la main depuis son détail.'
-          : 'Ajoutez une deuxième personne pour voir le filtre Personne dans Transactions et Analyse.'}
-      </p>
-    </Panel>
-  );
-}
-
 interface EspaceInstance { id: number; nom: string; created_at: string; membres: number; gestionnaires: string | null; operations: number }
 interface LienInscription { id: number; note: string | null; expires_at: string; used_at: string | null; inscrit: string | null; etat: 'actif' | 'utilise' | 'expire' }
 
-/** Administration de l'instance : liens d'inscription et espaces hébergés. */
+
+/**
+ * Onglet « Instance » (administrateur) : une seule liste, les espaces hébergés puis les liens d'inscription. Un lien
+ * d'inscription crée une connexion et son espace : c'est un espace à venir.
+ */
 function Instance({ moi }: { moi: Moi }) {
   const espaces = useApi<{ inscriptionLibre: boolean; espaces: EspaceInstance[] }>('/api/admin/espaces');
   const liens = useApi<LienInscription[]>('/api/admin/inscriptions');
+  const [creer, setCreer] = useState(false);
   const [note, setNote] = useState('');
   const [lien, setLien] = useState<{ lien: string; expires_at: string } | null>(null);
   const [copie, setCopie] = useState(false);
   const [supprimer, setSupprimer] = useState<EspaceInstance | null>(null);
   const [confirmation, setConfirmation] = useState('');
   const { error, run } = useSave(() => (espaces.reload(), liens.reload()));
-  const creer = () =>
+  const creerLien = () =>
     run(async () => {
       setLien(await api<{ lien: string; expires_at: string }>('/api/admin/inscriptions', { body: { note: note.trim() || undefined } }));
       setCopie(false);
       setNote('');
     });
-  const ETATS = { actif: 'Valable', utilise: 'Utilisé', expire: 'Expiré' } as const;
+  const ETATS = { actif: 'En attente', utilise: 'Utilisé', expire: 'Expiré' } as const;
+  // Les liens utilisés ou expirés restent visibles, après les liens en attente.
+  const ordre = { actif: 0, utilise: 1, expire: 2 } as const;
+  const tousLiens = [...(liens.data ?? [])].sort((a, b) => ordre[a.etat] - ordre[b.etat]);
 
   return (
     <>
       <Panel
-        title="Inscription"
-        icon="key"
-        subtitle={
-          espaces.data?.inscriptionLibre
-            ? 'Inscription libre ouverte (INSCRIPTION_LIBRE) : chacun peut créer son compte depuis la page de connexion. Les liens restent utilisables.'
-            : 'Sur lien seulement : chaque lien crée un compte et son espace, une seule fois, pendant 7 jours. L’inscription libre s’active par INSCRIPTION_LIBRE=1.'
-        }
+        title="Espaces de l’instance"
+        icon="server"
+        subtitle="Vous administrez cette installation de Budgeto. Vous voyez le volume des espaces, jamais leurs données."
+        actions={<Button size="sm" icon="plus" onClick={() => (setCreer(true), setLien(null), setNote(''))}>Créer un lien d’inscription</Button>}
       >
         <div className="stack">
-          <form className="row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }} onSubmit={(e) => (e.preventDefault(), creer())}>
-            <Field label="Pour qui (note pour vous)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={80} placeholder="Camille" />
-            <Button type="submit" icon="plus">Créer un lien d’inscription</Button>
-          </form>
-          {lien ? (
-            <Alert tone="success" title="Lien créé, à envoyer">
-              <div className="stack" style={{ marginTop: 8 }}>
-                <Field label="Lien d’inscription" value={lien.lien} readOnly onFocus={(e) => e.target.select()} />
-                <div>
-                  <Button
-                    size="sm"
-                    icon={copie ? 'check' : 'copy'}
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(lien.lien);
-                        setCopie(true);
-                      } catch {
-                        /* le lien reste affiché */
-                      }
-                    }}
-                  >
-                    {copie ? 'Lien copié' : 'Copier le lien'}
-                  </Button>
-                </div>
-              </div>
-            </Alert>
-          ) : null}
-          {(liens.data ?? []).map((l) => (
-            <div key={l.id} className="row config-line">
-              <div className="stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
-                <b>{l.note || 'Lien sans note'}</b>
-                <span className="caption">
-                  {l.etat === 'utilise' ? `Utilisé par ${l.inscrit ?? 'un compte supprimé'}` : l.etat === 'actif' ? `Valable encore ${restant(l.expires_at)}` : 'Expiré'}
-                </span>
-              </div>
-              <Badge tone={l.etat === 'actif' ? 'brand' : l.etat === 'utilise' ? 'credit' : 'neutral'}>{ETATS[l.etat]}</Badge>
-              {l.etat === 'actif' ? (
-                <Button size="sm" variant="quiet" onClick={() => run(() => api(`/api/admin/inscriptions/${l.id}`, { method: 'DELETE' }))}>Annuler</Button>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      </Panel>
-      <Panel title="Espaces" icon="layers" subtitle="Les espaces de l’instance. Vous ne voyez pas leurs données, seulement leur volume.">
-        <div className="stack">
+          <div className="inscription-mode caption">
+            {espaces.data?.inscriptionLibre ? (
+              <><b>Inscription libre ouverte</b> (INSCRIPTION_LIBRE) : chacun peut créer sa connexion et son espace depuis la page de connexion. Les liens restent utilisables.</>
+            ) : (
+              <><b>Inscription sur lien seulement.</b> Chaque lien crée une connexion et son espace, une seule fois, pendant 7 jours. L’inscription libre s’active par INSCRIPTION_LIBRE=1.</>
+            )}
+          </div>
           {(espaces.data?.espaces ?? []).map((e) => (
-            <div key={e.id} className="row config-line">
+            <div key={`e${e.id}`} className="row config-line">
               <div className="stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
-                <b>
-                  {e.nom}
+                <b className="row" style={{ gap: 6 }}>
+                  <Icon name="layers" /> {e.nom}
                   {e.id === moi.espace?.id ? ' (ouvert)' : ''}
                 </b>
                 <span className="caption">
-                  {e.gestionnaires ? `Géré par ${e.gestionnaires}` : 'Sans gestionnaire'} · {e.membres} membre{e.membres > 1 ? 's' : ''} ·{' '}
-                  {e.operations.toLocaleString('fr-FR')} opération{e.operations > 1 ? 's' : ''} · créé le {formatDate(e.created_at.slice(0, 10))}
+                  {e.gestionnaires ? `Géré par ${e.gestionnaires}` : 'Sans gestionnaire'} · {pluriel(e.membres, 'membre')} · {pluriel(e.operations, 'opération')} · créé le{' '}
+                  {formatDate(e.created_at.slice(0, 10))}
                 </span>
               </div>
-              <Button size="sm" variant="quiet" icon="trash" onClick={() => (setSupprimer(e), setConfirmation(''))}>Supprimer</Button>
+              <Badge tone="credit">Espace</Badge>
+              <RowMenu label={`Actions pour ${e.nom}`} items={[{ label: 'Supprimer l’espace', icon: 'trash', onClick: () => (setSupprimer(e), setConfirmation('')) }]} />
+            </div>
+          ))}
+          {tousLiens.map((l) => (
+            <div key={`l${l.id}`} className="row config-line">
+              <div className="stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                <b className="row" style={{ gap: 6 }}>
+                  <Icon name="link" /> {l.note || 'Lien sans note'}
+                </b>
+                <span className="caption">
+                  Lien d’inscription ·{' '}
+                  {l.etat === 'utilise' ? `utilisé par ${l.inscrit ?? 'un compte supprimé'}` : l.etat === 'actif' ? `valable encore ${restant(l.expires_at)}` : 'expiré'}
+                </span>
+              </div>
+              <Badge tone={l.etat === 'actif' ? 'brand' : 'neutral'}>{ETATS[l.etat]}</Badge>
+              {l.etat === 'actif' ? (
+                <RowMenu label={`Actions pour ${l.note || 'ce lien'}`} items={[{ label: 'Annuler le lien', icon: 'x', onClick: () => run(() => api(`/api/admin/inscriptions/${l.id}`, { method: 'DELETE' })) }]} />
+              ) : (
+                <span className="acces-menu-vide" aria-hidden="true" />
+              )}
             </div>
           ))}
           {error ? <Alert tone="danger" title="Action impossible">{error}</Alert> : null}
         </div>
       </Panel>
+      {creer ? (
+        <Modal title="Créer un lien d’inscription" subtitle="Il crée une connexion et son espace, une seule fois, pendant 7 jours." onClose={() => setCreer(false)}>
+          {lien ? (
+            <div className="stack">
+              <Field label="Lien d’inscription" value={lien.lien} readOnly onFocus={(e) => e.target.select()} />
+              <div className="row row-end">
+                <Button variant="quiet" onClick={() => setCreer(false)}>Fermer</Button>
+                <Button
+                  variant="primary"
+                  icon={copie ? 'check' : 'copy'}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(lien.lien);
+                      setCopie(true);
+                    } catch {
+                      /* le lien reste affiché */
+                    }
+                  }}
+                >
+                  {copie ? 'Lien copié' : 'Copier le lien'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <form className="stack" onSubmit={(e) => (e.preventDefault(), creerLien())}>
+              <Field label="Pour qui (note pour vous)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={80} autoFocus />
+              {error ? <Alert tone="danger" title="Lien non créé">{error}</Alert> : null}
+              <div className="row row-end">
+                <Button variant="quiet" onClick={() => setCreer(false)}>Annuler</Button>
+                <Button type="submit" variant="primary" icon="plus">Créer le lien</Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      ) : null}
       {supprimer ? (
         <Modal
           title={`Supprimer « ${supprimer.nom} » ?`}
@@ -671,7 +699,7 @@ function Security() {
     }
   };
   return (
-    <Panel title="Sécurité" subtitle="Passkeys autorisées et codes de récupération" actions={<Button size="sm" icon="plus" onClick={addPasskey}>Ajouter une passkey</Button>}>
+    <Panel title="Passkeys et récupération" icon="shield" subtitle="Votre connexion vous suit dans tous vos espaces : ces passkeys et ces codes valent pour chacun." actions={<Button size="sm" icon="plus" onClick={addPasskey}>Ajouter une passkey</Button>}>
       <div className="stack">
         {data?.credentials.map((c) => (
           <div key={c.id} className="row" style={{ justifyContent: 'space-between' }}>
