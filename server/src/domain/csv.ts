@@ -8,7 +8,6 @@
  * Le format est détecté ligne par ligne. Les colonnes sont repérées par position
  * (l'en-tête contient deux fois « Solde »). Le nom du fichier n'est jamais utilisé.
  */
-import type { DB } from '../db.js';
 
 export interface CsvRow {
   /** Numéro de ligne dans le fichier (1 = première ligne). */
@@ -17,10 +16,10 @@ export interface CsvRow {
   dateValeur: string | null;
   libelle: string;
   libelleSuggere: string | null;
-  /** Catégorie donnée par la source (texte ou code brut), traduite à l'import par les correspondances. */
+  /** Catégorie donnée par la source (texte ou code brut) : elle sert de proposition (voir propositions.ts). */
   categorie: string | null;
   categorieParente: string | null;
-  /** Source de la catégorie (bourso, qonto, mcc…) : la table de correspondances est rangée par source. */
+  /** Source de la catégorie (bourso, qonto, mcc…). */
   sourceCategorie?: string | null;
   /** Colonne 7 « Solde » (sic) : montant de l'opération, en centimes. */
   montant: number;
@@ -138,15 +137,6 @@ export function natureBourso(libelle: string): NatureOperation | null {
 export function carteRegleeBourso(libelle: string): string | null {
   const m = /carte\s+\d{4}\*{4,}(\d{4})/i.exec(libelle);
   return m ? m[1] : null;
-}
-
-/** Complète la nature et la carte réglée des opérations importées avant que l'importeur les fournisse. */
-export function completerNatureOperations(db: DB): void {
-  const rows = db.prepare('SELECT id, card_id, libelle_brut FROM "transaction" WHERE nature_op IS NULL').all() as {
-    id: number; card_id: number | null; libelle_brut: string;
-  }[];
-  const set = db.prepare('UPDATE main."transaction" SET nature_op = ?, carte_reglee = ? WHERE id = ?');
-  for (const r of rows) set.run(natureBourso(r.libelle_brut), r.card_id ? null : carteRegleeBourso(r.libelle_brut), r.id);
 }
 
 /**

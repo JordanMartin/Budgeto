@@ -20,7 +20,7 @@ import { createPrivateKey, createSign, randomBytes, type KeyObject } from 'node:
 import { readFileSync } from 'node:fs';
 import type { DB } from '../db.js';
 import type { CsvRow, NatureOperation } from './csv.js';
-import { cancelImport, commitSources, previewSources, type ImportPreview, type ImportSource } from './importer.js';
+import { importerLignes, type ResultatImport } from './importer.js';
 import { localDate } from './qonto.js';
 
 export const ENABLE_BANKING_API = process.env.ENABLE_BANKING_API_URL || 'https://api.enablebanking.com';
@@ -444,9 +444,6 @@ export interface Connexion {
   session_id: string | null;
   valide_jusqu_au: string | null;
   comptes: EbAccountRef[];
-  comptes_ignores: string[];
-  /** Compte carte de la banque (numéro) → carte de Budgeto, quand on l'a choisie. */
-  cartes: Record<string, number>;
   utilisateur_id: number | null;
   cree_le: string;
   derniere_synchro: string | null;
@@ -454,7 +451,7 @@ export interface Connexion {
 }
 
 function row(r: any): Connexion {
-  const c = { ...r, comptes: JSON.parse(r.comptes || '[]'), comptes_ignores: JSON.parse(r.comptes_ignores || '[]'), cartes: JSON.parse(r.cartes || '{}') } as Connexion & { jeton_retour?: string };
+  const c = { ...r, comptes: JSON.parse(r.comptes || '[]') } as Connexion & { jeton_retour?: string };
   delete c.jeton_retour;
   delete (c as any).jeton_expire_le;
   // Consentement échu : la banque refusera l'accès, il faut le renouveler.
@@ -533,139 +530,60 @@ export async function completeAuthorization(db: DB, client: EbClient, { code, st
   // Renouvellement : l'ancienne session est close (sans bloquer si la banque l'a déjà fermée).
   if (ancienne && ancienne !== s.session_id) await client.call('DELETE', `/sessions/${encodeURIComponent(ancienne)}`).catch(() => undefined);
   db.prepare("DELETE FROM main.connexion_bancaire WHERE session_id IS NULL AND jeton_expire_le < datetime('now')").run();
-  return getConnexion(db, r.id)!;
+  const c = getConnexion(db, r.id)!;
+  enregistrerComptes(db, c);
+  return c;
 }
 
-/** Imports Enable Banking (non annulés) des comptes d'une connexion. */
-function importsDe(db: DB, c: Connexion): number[] {
-  const numeros = c.comptes.map((a) => a.numero);
-  if (!numeros.length) return [];
-  const marks = numeros.map(() => '?').join(',');
-  const cartes = c.comptes.map((a) => (carteSansDetail(a) ? carteLiee(db, c, a)?.id : undefined)).filter((x): x is number => x != null);
-  const parCarte = cartes.length
-    ? ` OR b.id IN (SELECT import_batch_id FROM "transaction" WHERE card_id IN (${cartes.map(() => '?').join(',')}))`
-    : '';
-  return db.prepare(
-    `SELECT DISTINCT b.id FROM import_batch b JOIN import_batch_compte bc ON bc.batch_id = b.id JOIN account a ON a.id = bc.account_id
-     WHERE b.format = ? AND b.statut = 'imported' AND (a.numero IN (${marks}) OR UPPER(REPLACE(a.iban, ' ', '')) IN (${marks})${parCarte})`,
-  ).pluck().all(FORMAT_EB, ...numeros, ...numeros, ...cartes) as number[];
+/**
+ * Comptes donnés par la banque : chacun devient un compte de Budgeto, non suivi tant que l'utilisateur ne l'a pas
+ * choisi. Un compte déjà connu (importé par fichier, connexion renouvelée) est rattaché à la connexion tel quel.
+ */
+export function enregistrerComptes(db: DB, c: Connexion): void {
+  const connu = db.prepare('SELECT id FROM compte WHERE numero = ?').pluck();
+  db.transaction(() => {
+    for (const a of c.comptes) {
+      const id = connu.get(a.numero) as number | undefined;
+      if (id) db.prepare("UPDATE main.compte SET connexion_id = ?, source = 'eb', institution = COALESCE(institution, ?) WHERE id = ?").run(c.id, c.banque, id);
+      else
+        db.prepare("INSERT INTO main.compte (nom, numero, institution, source, connexion_id, carte, suivi) VALUES (?, ?, ?, 'eb', ?, ?, 0)").run(
+          a.nom, a.numero, c.banque, c.id, carteSansDetail(a) ? 1 : 0,
+        );
+    }
+  })();
 }
 
 /**
  * Retire une connexion : la session est close chez Enable Banking (et le consentement à la banque avec).
- * Les opérations importées restent, sauf `supprimerOperations` : ses imports sont alors annulés.
+ * Les comptes et leurs opérations restent, sauf `supprimerComptes`.
  */
-export async function removeConnexion(db: DB, client: EbClient | null, id: number, { supprimerOperations = false } = {}): Promise<{ importsAnnules: number }> {
+export async function removeConnexion(db: DB, client: EbClient | null, id: number, { supprimerComptes = false } = {}): Promise<void> {
   const c = getConnexion(db, id);
-  if (!c) return { importsAnnules: 0 };
+  if (!c) return;
   if (client && c.session_id) await client.call('DELETE', `/sessions/${encodeURIComponent(c.session_id)}`).catch(() => undefined);
-  const batches = supprimerOperations ? importsDe(db, c) : [];
-  for (const b of batches) cancelImport(db, b);
-  db.prepare('DELETE FROM main.connexion_bancaire WHERE id = ?').run(id);
-  cache.delete(id);
-  return { importsAnnules: batches.length };
+  db.transaction(() => {
+    // Les comptes jamais suivis n'ont rien à garder.
+    db.prepare(`DELETE FROM main.compte WHERE connexion_id = ?${supprimerComptes ? '' : ' AND suivi = 0'}`).run(id);
+    db.prepare('DELETE FROM main.connexion_bancaire WHERE id = ?').run(id);
+  })();
 }
 
 /** Retire toutes les connexions (changement ou suppression de l'application : leurs sessions lui appartiennent). */
-export async function removeAllConnexions(db: DB, client: EbClient | null, opts: { supprimerOperations?: boolean } = {}): Promise<{ connexions: number; importsAnnules: number }> {
+export async function removeAllConnexions(db: DB, client: EbClient | null, opts: { supprimerComptes?: boolean } = {}): Promise<number> {
   const ids = db.prepare('SELECT id FROM connexion_bancaire').pluck().all() as number[];
-  let importsAnnules = 0;
-  for (const id of ids) importsAnnules += (await removeConnexion(db, client, id, opts)).importsAnnules;
-  return { connexions: ids.length, importsAnnules };
-}
-
-export function setCompteIgnore(db: DB, id: number, numero: string, ignore: boolean): void {
-  const c = getConnexion(db, id);
-  if (!c) return;
-  const set = new Set(c.comptes_ignores);
-  if (ignore) set.add(normIban(numero));
-  else set.delete(normIban(numero));
-  db.prepare('UPDATE main.connexion_bancaire SET comptes_ignores = ? WHERE id = ?').run(JSON.stringify([...set]), id);
-}
-
-export interface CarteBudgeto {
-  id: number;
-  numero_masque: string;
-  last4: string;
-  account_id: number;
-}
-
-/**
- * Carte de Budgeto d'un compte carte de la banque : celle choisie, sinon celle de même numéro, sinon la
- * seule carte de Budgeto qui finit par les mêmes 4 chiffres (carte d'abord importée par fichier).
- */
-export function carteLiee(db: DB, c: Connexion, ref: EbAccountRef): CarteBudgeto | null {
-  const cols = 'SELECT id, numero_masque, last4, account_id FROM card';
-  const lien = c.cartes[ref.numero];
-  if (lien) return (db.prepare(`${cols} WHERE id = ?`).get(lien) as CarteBudgeto | undefined) ?? null;
-  const meme = db.prepare(`${cols} WHERE numero_masque = ?`).get(ref.numero) as CarteBudgeto | undefined;
-  if (meme) return meme;
-  const last4 = carteSansDetail(ref)?.last4;
-  if (!last4) return null;
-  const memes4 = db.prepare(`${cols} WHERE last4 = ? AND date_fin IS NULL`).all(last4) as CarteBudgeto[];
-  return memes4.length === 1 ? memes4[0] : null;
-}
-
-/** Choisit (ou retire, avec `null`) la carte de Budgeto d'un compte carte de la connexion. */
-export function setCarteLiee(db: DB, id: number, numero: string, cardId: number | null): void {
-  const c = getConnexion(db, id);
-  if (!c) return;
-  const cartes = { ...c.cartes };
-  if (cardId) cartes[numero] = cardId;
-  else delete cartes[numero];
-  db.prepare('UPDATE main.connexion_bancaire SET cartes = ? WHERE id = ?').run(JSON.stringify(cartes), id);
-  cache.delete(id);
-}
-
-/** Est-ce un compte carte (déduit sans appel à la banque pour une connexion antérieure) ? */
-export function estCarte(ref: EbAccountRef): { last4: string | null } | null {
-  return carteSansDetail(ref);
-}
-
-/**
- * Connexion antérieure à la reconnaissance des cartes : le détail de chaque compte est relu une fois à la
- * banque pour savoir lesquels sont des cartes.
- */
-export async function completerComptes(db: DB, client: EbClient, c: Connexion): Promise<Connexion> {
-  if (c.etat !== 'active' || !c.comptes.some((a) => a.carte === undefined)) return c;
-  const comptes: EbAccountRef[] = [];
-  for (const a of c.comptes) {
-    if (a.carte !== undefined) comptes.push(a);
-    else {
-      const detail = await client.call('GET', `/accounts/${encodeURIComponent(a.uid)}/details`).catch(() => null);
-      comptes.push({ ...a, carte: detail ? (a.iban ? null : carteDe(detail) ?? carteSansDetail({ ...a, carte: undefined })) : carteSansDetail(a) });
-    }
-  }
-  db.prepare('UPDATE main.connexion_bancaire SET comptes = ? WHERE id = ?').run(JSON.stringify(comptes), c.id);
-  return { ...c, comptes };
+  for (const id of ids) await removeConnexion(db, client, id, opts);
+  return ids.length;
 }
 
 // ---------------------------------------------------------------------------
 // Synchronisation
 // ---------------------------------------------------------------------------
 
-export interface EbSync {
-  sources: ImportSource[];
-  soldes: { numero: string; montant: number; date: string }[];
-  /** Sources des comptes cartes sans carte de Budgeto choisie : montrées dans l'aperçu, laissées de côté à la synchronisation. */
-  cartesARegler?: string[];
-  /** Comptes que la banque n'a pas servis cette fois (incident de son côté) : repris à la prochaine synchronisation. */
-  comptesEnErreur?: string[];
-  avertissement?: string | null;
-}
-
 /** Message gardé sur la connexion quand des comptes n'ont pas pu être lus. */
 function avertissementComptes(banque: string, comptes: string[]): string | null {
   if (!comptes.length) return null;
   return `${banque} n’a pas servi ${comptes.length > 1 ? 'les comptes' : 'le compte'} ${comptes.join(', ')} (incident de son côté) : réessayez dans quelques minutes, les opérations manquantes seront reprises. Si cela dure plus de quelques heures, renouvelez l’accès à la banque.`;
 }
-
-/**
- * Lecture récente gardée quelques minutes : l'aperçu puis la validation ne coûtent qu'un accès à la
- * banque (certaines limitent le nombre d'accès par jour).
- */
-const cache = new Map<number, { at: number; sync: EbSync }>();
-const CACHE_MS = 10 * 60_000;
 
 function requireActive(c: Connexion | null): Connexion {
   if (!c || !c.session_id) throw new EnableBankingError('Connexion bancaire introuvable.', 404);
@@ -674,31 +592,32 @@ function requireActive(c: Connexion | null): Connexion {
   return c;
 }
 
-export async function fetchConnexion(db: DB, client: EbClient, id: number, { fresh = false } = {}): Promise<EbSync> {
-  const hit = cache.get(id);
-  if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.sync;
-  const c = await completerComptes(db, client, requireActive(getConnexion(db, id)));
-  const lastCarte = db.prepare(
-    `SELECT MAX(t.date_op) FROM "transaction" t JOIN import_batch b ON b.id = t.import_batch_id
-     WHERE b.format = ? AND b.statut = 'imported' AND t.card_id = ?`,
-  ).pluck();
-  const lastDate = db.prepare(
-    `SELECT MAX(t.date_op) FROM "transaction" t JOIN import_batch b ON b.id = t.import_batch_id
-     JOIN account a ON a.id = t.account_id
-     WHERE b.format = ? AND b.statut = 'imported' AND (a.numero = @n OR UPPER(REPLACE(a.iban, ' ', '')) = @n)`,
-  ).pluck();
+export interface SyncConnexion extends ResultatImport {
+  avertissement: string | null;
+}
+
+/**
+ * Importe les nouvelles opérations des comptes suivis de la connexion (depuis la dernière importée moins une
+ * marge, ou tout l'historique servi par la banque), puis enregistre le solde donné par la banque.
+ */
+export async function syncConnexion(db: DB, client: EbClient, id: number, utilisateurId: number | null = null): Promise<SyncConnexion> {
+  const c = requireActive(getConnexion(db, id));
+  const suivis = db.prepare('SELECT id, numero, nom FROM compte WHERE connexion_id = ? AND suivi = 1').all(id) as { id: number; numero: string; nom: string }[];
+  const lastDate = db.prepare('SELECT MAX(date_op) FROM "transaction" WHERE compte_id = ? AND format = ?').pluck();
   const today = localDate(new Date().toISOString());
-  const sources: ImportSource[] = [];
-  const soldes: EbSync['soldes'] = [];
-  const cartesARegler: string[] = [];
+  const rows: CsvRow[] = [];
+  const soldes: { compteId: number; montant: number; date: string }[] = [];
   const comptesEnErreur: string[] = [];
   let derniereErreurBanque: EnableBankingError | null = null;
-  const suivis = c.comptes.filter((a) => !c.comptes_ignores.includes(a.numero));
+  let lus = 0;
   try {
-    for (const a of suivis) {
+    for (const compte of suivis) {
+      const a = c.comptes.find((x) => x.numero === compte.numero);
+      // Compte que la banque ne donne plus dans ce consentement.
+      if (!a) continue;
+      lus++;
       const carte = carteSansDetail(a);
-      const liee = carte ? carteLiee(db, c, a) : null;
-      const last = (carte ? (liee ? lastCarte.get(FORMAT_EB, liee.id) : null) : lastDate.get(FORMAT_EB, { n: a.numero })) as string | null;
+      const last = lastDate.get(compte.id, FORMAT_EB) as string | null;
       const from = last ? new Date(Date.parse(last + 'T00:00:00Z') - OVERLAP_DAYS * 86_400_000).toISOString().slice(0, 10) : null;
       let txs: EbTransaction[];
       try {
@@ -708,25 +627,20 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
         // seront reprises (depuis la dernière importée) à la synchronisation suivante.
         if (!erreurBanque(e)) throw e;
         derniereErreurBanque = e;
-        comptesEnErreur.push(a.nom);
+        comptesEnErreur.push(compte.nom);
         continue;
       }
-      let rows = toRows({ ...a, carte }, txs, { carte: !!carte });
-      // Les opérations d'un compte carte vont sur la carte de Budgeto (et donc sur son compte) ;
-      // sans carte choisie, elles restent « carte inconnue » et la connexion est à configurer.
-      if (carte) rows = rows.map((r) => ({ ...r, numero: liee?.numero_masque ?? a.numero, last4: liee?.last4 ?? carte.last4 ?? a.numero.slice(-4) }));
-      sources.push({ name: `${c.banque} · ${a.nom}`, banque: c.banque, parsed: { rows, errors: [], format: FORMAT_EB } });
-      if (carte && !liee) cartesARegler.push(`${c.banque} · ${a.nom}`);
+      rows.push(...toRows({ ...a, carte }, txs, { carte: !!carte }));
       // L'encours d'une carte n'est pas le solde d'un compte.
       if (carte) continue;
       const b = pickBalance(await fetchBalances(client, a.uid).catch((e) => {
         if (erreurBanque(e)) return [] as EbBalance[];
         throw e;
       }));
-      if (b) soldes.push({ numero: a.numero, montant: cents(b.balance_amount.amount), date: b.reference_date && b.reference_date <= today ? b.reference_date : today });
+      if (b) soldes.push({ compteId: compte.id, montant: cents(b.balance_amount.amount), date: b.reference_date && b.reference_date <= today ? b.reference_date : today });
     }
     // Aucun compte servi : l'erreur de la banque, telle quelle.
-    if (derniereErreurBanque && comptesEnErreur.length === suivis.length) throw derniereErreurBanque;
+    if (derniereErreurBanque && comptesEnErreur.length === lus) throw derniereErreurBanque;
   } catch (e) {
     const msg = (e as Error).message;
     // Session close ou consentement retiré côté banque.
@@ -735,126 +649,12 @@ export async function fetchConnexion(db: DB, client: EbClient, id: number, { fre
     throw e;
   }
   const avertissement = avertissementComptes(c.banque, comptesEnErreur);
-  db.prepare('UPDATE main.connexion_bancaire SET derniere_erreur = ? WHERE id = ?').run(avertissement, id);
-  const sync = { sources, soldes, cartesARegler, comptesEnErreur, avertissement };
-  cache.set(id, { at: Date.now(), sync });
-  return sync;
-}
-
-/**
- * Opérations déjà présentes par une autre source (fichier, autre synchronisation) sur un compte rattaché
- * à la banque : même compte, même montant, à un jour près, chacune ne couvrant qu'une opération. Elles
- * sont écartées, pour qu'une banque d'abord importée par fichier puis connectée n'ait pas de doublons.
- */
-export function sansDoublonsAutresSources(db: DB, sources: ImportSource[]): ImportSource[] {
-  const accountOf = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
-  const autres = db.prepare(
-    `SELECT t.date_op, t.montant FROM "transaction" t LEFT JOIN import_batch b ON b.id = t.import_batch_id
-     WHERE t.account_id = ? AND t.card_id IS NULL AND t.date_op BETWEEN ? AND ? AND (b.id IS NULL OR b.format <> ?)`,
-  );
-  const jour = (d: string) => Date.parse(d + 'T00:00:00Z') / 86_400_000;
-  const carteParNumero = db.prepare("SELECT id FROM card WHERE numero_masque = ?").pluck();
-  const autresCarte = db.prepare(
-    `SELECT COALESCE(t.date_achat, t.date_op) AS date_op, t.montant FROM "transaction" t LEFT JOIN import_batch b ON b.id = t.import_batch_id
-     WHERE t.card_id = ? AND COALESCE(t.date_achat, t.date_op) BETWEEN ? AND ? AND (b.id IS NULL OR b.format <> ?)`,
-  );
-  return sources.map((src) => {
-    const rows = src.parsed.rows;
-    if (!rows.length) return src;
-    if (rows[0].isCard) {
-      // Carte : la date d'achat est la référence commune au fichier et à la banque (2 jours de marge).
-      const cardId = carteParNumero.get(rows[0].numero) as number | undefined;
-      if (!cardId) return src;
-      const ds = rows.map((r) => r.dateAchat ?? r.dateOp).sort();
-      const sh = (d: string, n: number) => new Date((jour(d) + n) * 86_400_000).toISOString().slice(0, 10);
-      const pool = (autresCarte.all(cardId, sh(ds[0], -2), sh(ds[ds.length - 1], 2), FORMAT_EB) as { date_op: string; montant: number }[]).map((t) => ({ ...t, pris: false }));
-      if (!pool.length) return src;
-      const gardees = rows.filter((r) => {
-        const m = pool.find((t) => !t.pris && t.montant === r.montant && Math.abs(jour(t.date_op) - jour(r.dateAchat ?? r.dateOp)) <= 2);
-        if (m) m.pris = true;
-        return !m;
-      });
-      return gardees.length === rows.length ? src : { ...src, parsed: { ...src.parsed, rows: gardees } };
-    }
-    const accId = accountOf.get({ n: rows[0].numero }) as number | undefined;
-    if (!accId) return src;
-    const dates = rows.map((r) => r.dateOp).sort();
-    const shift = (d: string, n: number) => new Date((jour(d) + n) * 86_400_000).toISOString().slice(0, 10);
-    const pool = (autres.all(accId, shift(dates[0], -1), shift(dates[dates.length - 1], 1), FORMAT_EB) as { date_op: string; montant: number }[]).map((t) => ({ ...t, pris: false }));
-    if (!pool.length) return src;
-    const gardees = rows.filter((r) => {
-      const m = pool.find((t) => !t.pris && t.montant === r.montant && Math.abs(jour(t.date_op) - jour(r.dateOp)) <= 1);
-      if (m) m.pris = true;
-      return !m;
-    });
-    return gardees.length === rows.length ? src : { ...src, parsed: { ...src.parsed, rows: gardees } };
-  });
-}
-
-/** Aperçu ; `fresh` relit la banque, sinon une lecture de moins de 10 minutes sert (rechargement de la page). */
-export async function previewConnexion(db: DB, client: EbClient, id: number, { fresh = true } = {}): Promise<ImportPreview & { avertissement: string | null }> {
-  const f = await fetchConnexion(db, client, id, { fresh });
-  return { ...previewSources(db, sansDoublonsAutresSources(db, f.sources)), avertissement: f.avertissement ?? null };
-}
-
-/** Comptes autorisés d'une connexion et leur état dans Budgeto : rattachés à un compte, ignorés, ou à configurer. */
-export interface CompteConnexion {
-  numero: string;
-  nom: string;
-  accountId: number | null;
-  ignore: boolean;
-  /** Compte carte : ses opérations vont sur une carte de Budgeto (`cardId`), pas sur un compte. */
-  carte: boolean;
-  last4: string | null;
-  cardId: number | null;
-  /** Compte de rattachement de la carte. */
-  carteCompteId: number | null;
-}
-
-export function comptesConnexion(db: DB, c: Connexion): CompteConnexion[] {
-  const accountOf = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
-  return c.comptes.map((a) => {
-    const carte = carteSansDetail(a);
-    const liee = carte ? carteLiee(db, c, a) : null;
-    return {
-      numero: a.numero,
-      nom: a.nom,
-      accountId: carte ? null : ((accountOf.get({ n: a.numero }) as number | undefined) ?? null),
-      ignore: c.comptes_ignores.includes(a.numero),
-      carte: !!carte,
-      last4: carte?.last4 ?? null,
-      cardId: liee?.id ?? null,
-      carteCompteId: liee?.account_id ?? null,
-    };
-  });
-}
-
-/** Importe les nouvelles opérations de la connexion, puis enregistre le solde donné par la banque pour chaque compte. */
-export async function syncConnexion(db: DB, client: EbClient, id: number) {
-  const fetched = await fetchConnexion(db, client, id);
-  // Une carte dont le compte débité reste à choisir n'empêche pas d'importer les comptes : ses opérations
-  // arriveront (depuis le début) une fois la carte réglée.
-  const aRegler = new Set(fetched.cartesARegler ?? []);
-  const sources = sansDoublonsAutresSources(db, fetched.sources.filter((s) => !aRegler.has(s.name)));
-  const { soldes } = fetched;
-  const preview = previewSources(db, sources);
-  if (!preview.pret) throw new EnableBankingError('Des comptes de cette banque ne sont pas encore configurés dans Budgeto.', 409);
-  const kept = sources.filter((_, i) => preview.fichiers[i].nouvelles > 0);
-  const result = kept.length ? commitSources(db, kept) : { batches: [] as number[], preview, categorisation: undefined };
-  const batchOf = new Map(kept.map((s, i) => [s.parsed.rows[0]?.numero, result.batches[i]]));
-  const byNumero = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
-  const snap = db.prepare(`INSERT INTO main.balance_snapshot (account_id, date, montant, source, import_batch_id) VALUES (?, ?, ?, 'csv', ?)
-    ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`);
-  for (const s of soldes) {
-    const accId = byNumero.get({ n: s.numero }) as number | undefined;
-    if (accId) snap.run(accId, s.date, s.montant, batchOf.get(s.numero) ?? null);
-  }
-  db.prepare("UPDATE main.connexion_bancaire SET derniere_synchro = datetime('now'), derniere_erreur = ? WHERE id = ?").run(fetched.avertissement ?? null, id);
-  cache.delete(id);
-  return { batches: result.batches, preview, nouvelles: preview.total.nouvelles, categorisation: result.categorisation, avertissement: fetched.avertissement ?? null };
-}
-
-/** Pour les tests. */
-export function clearEbCache(): void {
-  cache.clear();
+  const resultat = importerLignes(db, { source: 'eb', nom: c.banque, format: FORMAT_EB, rows, utilisateurId });
+  db.transaction(() => {
+    const set = db.prepare("UPDATE main.compte SET solde = ?, solde_date = ?, solde_manuel = 0 WHERE id = ?");
+    for (const s of soldes) set.run(s.montant, s.date, s.compteId);
+    db.prepare("UPDATE main.compte SET derniere_synchro = datetime('now') WHERE connexion_id = ? AND suivi = 1").run(id);
+    db.prepare("UPDATE main.connexion_bancaire SET derniere_synchro = datetime('now'), derniere_erreur = ? WHERE id = ?").run(avertissement, id);
+  })();
+  return { ...resultat, avertissement };
 }

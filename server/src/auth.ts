@@ -11,14 +11,14 @@ import {
 } from '@simplewebauthn/server';
 import type { DB } from './db.js';
 import type { Config } from './config.js';
-import { avecEspace, poserAcces, poserEspace } from './acces.js';
+import { avecEspace, poserEspace } from './acces.js';
 import { ipClient, Limiteur } from './limiteur.js';
 
 /**
  * Authentification par passkey (WebAuthn) : plusieurs passkeys par utilisateur, plus des codes
  * de récupération à usage unique. Un utilisateur a une seule connexion et peut être membre de plusieurs
- * espaces (table membre) ; dans chacun il représente une personne (vue Moi) :
- *  - la toute première passkey de l'instance crée le premier utilisateur, gestionnaire du premier espace,
+ * espaces (table membre), avec un rôle dans chacun (édition ou consultation) :
+ *  - la toute première passkey de l'instance crée le premier utilisateur (administrateur) et son espace,
  *    avec le code d'installation quand il y en a un (config.setupToken) ;
  *  - une invitation (lien à usage unique) fait entrer dans un espace : en créant sa connexion, ou avec la sienne
  *    si on en a déjà une ;
@@ -31,18 +31,17 @@ const CHALLENGE_COOKIE = 'bg_chal';
 const SESSION_DAYS = 30;
 const INVITATION_HOURS = 48;
 
+export type Role = 'edition' | 'consultation';
+export const roleValide = (v: unknown): Role => (v === 'consultation' ? 'consultation' : 'edition');
+
 export interface Utilisateur {
   id: number;
   /** Espace ouvert dans cette session ; null si l'utilisateur n'est membre d'aucun espace. */
   espace_id: number | null;
-  /** Ce qui suit vaut pour l'espace ouvert. */
-  personne_id: number | null;
-  gestion: number;
+  /** Rôle dans l'espace ouvert : édition (tout faire) ou consultation (lecture seule). */
+  role: Role;
   /** 1 : administrateur de l'instance (liens d'inscription, liste et suppression des espaces). */
   admin: number;
-  /** 1 : rôle « consultation » (lecture seule dans l'espace ouvert). */
-  consultation: number;
-  vue: 'moi' | 'foyer';
 }
 
 declare module 'fastify' {
@@ -76,9 +75,9 @@ function hasCredentials(db: DB): boolean {
   return (db.prepare('SELECT COUNT(*) FROM credential').pluck().get() as number) > 0;
 }
 
-type Appartenance = { personne_id: number | null; gestion: number; consultation: number; vue: 'moi' | 'foyer' };
+type Appartenance = { role: Role };
 const appartenance = (db: DB, espaceId: number, utilisateurId: number) =>
-  db.prepare('SELECT personne_id, gestion, consultation, vue FROM membre WHERE espace_id = ? AND utilisateur_id = ?').get(espaceId, utilisateurId) as Appartenance | undefined;
+  db.prepare('SELECT role FROM membre WHERE espace_id = ? AND utilisateur_id = ?').get(espaceId, utilisateurId) as Appartenance | undefined;
 
 /** Utilisateur de la session en cours, ou null. L'espace ouvert est celui de la session, s'il en est toujours membre. */
 export function currentUser(db: DB, req: FastifyRequest): Utilisateur | null {
@@ -97,7 +96,7 @@ export function currentUser(db: DB, req: FastifyRequest): Utilisateur | null {
   espaceId ??= (db.prepare('SELECT espace_id FROM membre WHERE utilisateur_id = ? ORDER BY created_at, espace_id LIMIT 1').pluck().get(s.id) as number | undefined) ?? null;
   if (espaceId !== s.session_espace) db.prepare('UPDATE session SET espace_id = ? WHERE id = ?').run(espaceId, s.sid);
   const m = espaceId == null ? undefined : appartenance(db, espaceId, s.id);
-  return { id: s.id, admin: s.admin, espace_id: espaceId, personne_id: m?.personne_id ?? null, gestion: m?.gestion ?? 0, consultation: m?.consultation ?? 0, vue: m?.vue ?? 'foyer' };
+  return { id: s.id, admin: s.admin, espace_id: espaceId, role: m?.role ?? 'edition' };
 }
 
 export function isAuthenticated(db: DB, req: FastifyRequest): boolean {
@@ -114,79 +113,49 @@ export function ouvrirEspace(db: DB, req: FastifyRequest, espaceId: number): boo
   return true;
 }
 
-/** Fait entrer un utilisateur dans un espace, pour y représenter une personne (ou personne). */
-export function ajouterMembre(db: DB, espaceId: number, utilisateurId: number, personneId: number | null, gestion: boolean, consultation = false) {
-  db.prepare('INSERT INTO membre (espace_id, utilisateur_id, personne_id, gestion, consultation) VALUES (?, ?, ?, ?, ?)').run(
-    espaceId,
-    utilisateurId,
-    personneId,
-    gestion ? 1 : 0,
-    consultation && !gestion ? 1 : 0,
-  );
-}
-
-const nomPersonne = (db: DB, personneId: number | null) =>
-  personneId == null ? null : ((db.prepare('SELECT nom FROM main.personne WHERE id = ?').pluck().get(personneId) as string | undefined) ?? null);
-
-/** Crée un utilisateur, membre d'un espace : le premier de l'instance est gestionnaire du premier espace. */
-function createUtilisateur(db: DB, entree: { premier: true } | { espaceId: number; personneId: number }): number {
-  let espaceId: number;
-  let personneId: number | null;
-  if ('premier' in entree) {
-    // Installation neuve ou reprise : le premier espace existe (migration 029) ; recréé s'il a été supprimé.
-    espaceId =
-      (db.prepare('SELECT MIN(id) FROM espace').pluck().get() as number | null) ??
-      Number(db.prepare("INSERT INTO espace (nom) VALUES ('Mon espace')").run().lastInsertRowid);
-    // Foyer d'une seule personne : le premier utilisateur la représente d'office.
-    personneId = (db.prepare('SELECT MIN(id) FROM main.personne WHERE espace_id = ? HAVING COUNT(*) = 1').pluck().get(espaceId) as number | undefined) ?? null;
-  } else ({ espaceId, personneId } = entree);
-  // Le tout premier utilisateur administre l'instance.
-  const id = Number(
-    db.prepare('INSERT INTO utilisateur (nom, espace_id, admin) VALUES (?, ?, ?)').run(nomPersonne(db, personneId), espaceId, 'premier' in entree ? 1 : 0).lastInsertRowid,
-  );
-  ajouterMembre(db, espaceId, id, personneId, 'premier' in entree);
-  return id;
+/** Fait entrer un utilisateur dans un espace, avec un rôle. */
+export function ajouterMembre(db: DB, espaceId: number, utilisateurId: number, role: Role = 'edition') {
+  db.prepare('INSERT INTO membre (espace_id, utilisateur_id, role) VALUES (?, ?, ?)').run(espaceId, utilisateurId, role);
 }
 
 export interface InvitationValide {
   id: number;
   espace_id: number;
   espace: string;
-  personne_id: number;
-  nom: string;
+  role: Role;
   expires_at: string;
-  consultation: number;
 }
 
-/** Invitation valide (non utilisée, non expirée, personne encore sans connexion), ou null. Tous espaces confondus. */
+/** Invitation valide (non utilisée, non expirée), ou null. Tous espaces confondus. */
 export function findInvitation(db: DB, token: unknown): InvitationValide | null {
   if (typeof token !== 'string' || !token) return null;
   return (
     (db
       .prepare(
-        `SELECT i.id, i.espace_id, e.nom AS espace, i.personne_id, p.nom, i.expires_at, i.consultation
-         FROM main.invitation i JOIN main.personne p ON p.id = i.personne_id JOIN espace e ON e.id = i.espace_id
-         WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > datetime('now')
-           AND NOT EXISTS (SELECT 1 FROM membre m WHERE m.espace_id = i.espace_id AND m.personne_id = i.personne_id)`,
+        `SELECT i.id, i.espace_id, e.nom AS espace, i.role, i.expires_at
+         FROM main.invitation i JOIN espace e ON e.id = i.espace_id
+         WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > datetime('now')`,
       )
       .get(sha256(token)) as InvitationValide | undefined) ?? null
   );
 }
 
-/** Utilise une invitation : l'utilisateur entre dans l'espace, pour la personne invitée. */
+/** Utilise une invitation : l'utilisateur entre dans l'espace, avec le rôle prévu. */
 function utiliserInvitation(db: DB, inv: InvitationValide, utilisateurId: number) {
-  ajouterMembre(db, inv.espace_id, utilisateurId, inv.personne_id, false, inv.consultation === 1);
+  ajouterMembre(db, inv.espace_id, utilisateurId, inv.role);
   avecEspace(inv.espace_id, () => db.prepare("UPDATE main.invitation SET used_at = datetime('now') WHERE id = ?").run(inv.id));
 }
 
-/** Crée une invitation pour une personne de l'espace courant : renvoie le jeton (montré une seule fois). */
-export function createInvitation(db: DB, personneId: number, parId: number, consultation = false): { token: string; expires_at: string } {
+/** Crée une invitation dans l'espace courant : renvoie le jeton (montré une seule fois). */
+export function createInvitation(db: DB, role: Role, note: string | null, parId: number): { id: number; token: string; expires_at: string } {
   const token = randomBytes(24).toString('base64url');
-  db.prepare('DELETE FROM main.invitation WHERE personne_id = ? AND used_at IS NULL').run(personneId);
-  db.prepare(`INSERT INTO main.invitation (token_hash, personne_id, cree_par, consultation, expires_at) VALUES (?, ?, ?, ?, datetime('now', '+${INVITATION_HOURS} hours'))`,
-  ).run(sha256(token), personneId, parId, consultation ? 1 : 0);
-  const expires_at = db.prepare('SELECT expires_at FROM invitation WHERE token_hash = ?').pluck().get(sha256(token)) as string;
-  return { token, expires_at };
+  const id = Number(
+    db
+      .prepare(`INSERT INTO main.invitation (token_hash, role, note, cree_par, expires_at) VALUES (?, ?, ?, ?, datetime('now', '+${INVITATION_HOURS} hours'))`)
+      .run(sha256(token), role, note, parId).lastInsertRowid,
+  );
+  const expires_at = db.prepare('SELECT expires_at FROM invitation WHERE id = ?').pluck().get(id) as string;
+  return { id, token, expires_at };
 }
 
 const INSCRIPTION_JOURS = 7;
@@ -310,7 +279,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     const inv = findInvitation(db, req.params.token);
     if (!inv) echec(req);
     if (!inv) return reply.code(404).send({ error: 'Invitation invalide, expirée ou déjà utilisée.' });
-    return { personne: inv.nom, espace: inv.espace, consultation: inv.consultation === 1, expires_at: inv.expires_at };
+    return { espace: inv.espace, role: inv.role, expires_at: inv.expires_at };
   });
 
   /** Invitation acceptée avec sa connexion existante : on entre dans l'espace, qui devient l'espace ouvert. */
@@ -339,11 +308,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     const nom =
       who.kind === 'self'
         ? (db.prepare('SELECT nom FROM utilisateur WHERE id = ?').pluck().get(who.me.id) as string | null)
-        : who.kind === 'invitation'
-          ? who.inv.nom
-          : who.kind === 'inscription'
-            ? texte(req.body?.prenom)
-            : null;
+        : texte(req.body?.prenom);
     // Le premier utilisateur garde l'identifiant historique (passkeys créées avant le multi-utilisateur) ; un nouvel
     // utilisateur reçoit un identifiant aléatoire (il n'a pas encore de numéro).
     const key =
@@ -376,7 +341,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     const who = registrant(req, req.body.invitation, req.body.setupCode, req.body.inscription);
     if (!who) return refusInscription(req, reply);
     const prenom = texte(req.body.prenom);
-    if (who.kind === 'inscription' && !prenom) return reply.code(400).send({ error: 'Votre prénom est obligatoire (60 caractères au plus).' });
+    if ((who.kind === 'inscription' || who.kind === 'invitation') && !prenom) return reply.code(400).send({ error: 'Votre prénom est obligatoire (60 caractères au plus).' });
     const expectedChallenge = takeChallenge(req);
     if (!expectedChallenge) return reply.code(400).send({ error: 'Demande expirée, recommencez.' });
     let verification;
@@ -400,14 +365,19 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
     const utilisateurId = db.transaction(() => {
       let id: number;
       if (who.kind === 'self') id = who.me.id;
-      else if (who.kind === 'first') id = createUtilisateur(db, { premier: true });
+      else if (who.kind === 'first') {
+        // Le tout premier utilisateur administre l'instance et reçoit le premier espace.
+        id = Number(db.prepare('INSERT INTO utilisateur (nom, admin) VALUES (?, 1)').run(prenom).lastInsertRowid);
+        nouvelEspace = creerEspace(db, id, texte(req.body.espace) ?? 'Mon espace', jeuValide(req.body.categories));
+        db.prepare('UPDATE utilisateur SET espace_id = ? WHERE id = ?').run(nouvelEspace, id);
+      }
       else if (who.kind === 'inscription') {
         id = Number(db.prepare('INSERT INTO utilisateur (nom) VALUES (?)').run(prenom).lastInsertRowid);
-        nouvelEspace = creerEspace(db, id, texte(req.body.espace) ?? `Espace de ${prenom}`, prenom, jeuValide(req.body.categories));
+        nouvelEspace = creerEspace(db, id, texte(req.body.espace) ?? `Espace de ${prenom}`, jeuValide(req.body.categories));
         db.prepare('UPDATE utilisateur SET espace_id = ? WHERE id = ?').run(nouvelEspace, id);
         if (who.ins) db.prepare("UPDATE inscription SET used_at = datetime('now'), utilisateur_id = ? WHERE id = ?").run(id, who.ins.id);
       } else {
-        id = Number(db.prepare('INSERT INTO utilisateur (nom, espace_id) VALUES (?, ?)').run(who.inv.nom, who.inv.espace_id).lastInsertRowid);
+        id = Number(db.prepare('INSERT INTO utilisateur (nom, espace_id) VALUES (?, ?)').run(prenom, who.inv.espace_id).lastInsertRowid);
         utiliserInvitation(db, who.inv, id);
       }
       db.prepare('INSERT INTO credential (id, public_key, counter, transports, nom, utilisateur_id) VALUES (?, ?, ?, ?, ?, ?)').run(
@@ -483,11 +453,8 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
       return reply.code(401).send({ error: 'Code de récupération invalide ou déjà utilisé.' });
     }
     db.prepare("UPDATE recovery_code SET used_at = datetime('now') WHERE id = ?").run(row.id);
-    // Code sans utilisateur (installation antérieure au multi-utilisateur) : il revient au premier gestionnaire.
-    const utilisateurId =
-      row.utilisateur_id ??
-      ((db.prepare('SELECT utilisateur_id FROM membre WHERE gestion = 1 ORDER BY espace_id, created_at LIMIT 1').pluck().get() as number | undefined) ??
-        createUtilisateur(db, { premier: true }));
+    if (row.utilisateur_id == null) return reply.code(401).send({ error: 'Code de récupération invalide ou déjà utilisé.' });
+    const utilisateurId = row.utilisateur_id;
     startSession(db, reply, config, utilisateurId);
     return { ok: true };
   });
@@ -516,7 +483,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB, config: Config)
 
 /**
  * Écritures permises en consultation : sa connexion (passkeys, codes, déconnexion), ses espaces (en créer un, passer
- * de l'un à l'autre, quitter celui-ci) et ses préférences dans l'espace (sa personne, sa vue).
+ * de l'un à l'autre, quitter celui-ci) et ses préférences (démarrage rapide masqué).
  */
 const ECRITURES_CONSULTATION = [/^\/api\/auth\//, /^\/api\/admin\//, /^\/api\/espaces(\?|$)/, /^\/api\/espaces\/\d+\/ouvrir(\?|$)/, /^\/api\/espaces\/courant\/moi(\?|$)/, /^\/api\/moi(\?|$)/];
 
@@ -525,7 +492,7 @@ const SANS_ESPACE = [/^\/api\/auth\//, /^\/api\/admin\//, /^\/api\/espaces(\/|$|
 
 /**
  * Exige une session ; l'utilisateur connecté est alors disponible dans `req.utilisateur`, et la requête travaille
- * dans l'espace ouvert (données de cet espace seulement, comptes selon leur visibilité pour sa personne).
+ * dans l'espace ouvert (données de cet espace seulement).
  */
 export function requireAuth(db: DB) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
@@ -536,12 +503,11 @@ export function requireAuth(db: DB) {
       if (SANS_ESPACE.some((r) => r.test(req.url))) return;
       return reply.code(409).send({ error: 'Vous n’êtes membre d’aucun espace : créez le vôtre.', code: 'sans_espace' });
     }
-    if (u.consultation) {
+    if (u.role === 'consultation') {
       const lecture = req.method === 'GET' || req.method === 'HEAD';
       if (!lecture && !ECRITURES_CONSULTATION.some((r) => r.test(req.url)))
         return reply.code(403).send({ error: 'Vous consultez cet espace : vous ne pouvez rien y modifier.', code: 'consultation' });
     }
     poserEspace(u.espace_id);
-    poserAcces(db, u.personne_id);
   };
 }

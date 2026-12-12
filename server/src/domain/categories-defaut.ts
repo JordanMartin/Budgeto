@@ -11,6 +11,8 @@ export interface CategorieDefaut {
   nom: string;
   icone: string;
   couleur?: string;
+  /** Famille du niveau 1 : dépense (défaut), revenu ou épargne. */
+  famille?: 'depense' | 'revenu' | 'epargne';
   enfants?: CategorieDefaut[];
 }
 
@@ -118,7 +120,7 @@ export const CATEGORIES_DEFAUT: CategorieDefaut[] = [
     ['logistique', 'Logistique et envois', 'truck'],
     ['cotisations', 'Cotisations sociales et taxes pro', 'landmark'],
   ]) },
-  { cle: 'revenus', nom: 'Revenus', icone: 'briefcase', couleur: c(14), enfants: sous('revenus', [
+  { cle: 'revenus', nom: 'Revenus', icone: 'briefcase', couleur: c(14), famille: 'revenu', enfants: sous('revenus', [
     ['salaire', 'Salaire', 'briefcase'],
     ['chiffre-affaires', "Chiffre d'affaires (pro)", 'briefcase-pro'],
     ['primes', 'Primes et intéressement', 'sparkles'],
@@ -130,10 +132,14 @@ export const CATEGORIES_DEFAUT: CategorieDefaut[] = [
     ['placements', 'Intérêts et dividendes', 'trending'],
     ['autres', 'Autres revenus', 'euro'],
   ]) },
-  { cle: 'remboursements', nom: 'Remboursements et ventes', icone: 'undo', couleur: c(15), enfants: sous('remboursements', [
+  { cle: 'remboursements', nom: 'Remboursements et ventes', icone: 'undo', couleur: c(15), famille: 'revenu', enfants: sous('remboursements', [
     ['avoirs', 'Avoirs et retours', 'undo'],
     ['notes-de-frais', 'Notes de frais', 'receipt'],
     ['ventes', "Ventes d'occasion", 'store'],
+  ]) },
+  { cle: 'epargne', nom: 'Épargne', icone: 'coins', couleur: c(4), famille: 'epargne', enfants: sous('epargne', [
+    ['livrets', 'Livrets', 'landmark'],
+    ['placements', 'Placements', 'trending'],
   ]) },
 ];
 
@@ -143,7 +149,7 @@ export const CATEGORIES_DEFAUT: CategorieDefaut[] = [
  * une clé par jeu, et la première présente dans l'espace l'emporte.
  */
 export const CATEGORIES_PRO: CategorieDefaut[] = [
-  { cle: 'ca', nom: "Chiffre d'affaires", icone: 'briefcase-pro', couleur: c(14), enfants: sous('ca', [
+  { cle: 'ca', nom: "Chiffre d'affaires", icone: 'briefcase-pro', couleur: c(14), famille: 'revenu', enfants: sous('ca', [
     ['ventes', 'Ventes et prestations', 'store'],
     ['autres', 'Autres produits', 'euro'],
     ['remboursements', 'Remboursements reçus', 'undo'],
@@ -201,6 +207,7 @@ export const CATEGORIES_PRO: CategorieDefaut[] = [
     ['especes', "Retraits d'espèces", 'banknote'],
   ]) },
   { cle: 'autres', nom: 'Autres dépenses', icone: 'tag', couleur: c(12) },
+  { cle: 'tresorerie', nom: 'Épargne et placements', icone: 'coins', couleur: c(4), famille: 'epargne' },
 ];
 
 export type JeuCategories = 'personnel' | 'pro';
@@ -210,36 +217,25 @@ export const jeuValide = (v: unknown): JeuCategories => (v === 'pro' ? 'pro' : '
 /** Toutes les clés livrées (catégories et sous-catégories). */
 export const CLES_DEFAUT = new Set([...CATEGORIES_DEFAUT, ...CATEGORIES_PRO].flatMap((p) => [p.cle, ...(p.enfants ?? []).map((e) => e.cle)]));
 
-const INSTALLEES = 'categories_defaut_installees';
-
-/**
- * Installe les catégories par défaut dans une base neuve (ni catégorie, ni opération), une seule fois :
- * une base dont on a ensuite tout supprimé ne les retrouve pas. Renvoie le nombre de catégories créées.
- */
+/** Installe un jeu de catégories dans l'espace courant (à sa création). Renvoie le nombre de catégories créées. */
 export function installerCategoriesParDefaut(db: DB, jeu: JeuCategories = 'personnel'): number {
-  if (db.prepare('SELECT 1 FROM setting WHERE key = ?').get(INSTALLEES)) return 0;
-  const vide = !db.prepare('SELECT 1 FROM category LIMIT 1').get() && !db.prepare('SELECT 1 FROM "transaction" LIMIT 1').get();
-  let n = 0;
-  db.transaction(() => {
-    if (vide) n = creerCategories(db, JEUX[jeu]);
-    db.prepare('INSERT INTO main.setting (key, value) VALUES (?, ?)').run(INSTALLEES, vide ? '1' : '0');
-  })();
-  return n;
+  return db.transaction(() => creerCategories(db, JEUX[jeu]))();
 }
 
 /** Crée l'arborescence donnée (sans vérifier l'existant) et enregistre les clés. */
 export function creerCategories(db: DB, arbre: CategorieDefaut[]): number {
-  const ins = db.prepare('INSERT INTO main.category (parent_id, nom, couleur, icone) VALUES (?, ?, ?, ?)');
+  const ins = db.prepare('INSERT INTO main.category (parent_id, nom, famille, couleur, icone, ordre) VALUES (?, ?, ?, ?, ?, ?)');
   const cle = db.prepare('INSERT OR REPLACE INTO main.category_cle (cle, category_id) VALUES (?, ?)');
   let n = 0;
-  for (const p of arbre) {
-    const pid = Number(ins.run(null, p.nom, p.couleur ?? null, p.icone).lastInsertRowid);
+  arbre.forEach((p, i) => {
+    const famille = p.famille ?? 'depense';
+    const pid = Number(ins.run(null, p.nom, famille, p.couleur ?? null, p.icone, i + 1).lastInsertRowid);
     cle.run(p.cle, pid);
     n++;
-    for (const e of p.enfants ?? []) {
-      cle.run(e.cle, Number(ins.run(pid, e.nom, e.couleur ?? null, e.icone).lastInsertRowid));
+    (p.enfants ?? []).forEach((e, j) => {
+      cle.run(e.cle, Number(ins.run(pid, e.nom, famille, e.couleur ?? null, e.icone, j + 1).lastInsertRowid));
       n++;
-    }
-  }
+    });
+  });
   return n;
 }

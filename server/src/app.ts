@@ -7,16 +7,14 @@ import type { DB } from './db.js';
 import type { Config } from './config.js';
 import { registerAuthRoutes, requireAuth } from './auth.js';
 import { registerApiRoutes } from './routes.js';
-import { registerMembresRoutes } from './membres.js';
 import { avecPortee } from './acces.js';
 import { registerSourcesRoutes } from './sources.js';
-import { registerDemarrageRoutes } from './demarrage.js';
 import { registerEspacesRoutes } from './espaces.js';
 import { registerAdminRoutes } from './admin.js';
 import type { Fetcher } from './domain/enablebanking.js';
 
 /** Adresse sans les jetons qu'elle peut contenir (invitation). */
-export const masquerJetons = (url: string) => url.replace(/(\/api\/auth\/invitation\/)[^/?#]+/, '$1***');
+export const masquerJetons = (url: string) => url.replace(/(\/api\/auth\/(?:invitation|inscription)\/)[^/?#]+/, '$1***');
 
 /** `ebFetcher` : faux serveur Enable Banking des tests ; `surRoute` : reçoit chaque route déclarée (tests). */
 export async function buildApp(
@@ -37,7 +35,7 @@ export async function buildApp(
   await app.register(cookie);
   if (surRoute) app.addHook('onRoute', (r) => surRoute({ method: r.method, url: r.url }));
 
-  // Chaque requête a sa portée : son espace et les niveaux d'accès aux comptes de l'utilisateur connecté, posés à
+  // Chaque requête a sa portée : son espace, posé à
   // l'authentification (voir acces.ts). Sans espace posé, toute lecture ou écriture de données échoue.
   app.addHook('onRequest', (_req, _reply, done) => avecPortee(done));
   app.get('/api/health', async () => ({ ok: true }));
@@ -47,10 +45,8 @@ export async function buildApp(
   await app.register(async (api) => {
     api.addHook('preHandler', requireAuth(db));
     registerApiRoutes(api, db);
-    registerMembresRoutes(api, db, config);
     registerSourcesRoutes(api, db, config, ebFetcher);
-    registerDemarrageRoutes(api, db);
-    registerEspacesRoutes(api, db);
+    registerEspacesRoutes(api, db, config);
     registerAdminRoutes(api, db, config);
   });
 

@@ -1,5 +1,5 @@
 import type { DB } from '../db.js';
-import { libelleMatcher, normalizeLabel } from './rules.js';
+import { motMatcher, normalizeLabel } from './libelles.js';
 
 /**
  * Annuaire : enseignes et organismes courants (France), livrés avec l'application. Il ne pose aucune
@@ -334,7 +334,7 @@ export function entreeAnnuaire(libelleBrut: string): EntreeAnnuaire | null {
   let e = cache.get(libelleBrut);
   if (e === undefined) {
     const lib = normalizeLabel(libelleBrut);
-    e = ANNUAIRE.find((x) => libelleMatcher('mot', x.variantes)(lib)) ?? null;
+    e = ANNUAIRE.find((x) => motMatcher(x.variantes)(lib)) ?? null;
     if (cache.size > 20000) cache.clear();
     cache.set(libelleBrut, e);
   }
