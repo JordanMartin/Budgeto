@@ -107,10 +107,8 @@ export function guessIcon(name: string | null | undefined): IconKey | null {
 // ---------------------------------------------------------------- Registre (rempli depuis /api/meta)
 
 type Cat = Meta['categories'][number];
-type Acc = Meta['accounts'][number];
 let cats = new Map<number, Cat>();
 let catsByName = new Map<string, Cat>();
-let accounts = new Map<number, Acc>();
 
 /** À appeler à chaque nouvelle valeur de /api/meta : les icônes choisies s'appliquent partout. */
 export function setIconRegistry(meta: Meta | null) {
@@ -122,7 +120,6 @@ export function setIconRegistry(meta: Meta | null) {
     catsByName.set(`${p?.nom ?? ''}›${c.nom}`, c);
     if (!catsByName.has(`*›${c.nom}`)) catsByName.set(`*›${c.nom}`, c);
   }
-  accounts = new Map(meta.accounts.map((a) => [a.id, a]));
 }
 
 /** Icône d'une catégorie : choisie, sinon d'après son nom, sinon celle de sa parente, sinon une étiquette. */
@@ -154,44 +151,6 @@ export function IconBadge({ icon, color, size = 'sm', neutral }: { icon: IconKey
 export function CategoryIcon({ id, name, parent, icon, color, size = 'sm' }: { id?: number | null; name?: string | null; parent?: string | null; icon?: IconKey | null; color?: string | null; size?: IconSize }) {
   if (!name && id == null && !icon) return <IconBadge icon="none" size={size} neutral />;
   return <IconBadge icon={icon ?? categoryIconKey({ id, name, parent })} color={color} size={size} />;
-}
-
-// ---------------------------------------------------------------- Comptes
-
-export const ACCOUNT_ICON_CHOICES: IconKey[] = ['wallet', 'card', 'users', 'piggy', 'trending', 'candlestick', 'shield', 'landmark', 'building', 'house', 'coins', 'banknote', 'briefcase', 'gem', 'baby'];
-
-const ACCOUNT_KEYWORDS: [RegExp, IconKey][] = [
-  [/joint|commun/i, 'users'],
-  [/assurance/i, 'shield'],
-  [/\bpea\b|\bcto\b|titre|bourse|action/i, 'candlestick'],
-  [/livret|\bldds?\b|\bpel\b|\bcel\b|[ée]pargne/i, 'piggy'],
-  [/crypto/i, 'coins'],
-  [/immo|scpi/i, 'building'],
-  [/retraite|\bper\b|perco/i, 'briefcase'],
-];
-const TYPE_ICONS: Record<string, IconKey> = { livret: 'piggy', pea: 'candlestick', cto: 'candlestick', assurance_vie: 'shield', per: 'briefcase', crypto: 'coins' };
-const GROUP_ICONS: Record<string, IconKey> = { courant: 'wallet', epargne: 'piggy', placement: 'trending' };
-
-export function groupIconKey(group: string): IconKey {
-  return GROUP_ICONS[group] ?? 'wallet';
-}
-
-/** Icône d'un compte : choisie, sinon d'après son nom, sinon celle de son rangement dans le patrimoine. */
-export function accountIconKey(ref: { id?: number | null; name?: string | null; group?: string | null; type?: string | null; titulaires?: number[] | null; icone?: string | null }): IconKey {
-  const a = ref.id != null ? accounts.get(ref.id) : undefined;
-  const chosen = ref.icone ?? a?.icone;
-  if (isKey(chosen)) return chosen;
-  // Compte joint (plusieurs titulaires) : icône de personnes.
-  if ((ref.titulaires ?? a?.titulaires ?? []).length > 1) return 'users';
-  const name = ref.name ?? a?.nom ?? '';
-  for (const [re, k] of ACCOUNT_KEYWORDS) if (re.test(name)) return k;
-  const byType = TYPE_ICONS[ref.type ?? a?.type ?? ''];
-  if (byType) return byType;
-  return groupIconKey(ref.group ?? a?.groupe_360 ?? 'courant');
-}
-
-export function AccountIcon({ id, name, group, icone, size = 'md' }: { id?: number | null; name?: string | null; group: string; icone?: string | null; size?: IconSize }) {
-  return <IconBadge icon={accountIconKey({ id, name, group, icone })} color={`var(--group-${group})`} size={size} />;
 }
 
 /** Grille de choix d'icône, groupée, avec filtre ; null = icône proposée automatiquement. */

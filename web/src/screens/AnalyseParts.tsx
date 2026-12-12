@@ -4,8 +4,9 @@
  * jamais par la couleur seule (ton « warning » au-delà de +15 %).
  */
 import { useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, Flag, Minus } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import type { Tx } from '../api';
+import { txLabel } from '../categories';
 import { formatDate } from '../format';
 import { formatCents } from '../format';
 
@@ -14,7 +15,10 @@ export interface CategorySerie {
   nom: string;
   parent: string | null;
   couleur: string | null;
+  icone: string | null;
   total: number;
+  /** Nombre d'opérations. */
+  nb: number;
   mois: number[];
 }
 export interface Stats {
@@ -24,26 +28,21 @@ export interface Stats {
   /** Clés des périodes : AAAA-MM par mois, AAAA-MM-JJ par jour. */
   mois: string[];
   totaux: { mois: string; depenses: number; revenus: number; epargne: number }[];
-  total: { depenses: number; revenus: number; epargne: number; fixes: number };
+  /** reste = revenus − dépenses − épargne. */
+  total: { depenses: number; revenus: number; epargne: number; reste: number };
   depenses: CategorySerie[];
   revenus: CategorySerie[];
-  /** Dépenses et revenus par personne (id null : opérations partagées). */
-  personnes: PersonneSerie[];
+  /** Épargne nette par catégorie : versements moins retraits (négative quand on a puisé dedans). */
+  epargne: CategorySerie[];
 }
-export interface PersonneSerie {
-  id: number | null;
-  nom: string;
-  depenses: { total: number; mois: number[] };
-  revenus: { total: number; mois: number[] };
-}
-/** Qui alimente chaque compte partagé (plusieurs titulaires) : entrées par personne. */
-export interface Alimentation {
-  compte: { id: number; nom: string };
-  titulaires: string[];
-  entrees: { personne: number | null; nom: string; total: number; internes: number; externes: number; nb: number }[];
-  total: number;
-}
-export type Sens = 'depenses' | 'revenus';
+export type Sens = 'depenses' | 'revenus' | 'epargne';
+/** Famille comptée (filtre des opérations) de chaque sens. */
+export const FAMILLE_DE: Record<Sens, string> = { depenses: 'depense', revenus: 'revenu', epargne: 'epargne' };
+export const SENS_LABEL: Record<Sens, { nom: string; de: string; des: string }> = {
+  depenses: { nom: 'Dépenses', de: 'de dépenses', des: 'des dépenses' },
+  revenus: { nom: 'Revenus', de: 'de revenus', des: 'des revenus' },
+  epargne: { nom: 'Épargne', de: 'd’épargne', des: 'de l’épargne' },
+};
 /** Base des écarts : moyenne des autres mois de la période, ou même période un an plus tôt. */
 export type Reference = 'moy' | 'n1';
 
@@ -103,8 +102,8 @@ export function tickLabels(keys: string[]): string[] {
 
 export const monthShort = (m: string) => `${MOIS_COURTS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
-/** Montant arrondi à l'euro, sans signe : une dépense n'est ni un débit rouge ni un crédit. */
-export const euros = (cents: number) => `${Math.round(Math.abs(cents) / 100).toLocaleString('fr-FR')} €`;
+/** Montant arrondi à l'euro. Le signe moins ne paraît que pour un net négatif (plus de remboursements que de dépenses, épargne puisée). */
+export const euros = (cents: number) => `${Math.round(cents / 100) < 0 ? '−' : ''}${Math.abs(Math.round(cents / 100)).toLocaleString('fr-FR')} €`;
 
 export const avg = (a: number[]) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
 
@@ -113,14 +112,13 @@ export const avg = (a: number[]) => (a.length ? a.reduce((s, x) => s + x, 0) / a
  * fausseraient les moyennes. `start` sert à couper de la même façon la période de référence.
  */
 export function trimLeading(data: Stats, start?: number): { data: Stats; start: number } {
-  const first = start ?? data.totaux.findIndex((t) => t.depenses || t.revenus);
+  const first = start ?? data.totaux.findIndex((t) => t.depenses || t.revenus || t.epargne);
   const n = first < 0 ? 0 : first;
   if (!n) return { data, start: 0 };
   const cut = <T extends { mois: number[] }>(l: T[]) => l.map((c) => ({ ...c, mois: c.mois.slice(n) }));
   return {
     start: n,
-    data: { ...data, mois: data.mois.slice(n), totaux: data.totaux.slice(n), depenses: cut(data.depenses), revenus: cut(data.revenus), personnes: data.personnes.map((p) => ({ ...p, depenses: { ...p.depenses, mois: p.depenses.mois.slice(n) }, revenus: { ...p.revenus, mois: p.revenus.mois.slice(n) } })),
-    },
+    data: { ...data, mois: data.mois.slice(n), totaux: data.totaux.slice(n), depenses: cut(data.depenses), revenus: cut(data.revenus), epargne: cut(data.epargne) },
   };
 }
 
@@ -232,8 +230,6 @@ export function RefBar({ value, base, max }: { value: number; base: number | nul
   );
 }
 
-export const txLabel = (t: Tx) => t.libelle_perso || t.libelle_suggere || t.libelle_brut;
-
 /** Liste compacte d'opérations ; un clic ouvre la transaction pour la corriger. */
 export function TxRows({ rows, showCategory, onOpen }: { rows: Tx[]; showCategory?: boolean; onOpen: (t: Tx) => void }) {
   return (
@@ -243,12 +239,9 @@ export function TxRows({ rows, showCategory, onOpen }: { rows: Tx[]; showCategor
         return (
           <li key={t.id}>
             <button type="button" onClick={() => onOpen(t)} title="Ouvrir l’opération">
-              <span className="an-tx-date">{formatDate(t.date_budget, true)}</span>
+              <span className="an-tx-date">{formatDate(t.date, true)}</span>
               <span className="an-tx-label">
-                <span>
-                  {label}
-                  {t.a_verifier ? <Flag className="tx-flag-ico" size={12} strokeWidth={2.2} aria-label="À vérifier" /> : null}
-                </span>
+                <span>{label}</span>
                 {label !== t.libelle_brut ? <span className="bd-tx-raw">{t.libelle_brut}</span> : null}
               </span>
               {showCategory ? <span className="an-tx-cat">{t.categorie_nom ?? 'Sans catégorie'}</span> : null}

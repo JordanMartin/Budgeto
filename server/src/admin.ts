@@ -21,7 +21,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB, config: Config
       .prepare(
         `SELECT e.id, e.nom, e.created_at,
            (SELECT COUNT(*) FROM membre m WHERE m.espace_id = e.id) AS membres,
-           (SELECT group_concat(u.nom, ', ') FROM membre m JOIN utilisateur u ON u.id = m.utilisateur_id WHERE m.espace_id = e.id AND m.gestion = 1) AS gestionnaires,
+           (SELECT group_concat(u.nom, ', ') FROM membre m JOIN utilisateur u ON u.id = m.utilisateur_id WHERE m.espace_id = e.id AND m.role = 'edition') AS editeurs,
            (SELECT COUNT(*) FROM main."transaction" t WHERE t.espace_id = e.id) AS operations,
            (SELECT MAX(s.expires_at) FROM session s WHERE s.espace_id = e.id) AS derniere_session
          FROM espace e ORDER BY e.id`,

@@ -8,7 +8,6 @@
  * Le format est détecté ligne par ligne. Les colonnes sont repérées par position
  * (l'en-tête contient deux fois « Solde »). Le nom du fichier n'est jamais utilisé.
  */
-import type { DB } from '../db.js';
 
 export interface CsvRow {
   /** Numéro de ligne dans le fichier (1 = première ligne). */
@@ -17,10 +16,10 @@ export interface CsvRow {
   dateValeur: string | null;
   libelle: string;
   libelleSuggere: string | null;
-  /** Catégorie donnée par la source (texte ou code brut), traduite à l'import par les correspondances. */
+  /** Catégorie donnée par la source (texte ou code brut) : elle sert de proposition (voir propositions.ts). */
   categorie: string | null;
   categorieParente: string | null;
-  /** Source de la catégorie (bourso, qonto, mcc…) : la table de correspondances est rangée par source. */
+  /** Source de la catégorie (bourso, qonto, mcc…). */
   sourceCategorie?: string | null;
   /** Colonne 7 « Solde » (sic) : montant de l'opération, en centimes. */
   montant: number;
@@ -35,28 +34,13 @@ export interface CsvRow {
    * lui-même (vérifié sur 4 comptes réels 2022-2026). Il est donc daté de la date de valeur à l'import.
    */
   solde: number | null;
-  pointage: boolean | null;
   isCard: boolean;
   last4: string | null;
   /** Vraie date d'une opération carte, extraite du libellé (CARTE 30/11/26 …). */
   dateAchat: string | null;
   /** Identifiant unique de l'opération fourni par la banque (synchronisation par API). */
   idExterne?: string | null;
-  /** Nature de l'opération, déduite par l'importeur selon les conventions de sa banque. */
-  nature: NatureOperation | null;
-  /** Pour un règlement de carte à débit différé : 4 derniers chiffres de la carte réglée. */
-  carteReglee: string | null;
 }
-
-/**
- * Nature d'une opération, indépendante de la banque : chaque importeur la déduit de ce que
- * sa banque fournit (préfixe de libellé, type d'opération de l'API…). Le rapprochement ne lit
- * que cette nature, jamais le libellé.
- */
-export const NATURES_OPERATION = [
-  'carte', 'avoir_carte', 'prelevement', 'virement', 'cheque', 'remise_cheque', 'retrait', 'frais', 'interet', 'reglement_carte',
-] as const;
-export type NatureOperation = (typeof NATURES_OPERATION)[number];
 
 export interface ParseResult {
   rows: CsvRow[];
@@ -108,46 +92,6 @@ function checkDate(iso: string, input: string): string {
 // ---------------------------------------------------------------------------
 // Conventions de libellé Boursorama
 // ---------------------------------------------------------------------------
-
-/** Préfixes Bourso des opérations qui ne sont jamais un virement entre comptes. */
-const PREFIXES_BOURSO: [RegExp, NatureOperation][] = [
-  [/^\s*PRLV\b/i, 'prelevement'],
-  [/^\s*CARTE\b/i, 'carte'],
-  [/^\s*AVOIR\b/i, 'avoir_carte'],
-  [/^\s*RETRAIT\b/i, 'retrait'],
-  [/^\s*(CHQ|CHEQUE)\b/i, 'cheque'],
-  [/^\s*REMISE\b/i, 'remise_cheque'],
-];
-
-/**
- * Nature d'une opération Bourso d'après son libellé :
- *  - « Relevé différé Carte 4810********6565 », « Crédit Carte … » : règlement de carte à débit différé ;
- *  - « *INTER.BRUTS 2026 » : intérêts d'un livret ;
- *  - PRLV, CARTE, AVOIR, RETRAIT, CHQ/CHEQUE, REMISE : prélèvement, carte, chèque… ;
- *  - VIR : virement.
- */
-export function natureBourso(libelle: string): NatureOperation | null {
-  if (carteRegleeBourso(libelle)) return 'reglement_carte';
-  if (/INTER\.?\s*BRUTS/i.test(libelle)) return 'interet';
-  for (const [re, nature] of PREFIXES_BOURSO) if (re.test(libelle)) return nature;
-  if (/^\s*VIR\b/i.test(libelle)) return 'virement';
-  return null;
-}
-
-/** 4 derniers chiffres de la carte réglée par une ligne « Relevé différé Carte 4810********6565 ». */
-export function carteRegleeBourso(libelle: string): string | null {
-  const m = /carte\s+\d{4}\*{4,}(\d{4})/i.exec(libelle);
-  return m ? m[1] : null;
-}
-
-/** Complète la nature et la carte réglée des opérations importées avant que l'importeur les fournisse. */
-export function completerNatureOperations(db: DB): void {
-  const rows = db.prepare('SELECT id, card_id, libelle_brut FROM "transaction" WHERE nature_op IS NULL').all() as {
-    id: number; card_id: number | null; libelle_brut: string;
-  }[];
-  const set = db.prepare('UPDATE main."transaction" SET nature_op = ?, carte_reglee = ? WHERE id = ?');
-  for (const r of rows) set.run(natureBourso(r.libelle_brut), r.card_id ? null : carteRegleeBourso(r.libelle_brut), r.id);
-}
 
 /**
  * Extrait la date d'achat d'un libellé carte : "CARTE 30/11/26 CARREFOUR" ou "AVOIR 05/11/26 VINTED".
@@ -259,12 +203,9 @@ export function parseBoursoCsv(content: string): ParseResult {
         numero,
         libelleCompte: c[9],
         solde: isCard ? null : parseBalance(c[10] ?? ''),
-        pointage: c[11] === 'Oui' ? true : c[11] === 'Non' ? false : null,
         isCard,
         last4: card ? card[1] : null,
         dateAchat: isCard ? extractPurchaseDate(libelle, dateOp) : null,
-        nature: natureBourso(libelle),
-        carteReglee: isCard ? null : carteRegleeBourso(libelle),
       });
     } catch (e) {
       errors.push({ line, message: (e as Error).message });

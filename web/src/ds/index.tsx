@@ -5,16 +5,14 @@
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import {
   ArrowDownUp, Search, ArrowDownLeft, ArrowUpRight, Scale, CircleDashed, Inbox, ListTodo, Landmark, History, RefreshCw, ChartPie, ListFilter, ArrowLeftRight, Users, BanknoteArrowDown, CreditCard, HandCoins, CalendarClock, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, Ellipsis, Eye, FilePen, Flag, House, Layers, Pencil, Info, List, LogOut, Moon, PiggyBank, Plus, SlidersHorizontal, Sparkles,
-  Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, Send, Copy, Trash2, Merge, Plug, KeyRound, ExternalLink, FileSpreadsheet, Clock, User, ArrowRight, ShieldCheck, Server, Link, type LucideIcon,
+  Split, Sun, Tags, TrendingUp, TriangleAlert, Undo2, Upload, Wallet, X, Send, Copy, Trash2, Merge, Plug, KeyRound, ExternalLink, FileSpreadsheet, Clock, User, ArrowRight, ShieldCheck, Server, Link, EyeOff, Wand2, GripVertical, Building2, Zap, type LucideIcon,
 } from 'lucide-react';
 import { formatCents, formatDate } from '../format';
 import { Floating } from './Floating';
-import { AccountIcon, CategoryIcon, IconBadge, groupIconKey } from '../icons';
+import { CategoryIcon } from '../icons';
 
 export { formatCents, formatDate };
 export { Floating, type FloatingProps } from './Floating';
-
-export type TxType = 'normal' | 'transfert_interne' | 'reglement_carte';
 
 const ICONS = {
   upload: Upload, x: X, alert: TriangleAlert, info: Info, check: Check, list: List, wallet: Wallet,
@@ -23,6 +21,7 @@ const ICONS = {
   history: History, refresh: RefreshCw, pie: ChartPie, filter: ListFilter, users: Users, handCoins: HandCoins, search: Search, transfer: ArrowLeftRight,
   logout: LogOut, sun: Sun, moon: Moon, chart: ChartColumn, budget: PiggyBank, tags: Tags, sparkles: Sparkles, split: Split, undo: Undo2, recurring: CalendarClock, income: BanknoteArrowDown, home: House, trending: TrendingUp, more: Ellipsis, coins: Coins, eye: Eye, pencil: Pencil, layers: Layers, releve: FilePen, flag: Flag, send: Send, copy: Copy, trash: Trash2, merge: Merge,
   shield: ShieldCheck, server: Server, link: Link,
+  eyeOff: EyeOff, wand: Wand2, grip: GripVertical, bank: Building2, zap: Zap,
   plug: Plug, key: KeyRound, external: ExternalLink, sheet: FileSpreadsheet, clock: Clock, user: User, arrowRight: ArrowRight,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
@@ -184,59 +183,17 @@ export function Badge({ tone, children }: { tone?: 'neutral' | 'brand' | 'credit
   return <span className={cx('bd-badge', tone && tone !== 'neutral' && 'bd-badge-' + tone)}>{children}</span>;
 }
 
-const TYPES: Partial<Record<TxType, [string, 'neutral' | 'brand']>> = {
-  transfert_interne: ['Interne', 'neutral'],
-  reglement_carte: ['Règlement carte', 'neutral'],
-};
-/**
- * Type d'une opération neutre. Un transfert dont l'autre compte est hors de la sélection (ou invisible) compte comme
- * revenu ou dépense : il est marqué « Apport » ou « Versement » plutôt qu'« Interne ».
- */
-export function TypeBadge({ type, counted, cents }: { type: TxType; counted?: boolean; cents?: number }) {
-  if (counted && type === 'transfert_interne') {
-    const apport = (cents ?? 0) > 0;
-    return (
-      <span title={`Transfert ${apport ? 'depuis' : 'vers'} un compte hors de la sélection : compté comme ${apport ? 'revenu' : 'dépense'}`}>
-        <Badge tone="brand">{apport ? 'Apport' : 'Versement'}</Badge>
-      </span>
-    );
-  }
-  const t = TYPES[type];
-  if (!t) return null;
-  return <Badge tone={t[1]}>{t[0]}</Badge>;
-}
-
-/**
- * Personne d'une opération : pastille à l'initiale (teinte stable par personne) et nom ;
- * sans personne, « Partagée ». `index` = rang de la personne dans le foyer (teinte).
- */
-export function PersonTag({ name, index, label }: { name?: string | null; index?: number; label?: string }) {
-  if (!name)
-    return (
-      <span className="person-tag person-none">
-        <span className="person-dot" aria-hidden="true"><Users size={12} strokeWidth={2} /></span>
-        {label ?? 'Partagée'}
-      </span>
-    );
-  return (
-    <span className="person-tag">
-      <span className="person-dot" data-p={(index ?? name.charCodeAt(0)) % 4} aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
-      {label ?? name}
-    </span>
-  );
-}
-
 export interface CategoryTagProps {
   name?: string | null;
   parent?: string | null;
   color?: string | null;
-  /** Catégorie proposée, pas encore validée : son origine (« Annuaire », « Banque »…). Affichée en pointillé. */
+  /** Catégorie proposée (pas appliquée) : son origine (« banque », « annuaire »). Affichée en pointillé. */
   proposed?: string | null;
 }
 export function CategoryTag({ name, parent, color, proposed }: CategoryTagProps) {
   if (!name) return <span className="bd-cat bd-cat-none"><CategoryIcon size="xs" />Sans catégorie</span>;
   return (
-    <span className={proposed ? 'bd-cat bd-cat-proposed' : 'bd-cat'} title={proposed ? `Proposée (${proposed}), à valider` : undefined}>
+    <span className={proposed ? 'bd-cat bd-cat-proposed' : 'bd-cat'} title={proposed ? `Proposée par ${proposed === 'banque' ? 'la banque' : 'l’annuaire d’enseignes'}` : undefined}>
       <CategoryIcon size="xs" name={name} parent={parent} color={color} />
       {parent ? <span className="bd-cat-parent">{parent + ' › '}</span> : null}
       <span>{name}</span>
@@ -246,50 +203,32 @@ export function CategoryTag({ name, parent, color, proposed }: CategoryTagProps)
 
 export interface TransactionRow {
   id: number;
+  /** Date comptée (celle de l'achat pour une carte) et date de l'opération à la banque. */
   date: string;
-  purchaseDate?: string | null;
+  bankDate?: string | null;
   label: string;
   raw?: string;
   category?: CategoryTagProps | null;
-  /** Nombre de parts quand la transaction est découpée (V2). */
-  parts?: number;
+  /** Catégorie proposée (banque, annuaire) pour une opération à classer. */
+  proposal?: CategoryTagProps | null;
   account: string;
-  card?: string | null;
   cents: number;
-  type: TxType;
-  /** Personne de l'opération (colonne « Personne ») ; null = partagée. */
-  person?: string | null;
-  /** Rang de la personne dans le foyer, pour la teinte de sa pastille. */
-  personIndex?: number;
-  /** Opération marquée « à vérifier ». */
-  flagged?: boolean;
-  /** Transfert compté comme revenu ou dépense : son autre côté sort du périmètre regardé (affiché comme une opération). */
-  counted?: boolean;
-  /** Autre compte (colonne « Autre compte ») : nom, ou masqué (compte non partagé) ; absent = opération avec l'extérieur. */
-  other?: { name: string | null; hidden?: boolean } | null;
+  /** Opération ignorée : hors de l'analyse et du budget. */
+  ignored?: boolean;
+  note?: string | null;
 }
-const TYPE_AVATAR: Partial<Record<TxType, LucideIcon>> = { transfert_interne: ArrowLeftRight, reglement_carte: CreditCard };
-function TxAvatar({ row }: { row: TransactionRow }) {
-  const T = TYPE_AVATAR[row.type];
-  if (T) return <span className="cat-ico cat-ico-md cat-ico-none" aria-hidden="true"><T size={16} strokeWidth={1.9} /></span>;
-  return <CategoryIcon size="md" name={row.category?.name} parent={row.category?.parent} color={row.category?.color} />;
-}
-const NEUTRAL_TYPES: Partial<Record<TxType, 1>> = { transfert_interne: 1, reglement_carte: 1 };
 
-export type TxColumn = 'date' | 'libelle' | 'brut' | 'categorie' | 'personne' | 'compte' | 'autre' | 'carte' | 'montant';
+export type TxColumn = 'date' | 'libelle' | 'brut' | 'categorie' | 'compte' | 'montant';
 export const TX_COLUMNS: { key: TxColumn; label: string; required?: boolean; sortable?: boolean }[] = [
   { key: 'date', label: 'Date', sortable: true },
   { key: 'libelle', label: 'Libellé', required: true, sortable: true },
-  { key: 'brut', label: 'Libellé brut (sous le libellé)' },
-  { key: 'categorie', label: 'Catégorie', sortable: true },
-  { key: 'personne', label: 'Personne' },
-  { key: 'compte', label: 'Compte', sortable: true },
-  { key: 'autre', label: 'Autre compte' },
-  { key: 'carte', label: 'Carte' },
+  { key: 'brut', label: 'Libellé de la banque (sous le libellé)' },
+  { key: 'categorie', label: 'Catégorie' },
+  { key: 'compte', label: 'Compte' },
   { key: 'montant', label: 'Montant', required: true, sortable: true },
 ];
-export const DEFAULT_TX_COLUMNS: TxColumn[] = ['date', 'libelle', 'brut', 'categorie', 'personne', 'compte', 'autre', 'montant'];
-export type TxSortKey = 'date' | 'libelle' | 'categorie' | 'compte' | 'montant';
+export const DEFAULT_TX_COLUMNS: TxColumn[] = ['date', 'libelle', 'brut', 'categorie', 'compte', 'montant'];
+export type TxSortKey = 'date' | 'libelle' | 'montant';
 
 export interface TransactionTableProps {
   rows: TransactionRow[];
@@ -299,26 +238,25 @@ export interface TransactionTableProps {
   columns?: TxColumn[];
   sort?: { key: TxSortKey; dir: 'asc' | 'desc' };
   onSort?: (key: TxSortKey) => void;
-  /** Cases à cocher (catégorie en masse) : opérations cochées, et bascule d'une ligne ou de toute la page. */
+  /** Cases à cocher (classement en masse) : opérations cochées, et bascule d'une ligne ou de toute la page. */
   checked?: Set<number>;
-  onCheck?: (id: number) => void;
+  onCheck?: (id: number, shift: boolean) => void;
   onCheckAll?: (ids: number[], on: boolean) => void;
+  /** Cellule de catégorie remplacée (sélecteur en ligne dans « À classer »). */
+  categoryCell?: (row: TransactionRow) => ReactNode;
 }
-export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAULT_TX_COLUMNS, sort, onSort, checked, onCheck, onCheckAll }: TransactionTableProps) {
+export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAULT_TX_COLUMNS, sort, onSort, checked, onCheck, onCheckAll, categoryCell }: TransactionTableProps) {
   const allChecked = !!checked && rows.length > 0 && rows.every((r) => checked.has(r.id));
   const show = (k: TxColumn) => columns.includes(k) || k === 'libelle' || k === 'montant';
   const visible = TX_COLUMNS.filter((c) => c.key !== 'brut' && show(c.key));
-  // Sans colonne Compte ni Carte, la carte reste visible sous le libellé.
-  const cardInLabel = !show('compte') && !show('carte');
   const head = (c: (typeof TX_COLUMNS)[number]) => {
-    const label = c.key === 'libelle' ? 'Libellé' : c.label;
     const active = sort?.key === c.key;
     const cls = c.key === 'montant' ? 'bd-num' : undefined;
-    if (!c.sortable || !onSort) return <th key={c.key} className={cls}>{label}</th>;
+    if (!c.sortable || !onSort) return <th key={c.key} className={cls}>{c.label}</th>;
     return (
       <th key={c.key} className={cls} aria-sort={active ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
         <button type="button" className={cx('bd-th-sort', active && 'bd-th-sort-on')} onClick={() => onSort(c.key as TxSortKey)}>
-          {label}
+          {c.label}
           <span className="bd-th-arrow" aria-hidden="true">{active ? (sort!.dir === 'asc' ? '↑' : '↓') : '↕'}</span>
         </button>
       </th>
@@ -339,92 +277,55 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
         </thead>
         <tbody>
           {rows.map((r) => {
-            const neutral = !!NEUTRAL_TYPES[r.type] && !r.counted;
-            const budgetDate = r.purchaseDate || r.date;
             const cell: Record<string, ReactNode> = {
               date: (
                 <td key="date" className="bd-tx-date">
-                  {formatDate(budgetDate)}
-                  {r.purchaseDate && r.purchaseDate !== r.date ? <span className="bd-tx-sub">compté le {formatDate(r.date, true)}</span> : null}
+                  {formatDate(r.date)}
+                  {r.bankDate && r.bankDate !== r.date ? <span className="bd-tx-sub">débité le {formatDate(r.bankDate, true)}</span> : null}
                 </td>
               ),
               libelle: (
                 <td key="libelle">
                   <div className="tx-lead">
-                    <TxAvatar row={r} />
+                    {r.ignored ? (
+                      <span className="cat-ico cat-ico-md cat-ico-none" aria-hidden="true"><EyeOff size={16} strokeWidth={1.9} /></span>
+                    ) : (
+                      <CategoryIcon size="md" name={r.category?.name} parent={r.category?.parent} color={r.category?.color} />
+                    )}
                     <div className="tx-lead-text">
-                  <span className="bd-tx-label">
-                    {r.label}
-                    {r.flagged ? (
-                      <span className="tx-flag" title="À vérifier">
-                        <Flag size={12} strokeWidth={2.2} aria-hidden="true" />
-                        À vérifier
+                      <span className="bd-tx-label">
+                        {r.label}
+                        {r.ignored ? <Badge>Ignorée</Badge> : null}
                       </span>
-                    ) : null}
-                    <TypeBadge type={r.type} counted={r.counted} cents={r.cents} />
-                  </span>
-                  {r.raw && show('brut') ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
-                  {cardInLabel && r.card ? <span className="bd-tx-sub">{r.card}</span> : null}
+                      {r.raw && show('brut') ? <span className="bd-tx-raw" title={r.raw}>{r.raw}</span> : null}
+                      {r.note ? <span className="bd-tx-sub">{r.note}</span> : null}
                     </div>
                   </div>
                 </td>
               ),
               categorie: (
-                <td key="categorie" className="tx-cat-cell">
-                  {neutral ? (
-                    <span className="bd-tx-sub">—</span>
-                  ) : r.parts ? (
-                    <span className="bd-cat">
-                      <Icon name="split" />
-                      Découpée en {r.parts} parts
-                    </span>
-                  ) : (
-                    <>
-                      <CategoryTag {...(r.category || {})} />
-                    </>
-                  )}
+                <td key="categorie" className="tx-cat-cell" onClick={categoryCell ? (e) => e.stopPropagation() : undefined}>
+                  {categoryCell ? categoryCell(r) : r.ignored && !r.category ? <span className="bd-tx-sub">—</span> : r.category ? <CategoryTag {...r.category} /> : r.proposal ? <CategoryTag {...r.proposal} /> : <CategoryTag />}
                 </td>
               ),
-              compte: (
-                <td key="compte">
-                  {r.account}
-                  {r.card && !show('carte') ? <span className="bd-tx-sub">{r.card}</span> : null}
-                </td>
-              ),
-              personne: <td key="personne"><PersonTag name={r.person} index={r.personIndex} /></td>,
-              autre: (
-                <td key="autre" className="tx-other">
-                  {r.other?.name ? (
-                    <span className="tx-other-name" title={r.cents < 0 ? `Vers ${r.other.name}` : `Depuis ${r.other.name}`}>
-                      <span className="tx-other-dir" aria-hidden="true">{r.cents < 0 ? '→' : '←'}</span>
-                      <span className="bd-sr">{r.cents < 0 ? 'Vers ' : 'Depuis '}</span>
-                      {r.other.name}
-                    </span>
-                  ) : r.other?.hidden ? (
-                    <span className="bd-tx-sub">Compte non partagé</span>
-                  ) : (
-                    <span className="bd-tx-sub">—</span>
-                  )}
-                </td>
-              ),
-              carte: <td key="carte">{r.card ? r.card.replace(/^Carte (?=…)/, '') : <span className="bd-tx-sub">—</span>}</td>,
+              compte: <td key="compte">{r.account}</td>,
               montant: (
                 <td key="montant" className="bd-num">
-                  <Amount cents={r.cents} variant={neutral ? 'neutral' : 'transaction'} />
+                  <Amount cents={r.cents} variant={r.ignored ? 'neutral' : 'transaction'} />
                 </td>
               ),
             };
             return (
               <tr
                 key={r.id}
-                className={cx(neutral && 'bd-tx-muted', r.flagged && 'bd-tx-flagged', onRowClick && 'bd-tx-clickable', selectedId === r.id && 'bd-tx-selected', checked?.has(r.id) && 'bd-tx-checked')}
+                className={cx(r.ignored && 'bd-tx-muted', onRowClick && 'bd-tx-clickable', selectedId === r.id && 'bd-tx-selected', checked?.has(r.id) && 'bd-tx-checked')}
                 onClick={onRowClick ? () => onRowClick(r) : undefined}
                 tabIndex={onRowClick ? 0 : undefined}
-                onKeyDown={onRowClick ? (e) => e.key === 'Enter' && onRowClick(r) : undefined}
+                onKeyDown={onRowClick ? (e) => e.key === 'Enter' && e.target === e.currentTarget && onRowClick(r) : undefined}
               >
                 {onCheck ? (
                   <td className="bd-tx-check" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                    <input type="checkbox" aria-label={`Cocher ${r.label}`} checked={!!checked?.has(r.id)} onChange={() => onCheck(r.id)} />
+                    <input type="checkbox" aria-label={`Cocher ${r.label}`} checked={!!checked?.has(r.id)} onChange={() => undefined} onClick={(e) => onCheck(r.id, e.shiftKey)} />
                   </td>
                 ) : null}
                 {visible.map((c) => cell[c.key])}
@@ -435,28 +336,6 @@ export function TransactionTable({ rows, onRowClick, selectedId, columns = DEFAU
       </table>
     </div>
   );
-}
-
-const GROUPS = { courant: 'var(--group-courant)', epargne: 'var(--group-epargne)', placement: 'var(--group-placement)' };
-export interface AccountItem {
-  id?: number;
-  name: string;
-  institution: string;
-  cents: number;
-  asOf?: string | null;
-  manual?: boolean;
-  stale?: boolean;
-  /** Libellé du badge d'alerte quand stale (par défaut « Relevé du … »). */
-  staleLabel?: string;
-  pendingCents?: number;
-  /**
-   * Compte de passage (externe, sans solde) : aucun montant au solde, seulement ce que les comptes visibles
-   * lui ont versé dans le mois (négatif : ce qu'il leur a versé).
-   */
-  passage?: { fluxCents: number };
-  action?: ReactNode;
-  /** Actions du compte, regroupées dans un menu « … » en bout de ligne. */
-  menu?: RowMenuItem[];
 }
 
 export interface RowMenuItem {
@@ -518,64 +397,6 @@ export function MenuKeys({ children }: { children: ReactNode }) {
     </div>
   );
 }
-export function AccountGroup({ group, title, accounts, menu }: { group: keyof typeof GROUPS; title: string; accounts: AccountItem[]; menu?: RowMenuItem[] }) {
-  const total = accounts.reduce((a, x) => a + (x.cents || 0), 0);
-  return (
-    <section className="bd-acc">
-      <header className="bd-acc-head">
-        <h3 className="bd-acc-title">
-          <IconBadge icon={groupIconKey(group)} color={`var(--group-${group})`} size="sm" />
-          {title}
-        </h3>
-        <span className="bd-acc-head-right">
-          <Amount cents={total} variant="balance" size="lg" />
-          {menu?.length ? <RowMenu items={menu} label={`Actions : ${title}`} /> : null}
-        </span>
-      </header>
-      {accounts.length === 0 ? <div className="bd-acc-row bd-acc-empty">Aucun compte dans ce groupe</div> : null}
-      {accounts.map((a) => (
-        <div className={['bd-acc-row', a.menu?.length ? 'has-menu' : '', a.passage ? 'is-passage' : ''].filter(Boolean).join(' ')} key={a.id ?? a.name}>
-          <div className="tx-lead">
-            <AccountIcon id={a.id} name={a.name} group={group} />
-            <div>
-            <div className="bd-acc-name">{a.name}</div>
-            <div className="bd-acc-meta">
-              <span>{a.institution}</span>
-              {a.pendingCents ? <span>en-cours cartes {formatCents(a.pendingCents)}</span> : null}
-              {a.action}
-            </div>
-            </div>
-          </div>
-          {a.passage ? (
-            <div className="bd-acc-right">
-              <span className="bd-acc-nosolde">Sans solde</span>
-              <div className="bd-acc-meta" style={{ justifyContent: 'flex-end' }}>
-                <span>
-                  {a.passage.fluxCents
-                    ? `${formatCents(Math.abs(a.passage.fluxCents))} ${a.passage.fluxCents > 0 ? 'reçus' : 'versés'} ce mois`
-                    : 'rien ce mois-ci'}
-                </span>
-              </div>
-            </div>
-          ) : (
-          <div className="bd-acc-right">
-            <Amount cents={a.cents} variant="balance" />
-            <div className="bd-acc-meta" style={{ justifyContent: 'flex-end' }}>
-              {a.stale ? (
-                <Badge tone="warning">{a.staleLabel ?? (a.asOf ? 'Relevé du ' + formatDate(a.asOf) : 'Aucun relevé')}</Badge>
-              ) : a.asOf ? (
-                <span>{(a.manual ? 'relevé du ' : a.staleLabel !== undefined ? 'cours au ' : 'au ') + formatDate(a.asOf)}</span>
-              ) : null}
-            </div>
-          </div>
-          )}
-          {a.menu?.length ? <RowMenu items={a.menu} label={`Actions sur ${a.name}`} /> : null}
-        </div>
-      ))}
-    </section>
-  );
-}
-
 export interface StatProps {
   label: string;
   value?: ReactNode;
@@ -782,8 +603,8 @@ export function Dropzone({ onFiles, title, hint }: { onFiles: (files: File[]) =>
       }}
     >
       <Icon name="upload" />
-      <p className="bd-drop-title">{over ? 'Déposez pour analyser' : title || 'Glissez vos exports CSV Boursorama'}</p>
-      <p className="bd-drop-hint">{hint || 'ou cliquez pour choisir · plusieurs fichiers acceptés · aperçu avant import'}</p>
+      <p className="bd-drop-title">{over ? 'Déposez pour importer' : title || 'Glissez vos fichiers CSV'}</p>
+      <p className="bd-drop-hint">{hint || 'ou cliquez pour choisir · plusieurs fichiers acceptés'}</p>
       <input
         ref={ref}
         type="file"

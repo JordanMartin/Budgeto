@@ -5,16 +5,15 @@
  * GET /v2/organization (comptes et soldes), GET /v2/transactions (opérations réglées, paginées).
  *
  * Tout ce qui est propre à Qonto s'arrête ici : chaque opération devient une CsvRow ordinaire
- * (nature de l'opération d'après son type Qonto, libellé brut aux préfixes usuels CARTE, PRLV, VIR…,
+ * (libellé brut aux préfixes usuels CARTE, PRLV, VIR…,
  * solde après opération, identifiant Qonto pour le dédoublonnage), puis suit le même chemin
  * qu'un import de fichier.
  */
 import { ESPACE_INSTANCE, espaceCourant } from '../acces.js';
 import { chiffrer, dechiffrer } from '../secrets.js';
 import type { DB } from '../db.js';
-import { qontoIgnores } from './suppression.js';
-import type { CsvRow, NatureOperation } from './csv.js';
-import { commitSources, previewSources, type ImportPreview, type ImportSource } from './importer.js';
+import type { CsvRow } from './csv.js';
+import { importerLignes, type ResultatImport } from './importer.js';
 
 /** Production par défaut ; QONTO_API_URL (+ QONTO_STAGING_TOKEN) pour viser le bac à sable de Qonto. */
 export const QONTO_API = process.env.QONTO_API_URL || 'https://thirdparty.qonto.com';
@@ -162,24 +161,10 @@ export async function fetchTransactions(fetcher: Fetcher, creds: QontoCredential
 // Conversion en lignes d'import
 // ---------------------------------------------------------------------------
 
-/** Date du jour (AAAA-MM-JJ) d'un instant, dans le fuseau du foyer. */
+/** Date du jour (AAAA-MM-JJ) d'un instant, dans le fuseau de l'installation. */
 export function localDate(iso: string, timeZone = process.env.TZ || 'Europe/Paris'): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 }
-
-/** Nature de l'opération d'après son type Qonto : c'est elle que lit le rapprochement. */
-const NATURES: Record<string, NatureOperation> = {
-  card: 'carte',
-  direct_debit: 'prelevement',
-  direct_debit_hold: 'prelevement',
-  direct_debit_collection: 'prelevement',
-  transfer: 'virement',
-  income: 'virement',
-  swift_income: 'virement',
-  recall: 'virement',
-  cheque: 'cheque',
-  qonto_fee: 'frais',
-};
 
 /** Préfixe ajouté au libellé, pour la lecture et les règles de catégorisation (le rapprochement ne s'en sert pas). */
 const PREFIXES: Record<string, string> = {
@@ -272,14 +257,11 @@ export function toRows(account: QontoBankAccount, txs: QontoTransaction[], timeZ
       numero: account.iban.replace(/\s/g, '').toUpperCase(),
       libelleCompte: account.name,
       solde: null,
-      pointage: null,
       isCard: false,
       last4: null,
       // Date du paiement quand il est réglé plus tard (paiement carte) : elle porte le budget.
       dateAchat: emitted && emitted !== dateOp ? emitted : null,
       idExterne: `qonto:${t.id}`,
-      nature: NATURES[t.operation_type] ?? null,
-      carteReglee: null,
     };
   });
   // Solde de fin de journée : celui de la dernière opération réglée du jour (tri par date de règlement).
@@ -296,52 +278,41 @@ export function toRows(account: QontoBankAccount, txs: QontoTransaction[], timeZ
 // Synchronisation
 // ---------------------------------------------------------------------------
 
-export interface QontoSync {
-  sources: ImportSource[];
-  comptes: { iban: string; nom: string; solde: number }[];
-}
+const normIban = (s: string) => s.replace(/\s/g, '').toUpperCase();
 
-/** Lit les comptes et les opérations depuis la dernière synchronisation (moins une marge), ou tout l'historique. */
-export async function fetchQonto(db: DB, fetcher: Fetcher = fetch as unknown as Fetcher, creds = qontoCredentials(db)): Promise<QontoSync> {
+/** Comptes Qonto : chacun devient un compte de Budgeto, non suivi tant que l'utilisateur ne l'a pas choisi. */
+export async function enregistrerComptesQonto(db: DB, fetcher: Fetcher = fetch as unknown as Fetcher, creds: QontoCredentials | null = qontoCredentials(db)): Promise<number> {
   if (!creds) throw new QontoError('Qonto n’est pas connecté : renseignez l’identifiant et la clé secrète.');
-  // Comptes écartés (supprimés de Budgeto, par exemple) : laissés de côté.
-  const ignores = new Set(qontoIgnores(db));
-  const accounts = (await fetchBankAccounts(fetcher, creds)).filter((a) => !ignores.has(a.iban.replace(/\s/g, '').toUpperCase()));
-  const lastDate = db.prepare(
-    `SELECT MAX(t.date_op) FROM "transaction" t JOIN import_batch b ON b.id = t.import_batch_id
-     JOIN account a ON a.id = t.account_id
-     WHERE b.format = ? AND b.statut = 'imported' AND (a.numero = @n OR UPPER(REPLACE(a.iban, ' ', '')) = @n)`,
-  ).pluck();
-  const sources: ImportSource[] = [];
-  for (const a of accounts) {
-    const iban = a.iban.replace(/\s/g, '').toUpperCase();
-    const last = lastDate.get(FORMAT, { n: iban }) as string | null;
+  const accounts = await fetchBankAccounts(fetcher, creds);
+  const connu = db.prepare('SELECT id FROM compte WHERE numero = ?').pluck();
+  db.transaction(() => {
+    for (const a of accounts) {
+      const id = connu.get(normIban(a.iban)) as number | undefined;
+      if (id) db.prepare("UPDATE main.compte SET source = 'qonto' WHERE id = ?").run(id);
+      else db.prepare("INSERT INTO main.compte (nom, numero, institution, source, suivi) VALUES (?, ?, ?, 'qonto', 0)").run(a.name, normIban(a.iban), BANQUE);
+    }
+  })();
+  return accounts.length;
+}
+
+/** Importe les nouvelles opérations des comptes Qonto suivis, puis enregistre le solde actuel de chacun. */
+export async function syncQonto(db: DB, fetcher: Fetcher = fetch as unknown as Fetcher, utilisateurId: number | null = null, today = localDate(new Date().toISOString())): Promise<ResultatImport> {
+  const creds = qontoCredentials(db);
+  if (!creds) throw new QontoError('Qonto n’est pas connecté : renseignez l’identifiant et la clé secrète.');
+  const suivis = new Map((db.prepare("SELECT id, numero FROM compte WHERE source = 'qonto' AND suivi = 1").all() as { id: number; numero: string }[]).map((c) => [c.numero, c.id]));
+  const lastDate = db.prepare('SELECT MAX(date_op) FROM "transaction" WHERE compte_id = ? AND format = ?').pluck();
+  const rows: CsvRow[] = [];
+  const soldes: { compteId: number; montant: number }[] = [];
+  for (const a of await fetchBankAccounts(fetcher, creds)) {
+    const compteId = suivis.get(normIban(a.iban));
+    if (!compteId) continue;
+    const last = lastDate.get(compteId, FORMAT) as string | null;
     const from = last ? new Date(Date.parse(last + 'T00:00:00Z') - OVERLAP_DAYS * 86_400_000).toISOString() : null;
-    const txs = await fetchTransactions(fetcher, creds, a.id, from);
-    sources.push({ name: `Qonto · ${a.name}`, banque: BANQUE, parsed: { rows: toRows(a, txs), errors: [], format: FORMAT } });
+    rows.push(...toRows(a, await fetchTransactions(fetcher, creds, a.id, from)));
+    soldes.push({ compteId, montant: a.balance_cents });
   }
-  return { sources, comptes: accounts.map((a) => ({ iban: a.iban.replace(/\s/g, '').toUpperCase(), nom: a.name, solde: a.balance_cents })) };
-}
-
-export async function previewQonto(db: DB, fetcher?: Fetcher): Promise<ImportPreview> {
-  return previewSources(db, (await fetchQonto(db, fetcher)).sources);
-}
-
-/** Importe les nouvelles opérations, puis enregistre le solde actuel de chaque compte. */
-export async function syncQonto(db: DB, fetcher?: Fetcher, today = localDate(new Date().toISOString())) {
-  const { sources, comptes } = await fetchQonto(db, fetcher);
-  // Une synchronisation sans nouveauté sur un compte n'ajoute pas de ligne à l'historique des imports.
-  const preview = previewSources(db, sources);
-  if (!preview.pret) throw new QontoError('Des comptes Qonto ne sont pas encore configurés dans Budgeto.', 409);
-  const kept = sources.filter((_, i) => preview.fichiers[i].nouvelles > 0);
-  const result = kept.length ? commitSources(db, kept) : { batches: [] as number[], preview, categorisation: undefined };
-  const batchOf = new Map(kept.map((s, i) => [s, result.batches[i]]));
-  const byIban = db.prepare("SELECT id FROM account WHERE numero = @n OR UPPER(REPLACE(iban, ' ', '')) = @n ORDER BY numero = @n DESC LIMIT 1").pluck();
-  const snap = db.prepare(`INSERT INTO main.balance_snapshot (account_id, date, montant, source, import_batch_id) VALUES (?, ?, ?, 'csv', ?)
-    ON CONFLICT (account_id, date, source) DO UPDATE SET montant = excluded.montant`);
-  comptes.forEach((c, i) => {
-    const id = byIban.get({ n: c.iban }) as number | undefined;
-    if (id) snap.run(id, today, c.solde, batchOf.get(sources[i]) ?? null);
-  });
-  return { batches: result.batches, preview, nouvelles: preview.total.nouvelles, categorisation: result.categorisation };
+  const resultat = importerLignes(db, { source: 'qonto', nom: BANQUE, format: FORMAT, rows, utilisateurId });
+  const set = db.prepare("UPDATE main.compte SET solde = ?, solde_date = ?, solde_manuel = 0, derniere_synchro = datetime('now') WHERE id = ?");
+  db.transaction(() => soldes.forEach((s) => set.run(s.montant, today, s.compteId)))();
+  return resultat;
 }

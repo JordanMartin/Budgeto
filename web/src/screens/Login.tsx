@@ -6,7 +6,7 @@ import { RecoveryCodes } from './RecoveryCodes';
 import { ChoixCategories, type JeuCategories } from './Espaces';
 
 /**
- * Connexion par passkey. Au tout premier lancement : création de la première passkey.
+ * Connexion par passkey. Au tout premier lancement : création du premier compte et de son espace.
  * Avec une invitation : la personne invitée crée sa propre passkey.
  */
 export function Login({
@@ -38,11 +38,11 @@ export function Login({
     api(`/api/auth/inscription/${encodeURIComponent(inscription)}`).catch((e) => setLienInvalide((e as Error).message));
   }, [inscription]);
   const [installCode, setInstallCode] = useState('');
-  const [invite, setInvite] = useState<{ personne: string; espace?: string; consultation?: boolean; expires_at: string } | null>(null);
+  const [invite, setInvite] = useState<{ espace: string; role: 'edition' | 'consultation'; expires_at: string } | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
   useEffect(() => {
     if (!invitation) return;
-    api<{ personne: string; espace?: string; consultation?: boolean; expires_at: string }>(`/api/auth/invitation/${encodeURIComponent(invitation)}`)
+    api<{ espace: string; role: 'edition' | 'consultation'; expires_at: string }>(`/api/auth/invitation/${encodeURIComponent(invitation)}`)
       .then(setInvite)
       .catch((e) => setInviteError((e as Error).message));
   }, [invitation]);
@@ -68,8 +68,9 @@ export function Login({
   const register = () =>
     run(async () => {
       const code = setupCode && !invitation ? { setupCode: installCode.trim() } : {};
-      const compte = inscrire ? { inscription: inscrire, prenom: prenom.trim(), espace: nomEspace.trim() || undefined, categories: jeu } : {};
-      const optionsJSON = await api('/api/auth/register/options', { body: invitation ? { invitation } : { ...code, ...compte } });
+      const qui = { prenom: prenom.trim(), espace: nomEspace.trim() || undefined, categories: jeu };
+      const compte = inscrire ? { inscription: inscrire, ...qui } : invitation ? { prenom: prenom.trim() } : qui;
+      const optionsJSON = await api('/api/auth/register/options', { body: invitation ? { invitation, ...compte } : { ...code, ...compte } });
       const response = await startRegistration({ optionsJSON });
       const r = await api<{ recoveryCodes?: string[] }>('/api/auth/register/verify', { body: { response, nom: 'Première passkey', invitation, ...code, ...compte } });
       if (r.recoveryCodes) setCodes(r.recoveryCodes);
@@ -112,7 +113,7 @@ export function Login({
               </div>
             </Panel>
           ) : (
-            <Panel title="Créer votre compte" subtitle="Votre espace : vos comptes, vos catégories et votre budget, à vous seul tant que vous n’invitez personne.">
+            <Panel title="Créer votre compte" subtitle="Votre espace : vos comptes, vos opérations et vos catégories, à vous seul tant que vous n’invitez personne.">
               <form className="stack" onSubmit={(e) => (e.preventDefault(), register())}>
                 <Field label="Votre prénom" value={prenom} onChange={(e) => setPrenom(e.target.value)} maxLength={60} autoComplete="given-name" autoFocus />
                 <Field label="Nom de votre espace" hint={`Facultatif. Par défaut : « Espace de ${prenom.trim() || '…'} ».`} value={nomEspace} onChange={(e) => setNomEspace(e.target.value)} maxLength={60} />
@@ -128,26 +129,30 @@ export function Login({
           inviteError ? (
             <Panel title="Invitation">
               <div className="stack">
-                <Alert tone="danger" title="Lien inutilisable">{inviteError} Demandez un nouveau lien à la personne qui gère le foyer.</Alert>
+                <Alert tone="danger" title="Lien inutilisable">{inviteError} Demandez un nouveau lien à la personne qui vous a invité.</Alert>
                 <Button onClick={onCancel}>Aller à la connexion</Button>
               </div>
             </Panel>
           ) : invite ? (
-            <Panel title={`Bienvenue, ${invite.personne}`} subtitle={`Vous êtes invité à rejoindre l’espace « ${invite.espace ?? 'Budgeto'} »${invite.consultation ? ', en consultation' : ''}.`}>
-              <div className="stack">
+            <Panel title="Bienvenue" subtitle={`Vous êtes invité à rejoindre l’espace « ${invite.espace} », en ${invite.role === 'consultation' ? 'consultation' : 'édition'}.`}>
+              <form className="stack" onSubmit={(e) => (e.preventDefault(), register())}>
+                <Field label="Votre prénom" value={prenom} onChange={(e) => setPrenom(e.target.value)} maxLength={60} autoComplete="given-name" autoFocus />
                 <p className="muted" style={{ margin: 0 }}>
                   Créez votre passkey : elle vous connecte avec votre propre accès.{' '}
-                  {invite.consultation ? 'Vous verrez les comptes partagés avec vous et leur budget, sans pouvoir les modifier.' : `Vous verrez vos opérations en vue « ${invite.personne} », et celles partagées en vue « Foyer ».`} Des codes de récupération s’afficheront juste après.
+                  {invite.role === 'consultation' ? 'Vous verrez tout l’espace, sans pouvoir le modifier.' : 'Vous pourrez tout faire dans l’espace.'} Des codes de récupération s’afficheront juste après.
                 </p>
                 {error ? <Alert tone="danger" title="Passkey non créée">{error}</Alert> : null}
-                <Button variant="primary" onClick={register} disabled={busy}>Créer ma passkey</Button>
+                <Button variant="primary" type="submit" disabled={busy || !prenom.trim()}>Créer ma passkey</Button>
                 <Button variant="quiet" onClick={onCancel}>J’ai déjà une connexion : me connecter puis rejoindre</Button>
-              </div>
+              </form>
             </Panel>
           ) : null
         ) : setup ? (
-          <Panel title="Créer votre passkey" subtitle="Premier lancement : aucune passkey n’est encore enregistrée.">
-            <div className="stack">
+          <Panel title="Bienvenue dans Budgeto" subtitle="Premier lancement : créez votre compte et votre espace.">
+            <form className="stack" onSubmit={(e) => (e.preventDefault(), register())}>
+              <Field label="Votre prénom" value={prenom} onChange={(e) => setPrenom(e.target.value)} maxLength={60} autoComplete="given-name" autoFocus />
+              <Field label="Nom de votre espace" hint="Facultatif. Par défaut : « Mon espace »." value={nomEspace} onChange={(e) => setNomEspace(e.target.value)} maxLength={60} />
+              <ChoixCategories value={jeu} onChange={setJeu} />
               <p className="muted" style={{ margin: 0 }}>
                 La passkey protège l’accès à toutes vos données. Des codes de récupération seront affichés juste après.
               </p>
@@ -161,8 +166,8 @@ export function Login({
                   autoComplete="off"
                 />
               ) : null}
-              <Button variant="primary" onClick={register} disabled={busy || (!!setupCode && !installCode.trim())}>Créer une passkey</Button>
-            </div>
+              <Button variant="primary" type="submit" disabled={busy || !prenom.trim() || (!!setupCode && !installCode.trim())}>Créer ma passkey</Button>
+            </form>
           </Panel>
         ) : (
           <Panel title="Connexion">

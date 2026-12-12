@@ -1,10 +1,10 @@
-/** Barre d'outils de l'Analyse : période (raccourcis + plage de mois), sens, comptes, catégories, recherche. */
+/** Barre d'outils de l'Analyse : période (raccourcis + plage de mois), sens, comptes, catégories, recherche. Le sélecteur de période sert aussi au Budget. */
 import { useEffect, useRef, useState } from 'react';
 import { CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import type { Meta } from '../api';
 import { CategoryChecklist } from '../CategoryPicker';
 import { Floating, Segmented } from '../ds';
-import { foyerOf } from '../personnes';
+import { ComptesFilter } from '../parts';
 import { addMonths, monthsBetween, monthShort, ym, type Reference, type Sens } from './AnalyseParts';
 
 export type Preset = 'mois' | 'mois-1' | '6m' | '12m' | 'annee' | 'annee-1' | 'tout' | 'perso';
@@ -64,7 +64,7 @@ export function shiftPeriode(p: Periode, dir: -1 | 1): Periode {
 
 const MOIS_GRILLE = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
-function PeriodPicker({ value, onChange, reference, onReference }: { value: Periode; onChange: (p: Periode) => void; reference: Reference; onReference: (r: Reference) => void }) {
+export function PeriodPicker({ value, onChange, reference, onReference }: { value: Periode; onChange: (p: Periode) => void; /** Référence des écarts (Analyse seulement). */ reference?: Reference; onReference?: (r: Reference) => void }) {
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState(Number(value.to.slice(0, 4)));
   const [start, setStart] = useState<string | null>(null);
@@ -161,7 +161,7 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
               </div>
             </div>
           ))}
-          <div className="an-cal-ref">
+          {reference && onReference ? <div className="an-cal-ref">
             <span className="caption">Écarts calculés par rapport à</span>
             <Segmented
               label="Référence des écarts"
@@ -172,106 +172,14 @@ function PeriodPicker({ value, onChange, reference, onReference }: { value: Peri
               value={reference}
               onChange={onReference}
             />
-          </div>
+          </div> : null}
         </div>
       </Floating>
     </div>
   );
 }
 
-/** Comptes retenus : aucun coché = tous les comptes ; la valeur est la liste d'identifiants séparés par des virgules. */
-function AccountFilter({ meta, value, onChange }: { meta: Meta | null; value: string; onChange: (v: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const accounts = meta?.accounts.filter((a) => a.nature === 'imported' && a.actif) ?? [];
-  const ids = value ? value.split(',').map(Number) : [];
-  const chosen = accounts.filter((a) => ids.includes(a.id));
-  if (accounts.length < 2 && !chosen.length) return null;
-  const toggle = (id: number) => onChange((ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]).join(','));
-  const label = chosen.length === 0 ? null : chosen.length === 1 ? chosen[0].nom : `${chosen.length} comptes`;
-  return (
-    <div className="pop-anchor" ref={ref}>
-      <button type="button" className={label ? 'bd-chip bd-chip-active' : 'bd-chip'} aria-expanded={open} onClick={() => setOpen(!open)}>
-        {label ? (
-          <>
-            {chosen.length === 1 ? 'Compte' : 'Comptes'} : <b>{label}</b>
-          </>
-        ) : (
-          'Tous les comptes'
-        )}
-        <ChevronDown size={14} aria-hidden="true" />
-      </button>
-      {label ? (
-        <button type="button" className="an-chip-x" aria-label="Retirer le filtre de comptes" onClick={() => onChange('')}>
-          <X size={12} />
-        </button>
-      ) : null}
-      <Floating anchor={ref} open={open} onClose={() => setOpen(false)} align="end" className="popover" role="dialog" aria-label="Comptes">
-        <div className="check-list">
-          <label>
-            <input type="checkbox" checked={ids.length === 0} onChange={() => onChange('')} />
-            Tous les comptes
-          </label>
-          {accounts.map((a) => (
-            <label key={a.id}>
-              <input type="checkbox" checked={ids.includes(a.id)} onChange={() => toggle(a.id)} />
-              {a.nom}
-            </label>
-          ))}
-        </div>
-        <p className="caption">Cochez un ou plusieurs comptes.</p>
-      </Floating>
-    </div>
-  );
-}
-
-/** Personnes retenues : identifiants, « aucune » = opérations partagées. Masqué tant que le foyer compte moins de 2 personnes. */
-function PersonFilter({ meta, value, onChange }: { meta: Meta | null; value: string[]; onChange: (v: string[]) => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const foyer = foyerOf(meta);
-  if (foyer.length < 2 && !value.length) return null;
-  const options = [...foyer.map((p) => ({ value: String(p.id), label: p.nom })), { value: 'aucune', label: 'Partagées' }];
-  const chosen = options.filter((o) => value.includes(o.value));
-  const toggle = (v: string) => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
-  const label = chosen.length === 0 ? null : chosen.map((o) => o.label).join(', ');
-  return (
-    <div className="pop-anchor" ref={ref}>
-      <button type="button" className={label ? 'bd-chip bd-chip-active' : 'bd-chip'} aria-expanded={open} onClick={() => setOpen(!open)}>
-        {label ? (
-          <>
-            Personne : <b>{label}</b>
-          </>
-        ) : (
-          'Toutes les personnes'
-        )}
-        <ChevronDown size={14} aria-hidden="true" />
-      </button>
-      {label ? (
-        <button type="button" className="an-chip-x" aria-label="Retirer le filtre de personnes" onClick={() => onChange([])}>
-          <X size={12} />
-        </button>
-      ) : null}
-      <Floating anchor={ref} open={open} onClose={() => setOpen(false)} align="end" className="popover" role="dialog" aria-label="Personnes">
-        <div className="check-list">
-          <label>
-            <input type="checkbox" checked={value.length === 0} onChange={() => onChange([])} />
-            Toutes les personnes
-          </label>
-          {options.map((o) => (
-            <label key={o.value}>
-              <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} />
-              {o.label}
-            </label>
-          ))}
-        </div>
-        <p className="caption">Carte : son porteur. Virement reçu : le titulaire du compte d’origine. Sinon le titulaire du compte, ou partagée.</p>
-      </Floating>
-    </div>
-  );
-}
-
-function CategoryFilter({ meta, value, onChange }: { meta: Meta | null; value: number[]; onChange: (v: number[]) => void }) {
+export function CategoryFilter({ meta, value, onChange }: { meta: Meta | null; value: number[]; onChange: (v: number[]) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const names = value.map((id) => meta?.categories.find((c) => c.id === id)?.nom).filter(Boolean) as string[];
@@ -365,10 +273,8 @@ export function AnalyseToolbar(props: {
   onReference: (r: Reference) => void;
   sens: Sens;
   onSens: (s: Sens) => void;
-  account: string;
-  onAccount: (a: string) => void;
-  personnes: string[];
-  onPersonnes: (p: string[]) => void;
+  comptes: number[];
+  onComptes: (c: number[]) => void;
   categories: number[];
   onCategories: (c: number[]) => void;
   q: string;
@@ -384,13 +290,13 @@ export function AnalyseToolbar(props: {
           options={[
             { value: 'depenses', label: 'Dépenses' },
             { value: 'revenus', label: 'Revenus' },
+            { value: 'epargne', label: 'Épargne' },
           ]}
           value={props.sens}
           onChange={props.onSens}
         />
         <span className="an-spacer" />
-        <AccountFilter meta={props.meta} value={props.account} onChange={props.onAccount} />
-        <PersonFilter meta={props.meta} value={props.personnes} onChange={props.onPersonnes} />
+        <ComptesFilter meta={props.meta} value={props.comptes} onChange={props.onComptes} />
         <CategoryFilter meta={props.meta} value={props.categories} onChange={props.onCategories} />
         <SearchBox value={props.q} onChange={props.onQ} />
       </div>
