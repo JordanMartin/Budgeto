@@ -1213,6 +1213,23 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .carnet-exception .tri-montant .bd-input { width: 116px; }
 .carnet-exception .catpick-trigger { min-width: 220px; }
 .carnet-pied { flex-wrap: wrap; }
+.carnet-regle-resume { padding: 1px 7px; border: 1px dashed var(--line-strong, var(--line)); border-radius: var(--radius-sm); font-size: 12px; color: var(--ink-muted); }
+.carnet-regles { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
+.carnet-regle { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.carnet-regle-ou { align-self: flex-start; margin: -2px 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-muted); }
+.carnet-condition { display: grid; grid-template-columns: 72px auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.carnet-condition .bd-input { width: auto; }
+.carnet-condition .raw-input { width: 100%; }
+.carnet-condition-et { text-align: right; font-size: 13px; }
+.carnet-condition-et-lien { margin-left: 80px; align-self: flex-start; }
+.carnet-apercu { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-sunken); }
+.carnet-apercu p { margin: 4px 0; }
+.carnet-apercu-titre { font-size: 13px; }
+@media (max-width: 560px) {
+  .carnet-condition { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .carnet-condition-et { display: none; }
+  .carnet-condition-et-lien { margin-left: 0; }
+}
 .carnet-fusion { display: inline-flex; gap: 6px; align-items: center; margin-right: auto; }
 .carnet-fusion .bd-input { width: auto; max-width: 220px; }
 .carnet-annuaire { max-height: 60vh; overflow-y: auto; }

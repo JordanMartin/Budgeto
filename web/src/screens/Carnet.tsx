@@ -1,17 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, type Meta } from '../api';
 import { navigate } from '../App';
 import { categoryLabel } from '../categories';
 import { CategoryField, CategoryPicker, fold } from '../CategoryPicker';
 import { Alert, Amount, Badge, Button, CategoryTag, Field } from '../ds';
-import { formatCents, parseCents } from '../format';
+import { formatCents, formatDate, parseCents } from '../format';
 import { useApi } from '../hooks';
 import { Modal } from '../Modal';
 import { useSave } from './Tables';
 
 /**
- * Carnet des tiers : ce que l'application a retenu. Chaque marchand a un nom, les libellés qui y
- * mènent, sa catégorie et d'éventuelles exceptions (selon le sens, le compte ou le montant). Il remplace
+ * Carnet des tiers : ce que l'application a retenu. Chaque tiers a un nom, les libellés qui y
+ * mènent, ses règles de libellé (contient, est exactement, ne contient pas), sa catégorie et d'éventuelles exceptions (selon le sens, le compte ou le montant). Il remplace
  * les règles de catégorisation : on y lit et on y change ce qui classe les opérations.
  */
 
@@ -22,6 +22,16 @@ interface Exception {
   account_id?: number | null;
   categorie_id: number;
 }
+type OpCondition = 'contient' | 'egal' | 'ne_contient_pas';
+interface Condition {
+  op: OpCondition;
+  valeur: string;
+}
+const OPS: Record<OpCondition, string> = { contient: 'contient', egal: 'est exactement', ne_contient_pas: 'ne contient pas' };
+
+/** « contient « LOYER » et ne contient pas « CAF » » */
+export const resumeRegle = (r: Condition[]) => r.map((c) => `${OPS[c.op]} « ${c.valeur} »`).join(' et ');
+
 export interface Marchand {
   id: number;
   nom: string;
@@ -30,6 +40,8 @@ export interface Marchand {
   a_chaque_fois: boolean;
   origine: string;
   alias: string[];
+  /** Règles de libellé : l'une suffit ; toutes les conditions d'une règle doivent valoir. */
+  conditions: Condition[][];
   exceptions: Exception[];
   operations: number;
   total: number;
@@ -73,7 +85,7 @@ export function CarnetPanel({ meta, marchands, onChanged }: { meta: Meta | null;
     return marchands.filter(
       (m) =>
         (filtre === '' || (filtre === 'chaque' ? m.a_chaque_fois : filtre === 'exceptions' ? m.exceptions.length > 0 : m.categorie_id == null && !m.a_chaque_fois)) &&
-        (!k || fold(`${m.nom} ${m.alias.join(' ')} ${categoryLabel(meta, m.categorie_id).name ?? ''}`).includes(k)),
+        (!k || fold(`${m.nom} ${m.alias.join(' ')} ${m.conditions.flat().map((c) => c.valeur).join(' ')} ${categoryLabel(meta, m.categorie_id).name ?? ''}`).includes(k)),
     );
   }, [marchands, q, filtre, meta]);
 
@@ -124,7 +136,13 @@ export function CarnetPanel({ meta, marchands, onChanged }: { meta: Meta | null;
                           </span>
                         ))}
                         {m.alias.length > 3 ? <span className="caption">+ {m.alias.length - 3}</span> : null}
-                        {!m.alias.length && m.enseigne ? <span className="caption">enseigne {m.enseigne}</span> : null}
+                        {m.conditions.slice(0, 2).map((r, i) => (
+                          <span key={`r${i}`} className="carnet-regle-resume" title="Règle de libellé">
+                            {resumeRegle(r)}
+                          </span>
+                        ))}
+                        {m.conditions.length > 2 ? <span className="caption">+ {m.conditions.length - 2} règles</span> : null}
+                        {!m.alias.length && !m.conditions.length && m.enseigne ? <span className="caption">enseigne {m.enseigne}</span> : null}
                       </span>
                     </td>
                     <td>
@@ -138,7 +156,7 @@ export function CarnetPanel({ meta, marchands, onChanged }: { meta: Meta | null;
                     </td>
                     <td className="bd-num">
                       {m.operations ? (
-                        <button type="button" className="link-btn" onClick={() => navigate('transactions', { q: m.alias[0] ?? m.nom })}>
+                        <button type="button" className="link-btn" onClick={() => navigate('transactions', { q: m.alias[0] ?? m.conditions.flat().find((c) => c.op !== 'ne_contient_pas')?.valeur ?? m.nom })}>
                           {m.operations}
                         </button>
                       ) : (
@@ -194,8 +212,11 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
   const [exceptions, setExceptions] = useState<ExceptionSaisie[]>(
     (marchand?.exceptions ?? []).map((e) => ({ sens: e.sens ?? '', compte: e.account_id != null ? String(e.account_id) : '', min: euros(e.montant_min), max: euros(e.montant_max), categorie: String(e.categorie_id) })),
   );
+  const [regles, setRegles] = useState<Condition[][]>(marchand?.conditions ?? []);
   const [fusion, setFusion] = useState('');
   const { error, run } = useSave(onSaved);
+  const reglesSaisies = regles.map((r) => r.filter((c) => c.valeur.trim())).filter((r) => r.length);
+  const regleSansRecherche = reglesSaisies.some((r) => r.every((c) => c.op === 'ne_contient_pas'));
   const comptes = (meta?.accounts ?? []).filter((a) => a.nature === 'imported');
   const ajouterAlias = () => {
     const v = nouvelAlias.trim().toUpperCase();
@@ -211,6 +232,7 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
         categorie_id: chaqueFois || !categorie ? null : Number(categorie),
         a_chaque_fois: chaqueFois,
         alias: tousAlias,
+        conditions: reglesSaisies,
         exceptions: exceptions.map((e) => ({
           sens: e.sens || null,
           account_id: e.compte ? Number(e.compte) : null,
@@ -221,7 +243,7 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
       };
       return marchand ? api(`/api/marchands/${marchand.id}`, { method: 'PATCH', body }) : api('/api/marchands', { body });
     });
-  const pret = nom.trim() && (alias.length || nouvelAlias.trim() || marchand?.enseigne) && (chaqueFois || categorie || exceptions.length) && exceptions.every((e) => e.categorie);
+  const pret = nom.trim() && (alias.length || nouvelAlias.trim() || reglesSaisies.length || marchand?.enseigne) && !regleSansRecherche && (chaqueFois || categorie || exceptions.length) && exceptions.every((e) => e.categorie);
 
   return (
     <Modal title={marchand ? `Modifier ${marchand.nom}` : 'Ajouter un tiers'} subtitle={marchand ? `${ORIGINES[marchand.origine] ?? ''}${marchand.operations ? ` · ${marchand.operations} opération${marchand.operations > 1 ? 's' : ''}` : ''}` : 'Ses opérations, passées et à venir, prendront sa catégorie.'} large onClose={onClose}>
@@ -255,6 +277,7 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
             {marchand?.enseigne ? ` Enseigne de l’annuaire « ${marchand.enseigne} » : ses variantes de libellé s’ajoutent toutes seules.` : ''}
           </span>
         </div>
+        <ReglesLibelle marchandId={marchand?.id ?? null} regles={regles} onChange={setRegles} sansRecherche={regleSansRecherche} saisies={reglesSaisies} />
         <label className="row carnet-chaque">
           <input type="checkbox" checked={chaqueFois} onChange={(e) => setChaqueFois(e.target.checked)} />
           <span>
@@ -330,6 +353,106 @@ function MarchandDialog({ marchand, tous, meta, onClose, onSaved }: { marchand: 
         </div>
       </form>
     </Modal>
+  );
+}
+
+interface Apercu {
+  operations: number;
+  total: number;
+  exemples: { id: number; date: string; libelle: string; montant: number }[];
+  pris: { id: number; nom: string; operations: number }[];
+  gardees: { id: number; nom: string; operations: number }[];
+}
+
+const plur = (n: number, un: string, plusieurs = `${un}s`) => `${n} ${n > 1 ? plusieurs : un}`;
+
+/**
+ * Règles de libellé d'un tiers : chaque règle réunit des conditions qui doivent toutes valoir (« contient
+ * LOYER et ne contient pas CAF ») ; une seule règle suffit. L'aperçu montre ce qu'elles rattacheraient.
+ */
+function ReglesLibelle({ marchandId, regles, onChange, sansRecherche, saisies }: { marchandId: number | null; regles: Condition[][]; onChange: (r: Condition[][]) => void; sansRecherche: boolean; saisies: Condition[][] }) {
+  const [apercu, setApercu] = useState<Apercu | null>(null);
+  const cle = JSON.stringify(saisies);
+  useEffect(() => {
+    if (!saisies.length || sansRecherche) return setApercu(null);
+    let actif = true;
+    const t = setTimeout(() => {
+      api<Apercu>('/api/marchands/apercu', { body: { id: marchandId, conditions: saisies } })
+        .then((a) => actif && setApercu(a))
+        .catch(() => actif && setApercu(null));
+    }, 300);
+    return () => ((actif = false), clearTimeout(t));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cle, marchandId, sansRecherche]);
+  const setCond = (i: number, j: number, patch: Partial<Condition>) => onChange(regles.map((r, a) => (a === i ? r.map((c, b) => (b === j ? { ...c, ...patch } : c)) : r)));
+  const retirer = (i: number, j: number) => onChange(regles.map((r, a) => (a === i ? r.filter((_, b) => b !== j) : r)).filter((r) => r.length));
+  return (
+    <fieldset className="carnet-regles">
+      <legend className="bd-field-label">Règles de libellé</legend>
+      {regles.map((r, i) => (
+        <div key={i} className="carnet-regle">
+          {i > 0 ? <span className="carnet-regle-ou">ou</span> : null}
+          {r.map((c, j) => (
+            <div key={j} className="carnet-condition">
+              <span className="carnet-condition-et muted">{j === 0 ? 'Le libellé' : 'et'}</span>
+              <select className="bd-input" aria-label="Condition" value={c.op} onChange={(e) => setCond(i, j, { op: e.target.value as OpCondition })}>
+                {(Object.keys(OPS) as OpCondition[]).map((op) => (
+                  <option key={op} value={op}>
+                    {OPS[op]}
+                  </option>
+                ))}
+              </select>
+              <input className="bd-input raw-input" aria-label="Texte du libellé" placeholder={c.op === 'egal' ? 'Libellé complet de la banque' : 'Texte, par exemple LOYER'} value={c.valeur} onChange={(e) => setCond(i, j, { valeur: e.target.value })} />
+              <Button size="sm" variant="quiet" icon="x" aria-label="Retirer la condition" onClick={() => retirer(i, j)} />
+            </div>
+          ))}
+          <button type="button" className="link-btn charge-optional-link carnet-condition-et-lien" onClick={() => onChange(regles.map((x, a) => (a === i ? [...x, { op: 'ne_contient_pas', valeur: '' }] : x)))}>
+            + et une autre condition
+          </button>
+        </div>
+      ))}
+      <button type="button" className="link-btn charge-optional-link" onClick={() => onChange([...regles, [{ op: 'contient', valeur: '' }]])}>
+        {regles.length ? '+ Une autre règle (l’une ou l’autre suffit)' : '+ Une règle de libellé : contient, est exactement, ne contient pas'}
+      </button>
+      {regles.length ? (
+        <span className="bd-field-hint">
+          Sur le libellé complet de la banque, sans tenir compte des majuscules ni des accents. Une règle passe avant les libellés reconnus ; si les règles de deux tiers valent, la plus précise l’emporte.
+        </span>
+      ) : null}
+      {sansRecherche ? <Alert tone="warning" title="Règle incomplète">Chaque règle doit contenir ou valoir exactement un texte : « ne contient pas » seul prendrait toutes les opérations.</Alert> : null}
+      {apercu ? (
+        <div className="carnet-apercu">
+          <p className="carnet-apercu-titre">
+            {apercu.operations ? (
+              <>
+                <strong>{plur(apercu.operations, 'opération')}</strong> rattachée{apercu.operations > 1 ? 's' : ''} par ces règles · <Amount cents={apercu.total} />
+              </>
+            ) : (
+              'Aucune opération ne correspond pour l’instant ; les suivantes seront rattachées dès leur import.'
+            )}
+          </p>
+          {apercu.exemples.length ? (
+            <ul className="revue-ops">
+              {apercu.exemples.map((o) => (
+                <li key={o.id}>
+                  <span className="muted">{formatDate(o.date)}</span>
+                  <span className="raw" title={o.libelle}>
+                    {o.libelle}
+                  </span>
+                  <Amount cents={o.montant} />
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {apercu.pris.length ? (
+            <p className="caption">Quittent un autre tiers : {apercu.pris.map((p) => `${p.nom} (${plur(p.operations, 'opération')})`).join(', ')}.</p>
+          ) : null}
+          {apercu.gardees.length ? (
+            <p className="caption">Restent à un tiers dont la règle est plus précise : {apercu.gardees.map((p) => `${p.nom} (${plur(p.operations, 'opération')})`).join(', ')}.</p>
+          ) : null}
+        </div>
+      ) : null}
+    </fieldset>
   );
 }
 
