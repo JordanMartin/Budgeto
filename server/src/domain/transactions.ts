@@ -221,6 +221,7 @@ export function classer(db: DB, c: Classement): { operations: number; regles: nu
     let regles = 0;
     const manuel = db.prepare(`UPDATE main."transaction" SET category_id = CASE WHEN @ign = 1 THEN category_id ELSE @cat END, ignoree = @ign, origine = 'manuel', regle_id = NULL WHERE id = @id`);
     for (const id of ids) operations += manuel.run({ id, cat: categoryId, ign: ignorer ? 1 : 0 }).changes;
+    const duGroupe = db.prepare('SELECT id FROM "transaction" WHERE cle = ? AND category_id IS NULL AND ignoree = 0').pluck();
     if (cles.length && c.regle) {
       const avant = db.prepare('SELECT COUNT(*) FROM "transaction" WHERE category_id IS NULL AND ignoree = 0').pluck().get() as number;
       for (const cle of cles) {
@@ -230,10 +231,11 @@ export function classer(db: DB, c: Classement): { operations: number; regles: nu
         } catch (e) {
           if (!(e instanceof RegleError)) throw e;
         }
+        // Les opérations du groupe qu'une règle ne touche pas (rendues « à classer » à la main) suivent le choix.
+        for (const id of duGroupe.all(cle) as number[]) manuel.run({ id, cat: categoryId, ign: ignorer ? 1 : 0 });
       }
       operations += avant - (db.prepare('SELECT COUNT(*) FROM "transaction" WHERE category_id IS NULL AND ignoree = 0').pluck().get() as number);
     } else if (cles.length) {
-      const duGroupe = db.prepare('SELECT id FROM "transaction" WHERE cle = ? AND category_id IS NULL AND ignoree = 0').pluck();
       for (const cle of cles) for (const id of duGroupe.all(cle) as number[]) operations += manuel.run({ id, cat: categoryId, ign: ignorer ? 1 : 0 }).changes;
     }
     return { operations, regles };

@@ -40,7 +40,7 @@ function filtres(q: Query): Filtres {
   };
 }
 
-/** Étapes du démarrage rapide, dans l'ordre. `manuel` : l'utilisateur peut la cocher lui-même. */
+/** Étapes du démarrage rapide, dans l'ordre. */
 const ETAPES = ['source', 'classer', 'internes', 'analyse'] as const;
 type Etape = (typeof ETAPES)[number];
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { importerLignes } from '../src/domain/importer.js';
 import { cleLibelle } from '../src/domain/libelles.js';
 import { apercuRegle, creerRegle, modifierRegle, normaliserConditions, precision, RegleError, regleDe, supprimerRegle, type Regle } from '../src/domain/regles.js';
-import { modifierTransactions } from '../src/domain/transactions.js';
+import { classer, modifierTransactions } from '../src/domain/transactions.js';
 import { categorie, ligne, memoryDb } from './helpers.js';
 
 const cible = (libelle: string, montant = -1000, compte_id = 1) => ({ lib: libelle.toUpperCase(), cle: cleLibelle(libelle), montant, compte_id });
@@ -97,6 +97,17 @@ describe('règles : application', () => {
     expect(etat().slice(0, 2).map((t) => [t.c, t.o])).toEqual([[resto, 'manuel'], [courses, 'regle']]);
     modifierTransactions(db, [1], { auto: true });
     expect(etat()[0]).toMatchObject({ c: courses, o: 'regle' });
+  });
+
+  it('une opération ignorée par règle puis rétablie à la main reste à classer, et suit le choix fait pour son libellé', () => {
+    const { db, etat } = base();
+    creerRegle(db, { conditions: [[{ op: 'contient', valeur: 'LIVRET A' }]], action: 'ignorer' });
+    modifierTransactions(db, [4], { ignoree: false });
+    expect(etat()[3]).toMatchObject({ i: 0, c: null, o: 'manuel' });
+    const cle = db.prepare('SELECT cle FROM "transaction" WHERE id = 4').pluck().get() as string;
+    classer(db, { cles: [cle], category_id: categorie(db, 'epargne.livrets'), regle: true });
+    expect(etat()[3]).toMatchObject({ i: 0, c: categorie(db, 'epargne.livrets'), o: 'manuel' });
+    expect(etat()[2]).toMatchObject({ i: 0, c: categorie(db, 'epargne.livrets'), o: 'regle' });
   });
 
   it('modifier une règle la réapplique ; l’aperçu compte ce qu’elle prendrait', () => {

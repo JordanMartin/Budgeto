@@ -489,7 +489,6 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 
 /* ------------------------------------------------------------------ Premier lancement */
 
-@keyframes onb-spin { to { transform: rotate(360deg); } }
 
 /* Sélecteur d'espace (haut du menu) */
 .espace-menu { position: relative; }
