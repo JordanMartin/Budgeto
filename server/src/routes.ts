@@ -8,7 +8,7 @@ import { buildDiagnostic } from './domain/diagnostic.js';
 import { accounts360, anomalies, CONTREPARTIE_COLONNES, exportTransactionsCsv, groupTransactions, listTransactions, TX_SORTS, type TxFilters, type TxSort } from './domain/queries.js';
 import { parseAmountFr } from './domain/csv.js';
 import { suggestPattern } from './domain/rules.js';
-import { apprendre, categorize, createMarchand, deleteMarchand, fusionnerMarchands, listMarchands, MarchandError, marchandVisible, updateMarchand, type MarchandInput } from './domain/marchands.js';
+import { apercuConditions, apprendre, categorize, createMarchand, deleteMarchand, fusionnerMarchands, listMarchands, MarchandError, marchandVisible, updateMarchand, type MarchandInput } from './domain/marchands.js';
 import { annulerRevue, aValider, classerReste, groupesARevoir, validerRevue, type DecisionRevue, type FiltresRevue } from './domain/revue.js';
 import { ANNUAIRE, categoriesParCle } from './domain/annuaire.js';
 import { getSplits, setSplits, SplitError, type SplitPart } from './domain/splits.js';
@@ -727,6 +727,16 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     try {
       const id = createMarchand(db, { ...req.body, enseigne: null, origine: 'manuel' });
       return { id, ...categorize(db) };
+    } catch (e) {
+      return marchandFail(reply, e);
+    }
+  });
+  // Ce que des règles de libellé rattacheraient au tiers, avant de les enregistrer.
+  app.post<{ Body: { id?: number | null; conditions?: unknown } }>('/api/marchands/apercu', async (req, reply) => {
+    const id = req.body?.id != null ? Number(req.body.id) : null;
+    if (id != null && !marchandVisible(db, id)) return reply.code(404).send({ error: 'Tiers inconnu.' });
+    try {
+      return apercuConditions(db, id, req.body?.conditions ?? []);
     } catch (e) {
       return marchandFail(reply, e);
     }

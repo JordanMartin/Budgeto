@@ -54,7 +54,10 @@ for (const m of ['06', '07', '08', '09', '10', '11']) {
   carte(PERSO, `2026-${m}-19`, 'PISCINE MUNICIPALE', -480);
   carte(JOINT, `2026-${m}-21`, 'LE BISTROT DU PORT', -rnd(3000, 7000));
   carte(PERSO, `2026-${m}-23`, 'ATMB PEAGE', -rnd(800, 2500));
+  op(PERSO, `2026-${m}-25`, `VIR SEPA M DURAND PARKING ${m}/2026`, -9000);
 }
+op(PERSO, '2026-09-26', 'VIR SEPA M DURAND REGULARISATION 2025', -2350);
+op(PERSO, '2026-11-26', 'VIR SEPA M DURAND REMBOURSEMENT DINER', -4200);
 carte(PERSO, '2026-11-27', 'DECATHLON', -8999);
 carte(PERSO, '2026-10-02', 'CASTORAMA', -14590);
 commitImport(db, [{ name: 'demo.csv', content: csvBrut(lines) }]);
@@ -63,6 +66,8 @@ createMarchand(db, { nom: 'Loyer (Foncia)', alias: ['FONCIA GESTION'], categorie
 createMarchand(db, { nom: 'Auchan', enseigne: 'Auchan', alias: ['AUCHAN.FR'], categorie_id: cle('alimentation.courses'), origine: 'revue', exceptions: [{ montant_max: 5000, categorie_id: cle('transports.carburant') }] });
 createMarchand(db, { nom: 'Free', enseigne: 'Free', alias: ['FREE TELECOM'], categorie_id: cle('abonnements.internet'), origine: 'correction' });
 createMarchand(db, { nom: 'Amazon', enseigne: 'Amazon', alias: ['AMAZON PAYMENTS'], a_chaque_fois: true, origine: 'revue' });
+// Un tiers reconnu par des règles de libellé.
+createMarchand(db, { nom: 'Sport', categorie_id: cle('loisirs.sport'), origine: 'manuel', conditions: [[{ op: 'contient', valeur: 'PISCINE' }], [{ op: 'contient', valeur: 'DECATHLON' }]] });
 db.prepare("UPDATE main.\"transaction\" SET category_id = ?, category_source = 'manual' WHERE libelle_brut LIKE '%AMAZON%' AND date_op < '2026-09-01'").run(cle('shopping.maison'));
 categorize(db);
 

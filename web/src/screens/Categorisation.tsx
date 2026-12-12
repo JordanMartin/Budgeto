@@ -110,7 +110,7 @@ export function Categories({ meta, refreshMeta, params, moi }: ScreenProps) {
         id="carnet"
         title="Carnet des tiers"
         icon="list"
-        subtitle="Ce que l'application a retenu : pour chaque tiers, les libellés qui y mènent, sa catégorie et ses exceptions."
+        subtitle="Ce que l'application a retenu : pour chaque tiers, les libellés et les règles qui y mènent, sa catégorie et ses exceptions."
         detailLabel="Voir le carnet"
         foldable
         summary={<CarnetSummary marchands={carnet.data ?? []} />}
