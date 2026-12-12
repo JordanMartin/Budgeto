@@ -10,6 +10,8 @@ export interface Filtres {
   comptes?: number[];
   /** Catégories retenues (une catégorie de niveau 1 inclut ses sous-catégories) ; 0 = sans catégorie. */
   categories?: number[];
+  /** Les catégories données seules, sans leurs sous-catégories. */
+  exact?: boolean;
   du?: string;
   au?: string;
   /** a_classer : sans catégorie et non ignorées ; classees : avec catégorie ; ignorees ; comptees : non ignorées. */
@@ -59,8 +61,8 @@ export function filtresSql(f: Filtres): { where: string; params: unknown[] } {
     const parts: string[] = [];
     if (ids.length) {
       const marks = ids.map(() => '?').join(',');
-      parts.push(`t.category_id IN (${marks}) OR c.parent_id IN (${marks})`);
-      params.push(...ids, ...ids);
+      parts.push(f.exact ? `t.category_id IN (${marks})` : `t.category_id IN (${marks}) OR c.parent_id IN (${marks})`);
+      params.push(...ids, ...(f.exact ? [] : ids));
     }
     if (cats.includes(0)) parts.push('t.category_id IS NULL');
     w.push(`(${parts.join(' OR ')})`);
@@ -104,6 +106,18 @@ export function listerTransactions(db: DB, f: Filtres, { page = 1, parPage = 50,
     )
     .get(...params) as { nb: number; entrees: number; sorties: number; ignorees: number };
   return { lignes, page: p, parPage: taille, ...totaux };
+}
+
+/** Opérations filtrées, regroupées par libellé épuré (un même tiers), les plus gros volumes d'abord. */
+export function groupesTransactions(db: DB, f: Filtres): { groupes: { cle: string; nom: string; nb: number; total: number }[]; nb: number } {
+  const { where, params } = filtresSql(f);
+  const rows = db.prepare(`SELECT t.cle, COUNT(*) AS nb, SUM(t.montant) AS total ${FROM} WHERE ${where} GROUP BY t.cle ORDER BY ABS(SUM(t.montant)) DESC, t.cle LIMIT 200`).all(...params) as {
+    cle: string;
+    nb: number;
+    total: number;
+  }[];
+  const nb = db.prepare(`SELECT COUNT(DISTINCT t.cle) ${FROM} WHERE ${where}`).pluck().get(...params) as number;
+  return { groupes: rows.map((r) => ({ ...r, nom: nomDepuisCle(r.cle) })), nb };
 }
 
 export function lireTransaction(db: DB, id: number) {

@@ -10,8 +10,8 @@ import { Alert } from '../ds';
 import { formatCents } from '../format';
 import { useApi } from '../hooks';
 import {
-  avg, Delta, euros, focusIndex, isPartial, keyLabel, keyRange, tickLabels, firstDay, endDay, MiniBars, RefBar, referenceAt, TxRows,
-  type CategorySerie, type Reference, type Sens, type Stats,
+  avg, Delta, euros, isPartial, keyLabel, keyRange, firstDay, endDay, MiniBars, RefBar, referenceAt, TxRows,
+  FAMILLE_DE, SENS_LABEL, type CategorySerie, type Reference, type Sens, type Stats,
 } from './AnalyseParts';
 
 export type Volet =
@@ -30,9 +30,7 @@ export interface PanelContext {
   list: CategorySerie[];
   from: string;
   to: string;
-  account: string;
-  /** Filtre Personne : identifiants, « aucune » = partagées. */
-  personnes: string[];
+  comptes: number[];
   categories: number[];
   q: string;
   /** Change quand une opération a été modifiée : les listes se rechargent. */
@@ -40,12 +38,10 @@ export interface PanelContext {
 }
 
 interface TxPage {
-  rows: Tx[];
-  total: number;
-  totaux: { nombre: number; depenses: number; revenus: number };
+  lignes: Tx[];
+  nb: number;
 }
 
-/** Paramètres de /api/transactions pour un poste (null : sans catégorie) sur un intervalle. */
 /**
  * Catégorie parente prise seule : avec un filtre de catégories, la liste détaille les sous-catégories et la ligne
  * de la parente ne porte que ses propres opérations (« sans sous-catégorie »).
@@ -58,16 +54,18 @@ function detailsChildren(ctx: PanelContext, id: number | null): boolean {
   return id !== null && !ownOnly(ctx, id) && !!ctx.meta?.categories.some((c) => c.parent_id === id);
 }
 
-function txParams(ctx: PanelContext, id: number | null | undefined, from: string, to: string, extra: Record<string, unknown> = {}) {
+/** Paramètres de /api/transactions pour un poste (null : sans catégorie ; undefined : les catégories filtrées) sur un intervalle. */
+function txParams(ctx: PanelContext, id: number | null | undefined, du: string, au: string, extra: Record<string, unknown> = {}) {
   return {
-    from,
-    to,
-    accounts: ctx.account,
-    personnes: ctx.personnes,
+    du,
+    au,
+    comptes: ctx.comptes,
     q: ctx.q.trim(),
-    // Mêmes règles que les totaux de l'Analyse : un avoir carte est une dépense négative, pas un revenu.
-    sens: ctx.sens,
-    ...(id === undefined ? { categories: ctx.categories } : id === null ? { sansCategorie: '1' } : { categories: [id], exact: ownOnly(ctx, id) ? '1' : undefined }),
+    // Mêmes règles que les totaux de l'Analyse : opérations non ignorées, comptées dans la famille affichée.
+    etat: 'comptees',
+    famille: FAMILLE_DE[ctx.sens],
+    categories: id === undefined ? ctx.categories : id === null ? [0] : [id],
+    exact: ownOnly(ctx, id) ? '1' : undefined,
     ...extra,
   };
 }
@@ -85,7 +83,7 @@ function clipRange(ctx: PanelContext, k: string): [string, string] {
  */
 function usePosteSerie(ctx: PanelContext, id: number | null): { serie: CategorySerie | undefined; loading: boolean } {
   const inList = ctx.list.find((c) => c.id === id);
-  const own = useApi<Stats>(!inList && id !== null ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, personnes: ctx.personnes, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null);
+  const own = useApi<Stats>(!inList && id !== null ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, comptes: ctx.comptes, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null);
   if (inList) return { serie: inList, loading: false };
   const parts = own.data ? own.data[ctx.sens] : [];
   // Les clés de la réponse peuvent commencer avant celles de l'écran (premiers mois vides retirés) : on aligne sur la fin.
@@ -96,20 +94,18 @@ function usePosteSerie(ctx: PanelContext, id: number | null): { serie: CategoryS
   const mois = ctx.data.mois.map((_, i) => parts.reduce((s, p) => s + (align(p.mois)[i] ?? 0), 0));
   const parent = cat?.parent_id ? (ctx.meta?.categories.find((c) => c.id === cat.parent_id)?.nom ?? null) : null;
   return {
-    serie: { id, nom: cat?.nom ?? parts[0].nom, parent, couleur: cat?.couleur ?? null, total: mois.reduce((s, v) => s + v, 0), mois },
+    serie: { id, nom: cat?.nom ?? parts[0].nom, parent, couleur: cat?.couleur ?? null, icone: cat?.icone ?? null, total: mois.reduce((s, v) => s + v, 0), nb: parts.reduce((s, p) => s + p.nb, 0), mois },
     loading: false,
   };
 }
 
 /** Les plus gros montants d'abord : c'est ce qu'on cherche à identifier. */
-const biggest = (sens: Sens) => ({ sort: 'montant', dir: sens === 'depenses' ? 'asc' : 'desc' });
+const biggest = (sens: Sens) => ({ tri: sens === 'revenus' ? 'montant_desc' : 'montant' });
 
 function openTransactions(params: Record<string, unknown>) {
   const p: Record<string, string> = {};
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)) p[k] = Array.isArray(v) ? v.join(',') : String(v);
-  delete p.pageSize;
-  // L'écran Transactions n'a pas de filtre de libellé exact : la recherche texte s'en approche.
-  if (p.libelle) (p.q = p.libelle, delete p.libelle);
+  delete p.parPage;
   navigate('transactions', p);
 }
 
@@ -158,18 +154,18 @@ function Shell({ title, sub, nav, onClose, children }: { title: ReactNode; sub?:
 
 function TxBlock({ ctx, params, onOpen, showCategory, step = 6 }: { ctx: PanelContext; params: Record<string, unknown>; onOpen: (t: Tx) => void; showCategory?: boolean; step?: number }) {
   const [all, setAll] = useState(false);
-  const { data, error, loading } = useTx(ctx, { ...params, pageSize: all ? 200 : step });
+  const { data, error, loading } = useTx(ctx, { ...params, parPage: all ? 200 : step });
   if (error) return <Alert tone="danger" title="Opérations indisponibles">{error}</Alert>;
   if (!data) return <p className="caption">{loading ? 'Chargement…' : ''}</p>;
-  if (!data.rows.length) return <p className="caption">Aucune opération.</p>;
+  if (!data.lignes.length) return <p className="caption">Aucune opération.</p>;
   return (
     <div className="an-txblock">
-      <TxRows rows={data.rows} showCategory={showCategory} onOpen={onOpen} />
+      <TxRows rows={data.lignes} showCategory={showCategory} onOpen={onOpen} />
       <div className="an-more">
         <span className="caption">
-          {data.rows.length < data.total ? `${data.rows.length} sur ${data.total} opérations${params.sort === 'montant' ? ', les plus grosses d’abord' : ''}` : `${data.total} opération${data.total > 1 ? 's' : ''}`}
+          {data.lignes.length < data.nb ? `${data.lignes.length} sur ${data.nb} opérations${String(params.tri ?? '').startsWith('montant') ? ', les plus grosses d’abord' : ''}` : `${data.nb} opération${data.nb > 1 ? 's' : ''}`}
         </span>
-        {!all && data.rows.length < data.total ? (
+        {!all && data.lignes.length < data.nb ? (
           <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm" onClick={() => setAll(true)}>
             Tout afficher
           </button>
@@ -183,13 +179,14 @@ function TxBlock({ ctx, params, onOpen, showCategory, step = 6 }: { ctx: PanelCo
 }
 
 interface Groupes {
-  groupes: { libelle: string; nb: number; total: number; derniere: string }[];
-  total: number;
+  groupes: { cle: string; nom: string; nb: number; total: number }[];
+  /** Nombre de libellés, au-delà de ceux renvoyés. */
+  nb: number;
 }
 
 /**
- * Opérations regroupées par libellé affiché (un même commerçant : Auchan, Amazon…), les plus lourds d'abord.
- * Un clic sur un commerçant déplie ses opérations.
+ * Opérations regroupées par libellé épuré (un même tiers), les plus lourds d'abord.
+ * Un clic sur un libellé déplie ses opérations.
  */
 function GroupesBlock({ ctx, params, onOpen, showCategory, step = 8 }: { ctx: PanelContext; params: Record<string, unknown>; onOpen: (t: Tx) => void; showCategory?: boolean; step?: number }) {
   const [all, setAll] = useState(false);
@@ -207,25 +204,25 @@ function GroupesBlock({ ctx, params, onOpen, showCategory, step = 8 }: { ctx: Pa
     <div className="an-txblock">
       <ul className="an-mlist an-glist">
         {shown.map((g) => {
-          const isOpen = open === g.libelle;
+          const isOpen = open === g.cle;
           return (
-            <li key={g.libelle} className={isOpen ? 'is-open' : undefined}>
-              <button type="button" className="an-mlist-row" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : g.libelle)}>
+            <li key={g.cle} className={isOpen ? 'is-open' : undefined}>
+              <button type="button" className="an-mlist-row" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : g.cle)}>
                 <span className="an-mlist-name">
                   {isOpen ? <ChevronDown size={14} className="an-chev" /> : <ChevronRight size={14} className="an-chev" />}
-                  <span title={g.libelle}>{g.libelle}</span>
+                  <span title={g.cle}>{g.nom}</span>
                 </span>
                 <span className="an-gbar" aria-hidden="true">
                   <span style={{ width: `${(Math.abs(g.total) / max) * 100}%` }} />
                 </span>
-                <span className="bd-amount an-num">{euros(g.total)}</span>
+                <span className="bd-amount an-num">{euros(Math.abs(g.total))}</span>
                 <span className="caption an-gcount">
                   {g.nb > 1 ? `${g.nb} op.` : '1 op.'} · {sum ? Math.round((Math.abs(g.total) / sum) * 100) || '<1' : 0} %
                 </span>
               </button>
               {isOpen ? (
                 <div className="an-mlist-detail">
-                  <TxBlock ctx={ctx} params={{ ...params, libelle: g.libelle, sort: 'date', dir: 'desc' }} onOpen={onOpen} showCategory={showCategory} step={10} />
+                  <TxBlock ctx={ctx} params={{ ...params, cle: g.cle }} onOpen={onOpen} showCategory={showCategory} step={10} />
                 </div>
               ) : null}
             </li>
@@ -234,9 +231,9 @@ function GroupesBlock({ ctx, params, onOpen, showCategory, step = 8 }: { ctx: Pa
       </ul>
       <div className="an-more">
         <span className="caption">
-          {shown.length < data.total ? `${shown.length} sur ${data.total} libellés` : `${data.total} libellé${data.total > 1 ? 's' : ''}`}
+          {shown.length < data.nb ? `${shown.length} sur ${data.nb} libellés` : `${data.nb} libellé${data.nb > 1 ? 's' : ''}`}
         </span>
-        {!all && shown.length < data.total ? (
+        {!all && shown.length < data.nb ? (
           <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm" onClick={() => setAll(true)}>
             Tout afficher
           </button>
@@ -252,7 +249,7 @@ function MonthPanel({ ctx, k, go, onClose, onOpen }: { ctx: PanelContext; k: str
   useEffect(() => setOpen(undefined), [k]);
   const keys = ctx.data.mois;
   const i = keys.indexOf(k);
-  const sensKey = ctx.sens === 'depenses' ? 'depenses' : 'revenus';
+  const sensKey = ctx.sens;
   const totals = ctx.data.totaux.map((t) => t[sensKey]);
   const prevTotals = ctx.previous?.totaux.map((t) => t[sensKey]) ?? null;
   const base = referenceAt(totals, keys, i, ctx.reference, prevTotals);
@@ -269,7 +266,7 @@ function MonthPanel({ ctx, k, go, onClose, onOpen }: { ctx: PanelContext; k: str
       title={keyLabel(k, true)}
       sub={
         <>
-          {euros(totals[i] ?? 0)} {ctx.sens === 'depenses' ? 'de dépenses' : 'de revenus'}
+          {euros(totals[i] ?? 0)} {SENS_LABEL[ctx.sens].de}
           {isPartial(k) ? ' · mois en cours' : ''} <Delta value={totals[i] ?? 0} base={base} suffix={ctx.reference === 'n1' ? 'vs N-1' : 'vs moy.'} />
         </>
       }
@@ -328,7 +325,7 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
   const keys = ctx.data.mois;
   const hasChildren = detailsChildren(ctx, id);
   const sub = useApi<Stats>(
-    hasChildren && serie ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, accounts: ctx.account, personnes: ctx.personnes, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null,
+    hasChildren && serie ? `/api/stats?${qs({ from: ctx.from, to: ctx.to, comptes: ctx.comptes, categories: [id], q: ctx.q.trim() })}&_v=${ctx.version}` : null,
   );
   if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">{loading ? 'Chargement…' : 'Ce poste n’a rien sur la période.'}</p></Shell>;
   const total = ctx.list.reduce((s, c) => s + c.total, 0);
@@ -357,7 +354,7 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
       }
       sub={
         <>
-          {euros(serie.total)} sur la période · {euros(average)} par {unit} · {total ? Math.round((serie.total / total) * 100) : 0} % {ctx.sens === 'depenses' ? 'des dépenses' : 'des revenus'}
+          {euros(serie.total)} sur la période · {euros(average)} par {unit} · {total ? Math.round((serie.total / total) * 100) : 0} % {SENS_LABEL[ctx.sens].des}
           {ctx.reference === 'n1' && ctx.previous ? (
             <>
               {' '}
@@ -425,14 +422,14 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
   const [from, to] = clipRange(ctx, k);
   const hasChildren = detailsChildren(ctx, id);
   const params = { ...txParams(ctx, id, from, to), ...biggest(ctx.sens) };
-  const { data, error } = useTx(ctx, hasChildren ? { ...params, pageSize: 200 } : null);
+  const { data, error } = useTx(ctx, hasChildren ? { ...params, parPage: 200 } : null);
   if (!serie) return <Shell title="Poste" onClose={onClose}><p className="caption">{loading ? 'Chargement…' : 'Ce poste n’a rien sur la période.'}</p></Shell>;
   const v = serie.mois[i] ?? 0;
   const prevSerie = ctx.previous ? (ctx.previous[ctx.sens].find((c) => c.id === id)?.mois ?? []) : null;
   const base = referenceAt(serie.mois, keys, i, ctx.reference, prevSerie);
   // Opérations regroupées par sous-catégorie, les groupes les plus lourds d'abord.
   const groups = new Map<string, Tx[]>();
-  for (const t of data?.rows ?? []) {
+  for (const t of data?.lignes ?? []) {
     const g = t.categorie_parent_nom ? (t.categorie_nom ?? '') : 'Directement dans la catégorie';
     groups.set(g, [...(groups.get(g) ?? []), t]);
   }
@@ -458,7 +455,7 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
           <Alert tone="danger" title="Opérations indisponibles">{error}</Alert>
         ) : !data ? (
           <p className="caption">Chargement…</p>
-        ) : !data.rows.length ? (
+        ) : !data.lignes.length ? (
           <p className="caption">Aucune opération.</p>
         ) : (
           <>
@@ -472,7 +469,7 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
               </section>
             ))}
             <div className="an-more">
-              <span className="caption">{data.total} opération{data.total > 1 ? 's' : ''}</span>
+              <span className="caption">{data.nb} opération{data.nb > 1 ? 's' : ''}</span>
               <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm" onClick={() => openTransactions(params)}>
                 <ExternalLink size={14} aria-hidden="true" /> Transactions
               </button>
@@ -490,16 +487,14 @@ function CasePanel({ ctx, id, k, go, onClose, onOpen }: { ctx: PanelContext; id:
 /** Les opérations que la recherche fait compter dans les chiffres, pour les contrôler ; les plus gros montants d'abord. */
 function SearchPanel({ ctx, onClose, onOpen }: { ctx: PanelContext; onClose: () => void; onOpen: (t: Tx) => void }) {
   const params = { ...txParams(ctx, undefined, firstDay(ctx.from), endDay(ctx.to)), ...biggest(ctx.sens) };
-  const { data, error, loading } = useTx(ctx, { ...params, pageSize: 50 });
+  const { data, error, loading } = useTx(ctx, { ...params, parPage: 50 });
   return (
     <Shell
       title={`Recherche « ${ctx.q} »`}
       sub={
         data ? (
           <>
-            {data.total} opération{data.total > 1 ? 's' : ''} sur la période
-            {ctx.sens === 'depenses' && data.totaux.depenses ? ` · ${euros(data.totaux.depenses)}` : ''}
-            {ctx.sens === 'revenus' && data.totaux.revenus ? ` · ${euros(data.totaux.revenus)}` : ''}
+            {data.nb} opération{data.nb > 1 ? 's' : ''} sur la période
           </>
         ) : loading ? (
           'Recherche…'
@@ -508,12 +503,12 @@ function SearchPanel({ ctx, onClose, onOpen }: { ctx: PanelContext; onClose: () 
       onClose={onClose}
     >
       {error ? <Alert tone="danger" title="Recherche impossible">{error}</Alert> : null}
-      {data && !data.rows.length ? <p className="caption">Aucune opération ne correspond sur cette période.</p> : null}
-      {data && data.rows.length ? (
+      {data && !data.lignes.length ? <p className="caption">Aucune opération ne correspond sur cette période.</p> : null}
+      {data && data.lignes.length ? (
         <>
-          <TxRows rows={data.rows} showCategory onOpen={onOpen} />
+          <TxRows rows={data.lignes} showCategory onOpen={onOpen} />
           <div className="an-more">
-            <span className="caption">{data.rows.length < data.total ? `${data.rows.length} premières sur ${data.total}` : ''}</span>
+            <span className="caption">{data.lignes.length < data.nb ? `${data.lignes.length} premières sur ${data.nb}` : ''}</span>
             <button type="button" className="bd-btn bd-btn-quiet bd-btn-sm" onClick={() => openTransactions(params)}>
               <ExternalLink size={14} aria-hidden="true" /> Transactions
             </button>

@@ -3,35 +3,28 @@ import { takeNavigation } from './history';
 import { setIconRegistry } from './icons';
 import { useCallback, useEffect, useState } from 'react';
 import { api, setUnauthorizedHandler, type Meta, type Moi } from './api';
-import { AppNav, Button, Icon, Segmented, type AppNavItem } from './ds';
+import { AppNav, Button, Icon, type AppNavItem } from './ds';
 import { currentTheme, toggleTheme } from './theme';
 import { Login } from './screens/Login';
 import { LectureSeule } from './lecture';
 import { EspaceMenu, RejoindreEspace, SansEspace } from './screens/Espaces';
-import { Transactions } from './screens/Transactions';
 import { Accueil } from './screens/Accueil';
-import { Comptes } from './screens/Comptes';
-import { ImportScreen } from './screens/Import';
-import { Anomalies } from './screens/Anomalies';
-import { Configuration } from './screens/Configuration';
-import { Categories } from './screens/Categorisation';
 import { Analyse } from './screens/Analyse';
-import { BudgetScreen } from './screens/Budget';
+import { Budget } from './screens/Budget';
+import { AClasser } from './screens/AClasser';
+import { Transactions } from './screens/Transactions';
+import { Regles } from './screens/Regles';
+import { Comptes } from './screens/Comptes';
+import { Categories } from './screens/Categories';
+import { Configuration } from './screens/Configuration';
 import { Demarrage } from './screens/Demarrage';
 
-const SCREENS = ['accueil', 'import', 'transactions', 'analyse', 'budget', 'comptes', 'anomalies', 'configuration', 'categories'] as const;
+const SCREENS = ['accueil', 'analyse', 'budget', 'a-classer', 'transactions', 'regles', 'comptes', 'categories', 'configuration'] as const;
 export type Screen = (typeof SCREENS)[number];
-
-/**
- * Anciens écrans fusionnés ailleurs (budgets et charges dans Budget, placements dans Comptes,
- * catégorisation dans Configuration) : leurs liens restent valides.
- */
-const ALIASES: Record<string, Screen> = { budgets: 'budget', charges: 'budget', placements: 'comptes', categorisation: 'categories' };
 
 function readRoute(): { screen: Screen; params: URLSearchParams; n: number } {
   const [raw, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?');
-  const path = ALIASES[raw] ?? raw;
-  const screen = (SCREENS as readonly string[]).includes(path) ? (path as Screen) : 'accueil';
+  const screen = (SCREENS as readonly string[]).includes(raw) ? (raw as Screen) : 'accueil';
   const params = new URLSearchParams(query);
   return { screen, params, n: 0 };
 }
@@ -42,24 +35,12 @@ export function navigate(screen: Screen, params?: Record<string, string>) {
 }
 
 /** Raccourcis « G » puis une lettre. */
-export const GOTO: Record<string, Screen> = { h: 'accueil', t: 'transactions', a: 'analyse', b: 'budget', c: 'comptes', i: 'import', n: 'anomalies', p: 'configuration', k: 'categories' };
+export const GOTO: Record<string, Screen> = { h: 'accueil', a: 'analyse', b: 'budget', l: 'a-classer', t: 'transactions', r: 'regles', c: 'comptes', k: 'categories', p: 'configuration' };
 export const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 function isTyping(t: EventTarget | null) {
   const el = t as HTMLElement | null;
   return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
-}
-
-/** « dernier import aujourd'hui / hier / il y a 3 j / le 12/10 » ; la date de la base est en UTC. */
-function lastImportLabel(utc: string | null | undefined) {
-  if (!utc) return 'aucun import pour l’instant';
-  const d = new Date(utc.replace(' ', 'T') + 'Z');
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const n = Math.round((day(new Date()) - day(d)) / 86400000);
-  if (n <= 0) return 'dernier import aujourd’hui';
-  if (n === 1) return 'dernier import hier';
-  if (n < 31) return `dernier import il y a ${n} j`;
-  return `dernier import le ${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}`;
 }
 
 type AuthState = 'loading' | 'setup' | 'login' | 'ok';
@@ -158,18 +139,11 @@ export function App() {
     }
   }, [auth, inscription]);
 
-  /** Bascule Moi / Foyer : mémorisée pour l'utilisateur, l'écran est rechargé avec la nouvelle vue. */
-  const setVue = async (vue: 'moi' | 'foyer') => {
-    if (!moi || moi.vue === vue) return;
-    setMoi({ ...moi, vue });
-    await api('/api/moi', { method: 'PATCH', body: { vue } });
-    setRoute((r) => ({ ...readRoute(), n: r.n + 1 }));
-  };
-
   // Consultation : la classe est posée sur <body>, pour couvrir aussi les menus et fenêtres affichés hors de l'application.
+  const lecture = moi?.role === 'consultation';
   useEffect(() => {
-    document.body.classList.toggle('lecture-seule', !!moi?.consultation);
-  }, [moi?.consultation]);
+    document.body.classList.toggle('lecture-seule', lecture);
+  }, [lecture]);
 
   setIconRegistry(meta);
   if (auth === 'loading') return null;
@@ -214,111 +188,73 @@ export function App() {
   };
   // Connexion rattachée à aucun espace : en créer un.
   if (moi && !moi.espace) return <SansEspace onLogout={logout} />;
-  // Premier lancement : foyer puis première source, avant l'application.
-  if (moi?.demarrage) return <Demarrage moi={moi} meta={meta} refreshMoi={refreshMoi} refreshMeta={refreshMeta} />;
-  // Bascule proposée dès que le foyer compte au moins deux personnes.
-  const multi = (meta?.personnes.length ?? 0) > 1;
+  // Premier lancement : connecter une première source, avant l'application.
+  if (moi?.premierLancement && !window.sessionStorage.getItem('budgeto-retour-banque'))
+    return <Demarrage moi={moi} refreshMoi={refreshMoi} onLogout={logout} />;
 
   const items: AppNavItem[] = [
     { id: 'accueil', label: 'Accueil', icon: 'home' },
-    { id: 'transactions', label: 'Transactions', icon: 'list', section: 'Suivre' },
-    { id: 'analyse', label: 'Analyse', icon: 'chart' },
-    { id: 'budget', label: 'Budget', icon: 'budget', section: 'Prévoir', subs: [
-      { label: 'Mois', href: '#/budget' },
-      { label: 'Année', href: '#/budget?periode=annee' },
-      { label: 'Projets', href: '#/budget?voir=projets' },
-      { label: 'Revenus fixes', href: '#/budget?voir=revenus-fixes' },
-      { label: 'Charges fixes', href: '#/budget?voir=charges-fixes' },
-      { label: 'Enveloppes', href: '#/budget?voir=enveloppes' },
-    ] },
-    { id: 'comptes', label: 'Comptes', icon: 'wallet', section: 'Patrimoine' },
-    { id: 'anomalies', label: 'Anomalies', icon: 'alert', count: meta?.anomalies || undefined, section: 'Gérer' },
-    // Les catégories se règlent depuis Configuration (carte de synthèse).
-    // En consultation, la revue des catégories (à valider) appartient à qui gère l'espace.
-    { id: 'configuration', label: 'Configuration', icon: 'settings', count: (!moi?.consultation && meta?.aValider) || undefined, subs: [
-      ...(meta?.aValider && !moi?.consultation ? [{ label: `À valider (${meta.aValider.toLocaleString('fr-FR')})`, href: '#/categories?voir=revue' }] : []),
-      { label: 'Cet espace', href: '#/configuration?voir=espace' },
-      { label: 'Ma connexion', href: '#/configuration?voir=connexion' },
-      { label: 'Catégories', href: '#/categories' },
-      ...(moi?.admin ? [{ label: 'Instance', href: '#/configuration?voir=instance' }] : []),
-    ] },
+    { id: 'analyse', label: 'Analyse', icon: 'chart', section: 'Comprendre' },
+    { id: 'budget', label: 'Budget', icon: 'split' },
+    { id: 'a-classer', label: 'À classer', icon: 'todo', count: meta?.aClasser || undefined, section: 'Catégoriser' },
+    { id: 'transactions', label: 'Transactions', icon: 'list' },
+    { id: 'regles', label: 'Règles', icon: 'wand' },
+    { id: 'comptes', label: 'Comptes', icon: 'wallet', section: 'Régler' },
+    { id: 'categories', label: 'Catégories', icon: 'tags' },
+    { id: 'configuration', label: 'Configuration', icon: 'settings' },
   ];
 
-  const props = { meta, refreshMeta, params: route.params, moi, refreshMoi, setVue };
+  const props: ScreenProps = { meta, refreshMeta, params: route.params, moi, refreshMoi };
   return (
-    <LectureSeule.Provider value={!!moi?.consultation}>
-    <div className="app">
-      <AppNav
-        items={items}
-        active={route.screen === 'categories' ? 'configuration' : route.screen}
-        home="accueil"
-        onSelect={(id) => navigate(id as Screen)}
-        top={
-          <div className="nav-top">
-            {moi ? <EspaceMenu moi={moi} /> : null}
-            {moi?.consultation ? (
-              <div className="nav-consultation caption" role="note">
-                <Icon name="eye" />
-                <span>Consultation : vous voyez ce qui est partagé avec vous, sans rien modifier.</span>
-              </div>
-            ) : null}
-            {multi && moi ? (
-              moi.personne_id != null ? (
-                <div className="nav-vue">
-                  <Segmented
-                    label="Vue"
-                    value={moi.vue}
-                    onChange={setVue}
-                    options={[
-                      { value: 'moi', label: moi.personne ?? 'Moi' },
-                      { value: 'foyer', label: 'Foyer' },
-                    ]}
-                  />
+    <LectureSeule.Provider value={lecture}>
+      <div className="app">
+        <AppNav
+          items={items}
+          active={route.screen}
+          home="accueil"
+          onSelect={(id) => navigate(id as Screen)}
+          top={
+            <div className="nav-top">
+              {moi ? <EspaceMenu moi={moi} /> : null}
+              {lecture ? (
+                <div className="nav-consultation caption" role="note">
+                  <Icon name="eye" />
+                  <span>Consultation : vous voyez cet espace sans pouvoir le modifier.</span>
                 </div>
-              ) : (
-                <a className="nav-vue-choisir caption" href="#/configuration?voir=espace">
-                  Qui êtes-vous dans le foyer ?
-                </a>
-              )
-            ) : null}
-            <button type="button" className="nav-search" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
-              <Icon name="search" />
-              <span>Rechercher</span>
-              <kbd>{MAC ? '⌘ K' : 'Ctrl K'}</kbd>
-            </button>
-            {moi?.consultation ? null : <button type="button" className="nav-import" aria-current={route.screen === 'import' ? 'page' : undefined} onClick={() => navigate('import')}>
-              <Icon name="upload" />
-              <span className="nav-import-text">
-                Importer des relevés
-                <span className="caption">{lastImportLabel(meta?.dernierImport)}</span>
-              </span>
-            </button>}
-          </div>
-        }
-        footer={
+              ) : null}
+              <button type="button" className="nav-search" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
+                <Icon name="search" />
+                <span>Rechercher</span>
+                <kbd>{MAC ? '⌘ K' : 'Ctrl K'}</kbd>
+              </button>
+            </div>
+          }
+          footer={
+            <>
+              <Button variant="quiet" size="sm" icon={theme === 'dark' ? 'sun' : 'moon'} onClick={() => setTheme(toggleTheme())} aria-label="Changer de thème">
+                {theme === 'dark' ? 'Clair' : 'Sombre'}
+              </Button>
+              <Button variant="quiet" size="sm" icon="logout" onClick={logout}>
+                Quitter
+              </Button>
+            </>
+          }
+        />
+        {!moi ? null : (
           <>
-            <Button variant="quiet" size="sm" icon={theme === 'dark' ? 'sun' : 'moon'} onClick={() => setTheme(toggleTheme())} aria-label="Changer de thème">
-              {theme === 'dark' ? 'Clair' : 'Sombre'}
-            </Button>
-            <Button variant="quiet" size="sm" icon="logout" onClick={logout}>
-              Quitter
-            </Button>
+            <CommandPalette meta={meta} open={palette} onClose={() => setPalette(false)} onToggleTheme={() => setTheme(toggleTheme())} />
+            {route.screen === 'accueil' && <Accueil key={route.n} {...props} />}
+            {route.screen === 'analyse' && <Analyse key={route.n} {...props} />}
+            {route.screen === 'budget' && <Budget key={route.n} {...props} />}
+            {route.screen === 'a-classer' && <AClasser key={route.n} {...props} />}
+            {route.screen === 'transactions' && <Transactions key={route.n} {...props} />}
+            {route.screen === 'regles' && <Regles key={route.n} {...props} />}
+            {route.screen === 'comptes' && <Comptes key={route.n} {...props} />}
+            {route.screen === 'categories' && <Categories key={route.n} {...props} />}
+            {route.screen === 'configuration' && <Configuration key={route.n} {...props} />}
           </>
-        }
-      />
-      {!moi ? null : <>
-      <CommandPalette meta={meta} open={palette} onClose={() => setPalette(false)} onToggleTheme={() => setTheme(toggleTheme())} />
-      {route.screen === 'accueil' && <Accueil key={route.n} {...props} />}
-      {route.screen === 'transactions' && <Transactions key={route.n} {...props} />}
-      {route.screen === 'analyse' && <Analyse key={route.n} {...props} />}
-      {route.screen === 'budget' && <BudgetScreen key={route.n} {...props} />}
-      {route.screen === 'comptes' && <Comptes key={route.n} {...props} />}
-      {route.screen === 'import' && <ImportScreen key={route.n} {...props} />}
-      {route.screen === 'anomalies' && <Anomalies key={route.n} {...props} />}
-      {route.screen === 'configuration' && <Configuration key={route.n} {...props} />}
-      {route.screen === 'categories' && <Categories key={route.n} {...props} />}
-      </>}
-    </div>
+        )}
+      </div>
     </LectureSeule.Provider>
   );
 }
@@ -327,22 +263,7 @@ export interface ScreenProps {
   meta: Meta | null;
   refreshMeta: () => void;
   params: URLSearchParams;
-  /** Utilisateur connecté et sa vue (null pendant le chargement). */
+  /** Utilisateur connecté, espace ouvert et rôle (null pendant le chargement). */
   moi: Moi | null;
   refreshMoi: () => void;
-  /** Bascule Moi / Foyer (aussi proposée en haut de l'accueil sur mobile). */
-  setVue?: (vue: 'moi' | 'foyer') => void;
 }
-
-/** Vue Moi active : identifiant de la personne de l'utilisateur, sinon null (vue Foyer). */
-export const vueMoi = (moi: Moi | null): number | null => (moi?.vue === 'moi' && moi.personne_id != null ? moi.personne_id : null);
-/**
- * Filtre par défaut de la vue Moi (Transactions, Analyse) : ses comptes, comme le Budget et l'Accueil. Ce qu'elle verse
- * aux comptes partagés sort de son périmètre (dépense), et ce qu'elle paie avec la carte du compte joint n'est pas
- * compté une seconde fois. Sans compte à elle : ses opérations (filtre par personne). null : vue Foyer.
- */
-export const filtreMoi = (moi: Moi | null): { accounts: number[] } | { personnes: number[] } | null => {
-  const p = vueMoi(moi);
-  if (p == null) return null;
-  return moi?.comptes?.length ? { accounts: moi.comptes } : { personnes: [p] };
-};

@@ -4,7 +4,7 @@ import { CategorieError, creerCategorie, listerCategories, modifierCategorie, su
 import { apercuRegle, creerRegle, listerRegles, modifierRegle, RegleError, supprimerRegle } from './domain/regles.js';
 import { etendue, stats } from './domain/stats.js';
 import {
-  accepterPropositions, classer, ClassementError, exporterCsv, groupesAClasser, lireTransaction, listerTransactions, modifierTransactions, type Filtres,
+  accepterPropositions, classer, ClassementError, exporterCsv, groupesAClasser, groupesTransactions, lireTransaction, listerTransactions, modifierTransactions, type Filtres,
 } from './domain/transactions.js';
 
 /** API des données de l'espace ouvert : catégories, règles, opérations, classement, statistiques, accueil. */
@@ -26,6 +26,7 @@ function filtres(q: Query): Filtres {
     q: q.q?.slice(0, 200),
     comptes: liste(q.comptes),
     categories: liste(q.categories),
+    exact: q.exact === '1',
     du: dateIso(q.du),
     au: dateIso(q.au),
     etat: un(q.etat, ['a_classer', 'classees', 'ignorees', 'comptees'] as const),
@@ -132,6 +133,7 @@ export function registerApiRoutes(app: FastifyInstance, db: DB) {
     reply.header('content-type', 'text/csv; charset=utf-8').header('content-disposition', `attachment; filename="budgeto-operations-${new Date().toISOString().slice(0, 10)}.csv"`);
     return exporterCsv(db, filtres(req.query));
   });
+  app.get<{ Querystring: Query }>('/api/transactions/groupes', async (req) => groupesTransactions(db, filtres(req.query)));
   app.get<{ Params: { id: string } }>('/api/transactions/:id', async (req, reply) => lireTransaction(db, Number(req.params.id)) ?? reply.code(404).send({ error: 'Opération introuvable.' }));
   /** Modifie une ou plusieurs opérations à la main : catégorie, ignorer, retour à l'automatique, libellé, note. */
   app.post<{ Body: { ids?: number[]; category_id?: number | null; ignoree?: boolean; auto?: boolean; libelle_perso?: string | null; note?: string | null } }>(

@@ -4,14 +4,14 @@ import { Alert, Button, Field, Floating, Icon, Logo, MenuKeys, Panel, Segmented 
 import { Modal } from '../Modal';
 
 /**
- * Espaces : chacun a ses comptes et toute leur organisation. Une seule connexion par personne ; celle qui est membre de
+ * Espaces : chacun a ses comptes, ses opérations, ses catégories et ses règles. Une seule connexion par personne ; celle qui est membre de
  * plusieurs espaces (le sien, celui d'un proche qui l'a invitée) passe de l'un à l'autre depuis le menu.
  */
 
 export interface EspaceResume {
   id: number;
   nom: string;
-  gestion: number;
+  role: 'edition' | 'consultation';
   membres: number;
   courant: boolean;
 }
@@ -67,7 +67,7 @@ export function EspaceMenu({ moi }: { moi: Moi }) {
               <span>
                 <b>{e.nom}</b>
                 <span className="caption">
-                  {e.gestion ? 'Vous le gérez' : 'Invité'}
+                  {e.role === 'edition' ? 'Édition' : 'Consultation'}
                   {e.membres > 1 ? ` · ${e.membres} membres` : ''}
                 </span>
               </span>
@@ -84,14 +84,14 @@ export function EspaceMenu({ moi }: { moi: Moi }) {
             <Icon name="plus" />
             <span>
               <b>Nouvel espace</b>
-              <span className="caption">Des comptes et un budget séparés de cet espace</span>
+              <span className="caption">Des comptes et des catégories séparés de cet espace</span>
             </span>
           </button>
         </MenuKeys>
       </Floating>
       {creer ? (
-        <Modal title="Nouvel espace" subtitle="Ses comptes, ses catégories et son budget sont indépendants des autres espaces." onClose={() => setCreer(false)}>
-          <NouvelEspaceForm personne={moi.personne} onCancel={() => setCreer(false)} />
+        <Modal title="Nouvel espace" subtitle="Ses comptes, ses catégories et ses règles sont indépendants des autres espaces." onClose={() => setCreer(false)}>
+          <NouvelEspaceForm onCancel={() => setCreer(false)} />
         </Modal>
       ) : null}
     </div>
@@ -124,10 +124,9 @@ export function ChoixCategories({ value, onChange }: { value: JeuCategories; onC
   );
 }
 
-/** Nom de l'espace et de la personne qui le crée ; à la création, on y entre. */
-function NouvelEspaceForm({ personne, onCancel }: { personne?: string | null; onCancel?: () => void }) {
+/** Nom de l'espace et jeu de catégories ; à la création, on y entre. */
+function NouvelEspaceForm({ onCancel }: { onCancel?: () => void }) {
   const [nom, setNom] = useState('');
-  const [qui, setQui] = useState(personne ?? '');
   const [jeu, setJeu] = useState<JeuCategories>('personnel');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -135,7 +134,7 @@ function NouvelEspaceForm({ personne, onCancel }: { personne?: string | null; on
     setBusy(true);
     setError(null);
     try {
-      await api('/api/espaces', { body: { nom: nom.trim(), personne: qui.trim() || undefined, categories: jeu } });
+      await api('/api/espaces', { body: { nom: nom.trim(), categories: jeu } });
       recharger();
     } catch (e) {
       setError((e as Error).message);
@@ -145,7 +144,6 @@ function NouvelEspaceForm({ personne, onCancel }: { personne?: string | null; on
   return (
     <form className="stack" onSubmit={(e) => (e.preventDefault(), creer())}>
       <Field label="Nom de l’espace" hint="Par exemple « Mes comptes » ou « Maison »." value={nom} onChange={(e) => setNom(e.target.value)} maxLength={60} autoFocus />
-      <Field label="Votre prénom" hint="Vous serez la première personne de cet espace." value={qui} onChange={(e) => setQui(e.target.value)} maxLength={60} />
       <ChoixCategories value={jeu} onChange={setJeu} />
       {error ? <Alert tone="danger" title="Espace non créé">{error}</Alert> : null}
       <div className="row" style={{ justifyContent: 'flex-end' }}>
@@ -167,7 +165,7 @@ export function SansEspace({ onLogout }: { onLogout: () => void }) {
         <Panel title="Créer votre espace" subtitle="Votre connexion n’est rattachée à aucun espace pour l’instant.">
           <div className="stack">
             <p className="muted" style={{ margin: 0 }}>
-              Un espace regroupe vos comptes, vos catégories et votre budget. Si quelqu’un vous a invité, ouvrez plutôt le lien d’invitation reçu.
+              Un espace regroupe vos comptes, vos opérations et vos catégories. Si quelqu’un vous a invité, ouvrez plutôt le lien d’invitation reçu.
             </p>
             <NouvelEspaceForm />
             <Button variant="quiet" onClick={onLogout}>Se déconnecter</Button>
@@ -180,11 +178,11 @@ export function SansEspace({ onLogout }: { onLogout: () => void }) {
 
 /** Connecté avec un lien d'invitation : rejoindre l'espace avec sa connexion existante, sans en créer une seconde. */
 export function RejoindreEspace({ invitation, onDone }: { invitation: string; onDone: () => void }) {
-  const [info, setInfo] = useState<{ personne: string; espace?: string; consultation?: boolean } | null>(null);
+  const [info, setInfo] = useState<{ espace: string; role: 'edition' | 'consultation' } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api<{ personne: string; espace?: string; consultation?: boolean }>(`/api/auth/invitation/${encodeURIComponent(invitation)}`)
+    api<{ espace: string; role: 'edition' | 'consultation' }>(`/api/auth/invitation/${encodeURIComponent(invitation)}`)
       .then(setInfo)
       .catch((e) => setError((e as Error).message));
   }, [invitation]);
@@ -209,7 +207,7 @@ export function RejoindreEspace({ invitation, onDone }: { invitation: string; on
           <div className="stack">
             {info ? (
               <p className="muted" style={{ margin: 0 }}>
-                Vous êtes invité en tant que « {info.personne} »{info.consultation ? ', en consultation : vous verrez ce qui est partagé avec vous, sans pouvoir le modifier' : ''}. L’espace s’ajoutera à ceux que vous voyez déjà, avec la même connexion : vous passerez de l’un à l’autre depuis le menu.
+                Vous êtes invité {info.role === 'consultation' ? 'en consultation : vous verrez tout l’espace, sans pouvoir le modifier' : 'en édition : vous pourrez tout y faire'}. L’espace s’ajoutera à ceux que vous voyez déjà, avec la même connexion : vous passerez de l’un à l’autre depuis le menu.
               </p>
             ) : null}
             {error ? <Alert tone="danger" title="Invitation inutilisable">{error}</Alert> : null}
