@@ -113,14 +113,14 @@ export function importerLignes(db: DB, imp: Import): ResultatImport {
     );
     const proposer = proposeur(db);
     const ins = db.prepare(
-      `INSERT INTO main."transaction" (compte_id, import_lot_id, date, date_op, montant, libelle_brut, libelle_suggere, note, nature, cle, recherche,
+      `INSERT INTO main."transaction" (compte_id, import_lot_id, date, date_op, montant, libelle_brut, libelle_suggere, note, cle, recherche,
          proposition_id, proposition_origine, categorie_source, format, empreinte)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const { r, empreinte, compteId, date } of aInserer) {
       const p = proposer(r);
       const id = ins.run(
-        compteId, res.lotId, date, r.dateOp, r.montant, r.libelle, r.libelleSuggere, r.commentaire, r.nature, cleLibelle(r.libelle),
+        compteId, res.lotId, date, r.dateOp, r.montant, r.libelle, r.libelleSuggere, r.commentaire, cleLibelle(r.libelle),
         recherche(r.libelle, r.libelleSuggere, null, r.commentaire), p?.categoryId ?? null, p?.origine ?? null, categorieLisible(r), imp.format, empreinte,
       ).lastInsertRowid;
       nouveaux.push(Number(id));

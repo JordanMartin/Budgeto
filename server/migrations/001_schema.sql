@@ -199,8 +199,6 @@ CREATE TABLE "transaction" (
   libelle_suggere TEXT,
   libelle_perso TEXT,
   note TEXT,
-  -- Nature donnée par la source (carte, virement, prelevement…), informative.
-  nature TEXT,
   -- Libellé épuré (sans dates, numéros ni moyen de paiement) : regroupe les opérations d'un même tiers.
   cle TEXT NOT NULL,
   -- Texte normalisé pour la recherche (libellés, note).

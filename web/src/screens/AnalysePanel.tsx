@@ -185,7 +185,7 @@ interface Groupes {
 }
 
 /**
- * Opérations regroupées par libellé épuré (un même tiers), les plus lourds d'abord.
+ * Opérations regroupées par libellé épuré, les plus lourds d'abord.
  * Un clic sur un libellé déplie ses opérations.
  */
 function GroupesBlock({ ctx, params, onOpen, showCategory, step = 8 }: { ctx: PanelContext; params: Record<string, unknown>; onOpen: (t: Tx) => void; showCategory?: boolean; step?: number }) {
@@ -390,7 +390,7 @@ function PostePanel({ ctx, id, go, onClose, onOpen }: { ctx: PanelContext; id: n
         </section>
       ) : null}
       <section className="an-psection">
-        <h3 className="an-psection-title">Par tiers <span className="caption">opérations au même libellé regroupées</span></h3>
+        <h3 className="an-psection-title">Par libellé <span className="caption">opérations au même libellé regroupées</span></h3>
         <GroupesBlock ctx={ctx} params={txParams(ctx, id, firstDay(ctx.from), endDay(ctx.to))} onOpen={onOpen} showCategory={hasChildren} />
       </section>
       <section className="an-psection">

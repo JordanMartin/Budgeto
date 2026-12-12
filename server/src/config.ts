@@ -10,7 +10,7 @@ export interface Config {
   rpId: string;
   webDist: string | null;
   /**
-   * Code exigé pour créer la toute première passkey (le premier compte devient gestionnaire du foyer).
+   * Code exigé pour créer la toute première passkey (le premier compte devient administrateur de l'instance).
    * null : pas de code (essai sur localhost). Sur un vrai domaine sans SETUP_TOKEN, un code est tiré au
    * démarrage et écrit dans les logs de l'API.
    */

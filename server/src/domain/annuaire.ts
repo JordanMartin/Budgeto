@@ -1,10 +1,9 @@
-import type { DB } from '../db.js';
 import { motMatcher, normalizeLabel } from './libelles.js';
 
 /**
  * Annuaire : enseignes et organismes courants (France), livrés avec l'application. Il ne pose aucune
- * catégorie de lui-même : il propose (catégorie « proposée », origine affichée), et l'utilisateur valide
- * dans la revue. Une enseigne validée devient un marchand du carnet (marchands.ts).
+ * catégorie de lui-même : il propose (catégorie « proposée », origine affichée), et l'utilisateur accepte
+ * ou non dans « À classer » : accepter crée la règle du libellé.
  *
  * Chaque entrée : nom, clé de catégorie par défaut, variantes du libellé cherchées comme mots entiers
  * (« | » sépare les variantes). Les variantes évitent les mots qui sont aussi des prénoms ou des noms
@@ -295,8 +294,7 @@ const ENTREES: [string, string, string][] = [
 
 /**
  * Entrées qui ne désignent pas une enseigne mais un mot du libellé ou une famille de commerces
- * (« pharmacie », « restaurants en chaîne ») : elles proposent une catégorie sans regrouper les
- * opérations sous un même marchand.
+ * (« pharmacie », « restaurants en chaîne ») : elles proposent une catégorie d'après un mot, pas d'après une enseigne.
  */
 const GENERIQUES = new Set([
   'Frais bancaires', 'Retrait d’espèces', 'Boulangerie', 'Boucherie, primeur', 'Restaurant', 'Bar, café', 'Station-service', 'Recharge électrique',
@@ -314,7 +312,7 @@ export interface EntreeAnnuaire {
   /** Clé de catégorie par défaut (category_cle). */
   cle: string;
   variantes: string;
-  /** Vraie enseigne : ses opérations se regroupent sous un seul marchand. Sinon, simple mot du libellé. */
+  /** Vraie enseigne ; sinon, simple mot du libellé. */
   enseigne: boolean;
 }
 
@@ -339,10 +337,4 @@ export function entreeAnnuaire(libelleBrut: string): EntreeAnnuaire | null {
     cache.set(libelleBrut, e);
   }
   return e;
-}
-
-/** Catégorie de l'application pour chaque clé de catégorie par défaut encore présente. */
-export function categoriesParCle(db: DB): (cle: string) => number | null {
-  const cles = new Map((db.prepare('SELECT cle, category_id FROM category_cle').all() as { cle: string; category_id: number }[]).map((r) => [r.cle, r.category_id]));
-  return (cle) => cles.get(cle) ?? cles.get(cle.split('.')[0]) ?? null;
 }

@@ -11,15 +11,17 @@
  *  4. GET /accounts/{uid}/balances et /transactions : soldes et opérations comptabilisées.
  *
  * Tout ce qui est propre à Enable Banking (et aux conventions des banques) s'arrête ici : chaque
- * opération devient une CsvRow ordinaire, avec sa nature (carte, prélèvement, virement…) déduite
- * du code d'opération ISO 20022 fourni par la banque, puis suit le même chemin qu'un import de fichier.
+ * opération devient une CsvRow ordinaire, puis suit le même chemin qu'un import de fichier.
  */
 import { ESPACE_INSTANCE, espaceCourant } from '../acces.js';
 import { chiffrer, dechiffrer } from '../secrets.js';
 import { createPrivateKey, createSign, randomBytes, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { DB } from '../db.js';
-import type { CsvRow, NatureOperation } from './csv.js';
+import type { CsvRow } from './csv.js';
+
+/** Nature d'une opération, déduite de ce que la banque transmet : sert à dater les achats carte et à écarter les règlements de carte. */
+type NatureOperation = 'carte' | 'avoir_carte' | 'prelevement' | 'virement' | 'cheque' | 'remise_cheque' | 'retrait' | 'frais' | 'interet' | 'reglement_carte';
 import { importerLignes, type ResultatImport } from './importer.js';
 import { localDate } from './qonto.js';
 
@@ -312,10 +314,9 @@ const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').t
  * que la banque transmet, puis le code commerçant (paiement carte), puis les préfixes de libellé
  * usuels des banques françaises quand la banque ne transmet aucun code.
  */
-export function natureEb(t: EbTransaction, libelle: string): { nature: NatureOperation | null; carteReglee: string | null } {
+function natureEb(t: EbTransaction, libelle: string): NatureOperation | null {
   const credit = t.credit_debit_indicator === 'CRDT';
-  const reglee = carteReglee(libelle);
-  if (reglee) return { nature: 'reglement_carte', carteReglee: reglee };
+  if (carteReglee(libelle)) return 'reglement_carte';
   const btc = t.bank_transaction_code;
   const code = [btc?.code, btc?.sub_code].filter(Boolean).join('-').toUpperCase();
   const desc = clean(btc?.description);
@@ -328,12 +329,12 @@ export function natureEb(t: EbTransaction, libelle: string): { nature: NatureOpe
     [/\b(INTR|INTE)\b/, 'interet'],
     [/\b(ICDT|RCDT|ESCT|STDO|SDVA|XBCT|DMCT|BOOK|ACMT|TRF|ESCI)\b/, 'virement'],
   ];
-  for (const [re, debit, avoir] of byCode) if (re.test(code)) return { nature: credit && avoir ? avoir : debit, carteReglee: null };
-  if (t.merchant_category_code) return { nature: credit ? 'avoir_carte' : 'carte', carteReglee: null };
+  for (const [re, debit, avoir] of byCode) if (re.test(code)) return credit && avoir ? avoir : debit;
+  if (t.merchant_category_code) return credit ? 'avoir_carte' : 'carte';
   const n = natureLibelle(`${desc} ${libelle}`.trim()) ?? natureLibelle(libelle);
-  if (n === 'carte' && credit) return { nature: 'avoir_carte', carteReglee: null };
-  if (n === 'cheque' && credit) return { nature: 'remise_cheque', carteReglee: null };
-  return { nature: n, carteReglee: null };
+  if (n === 'carte' && credit) return 'avoir_carte';
+  if (n === 'cheque' && credit) return 'remise_cheque';
+  return n;
 }
 
 /** Préfixes de libellé usuels des banques françaises (en dernier recours). */
@@ -375,7 +376,7 @@ export function toRows(account: EbAccountRef, txs: EbTransaction[], { carte = fa
     const contrepartie = clean(credit ? t.debtor?.name : t.creditor?.name);
     const remittance = clean((t.remittance_information ?? []).join(' '));
     const libelle = remittance || contrepartie || clean(t.bank_transaction_code?.description) || '(sans libellé)';
-    const { nature, carteReglee: reglee } = natureEb(t, libelle);
+    const nature = natureEb(t, libelle);
     // Sur un compte carte, toute opération est un achat (ou un avoir) : sa date est celle de l'achat.
     const achat = carte
       ? t.transaction_date || d
@@ -397,20 +398,17 @@ export function toRows(account: EbAccountRef, txs: EbTransaction[], { carte = fa
       numero: account.numero,
       libelleCompte: account.nom,
       solde: null,
-      pointage: null,
       isCard: carte,
       last4: carte ? (account.carte?.last4 ?? null) : null,
       dateAchat: achat,
       // Référence de la banque, propre au compte : stable d'une synchronisation à l'autre.
       idExterne: ref ? `eb:${account.hash ?? account.numero}:${ref}` : null,
-      nature: carte ? (credit ? 'avoir_carte' : 'carte') : nature,
-      carteReglee: carte ? null : reglee,
     };
   });
   if (carte) {
     // Le remboursement mensuel apparaît parfois au crédit du compte carte : il est déjà sur le compte
     // courant (règlement de la carte), il n'est pas un avoir.
-    return rows.filter((r, i) => !(r.montant > 0 && (natureEb(booked[i].t, r.libelle).nature === 'reglement_carte' || REMBOURSEMENT_CARTE.test(r.libelle))));
+    return rows.filter((r, i) => !(r.montant > 0 && (natureEb(booked[i].t, r.libelle) === 'reglement_carte' || REMBOURSEMENT_CARTE.test(r.libelle))));
   }
   const lastOfDay = new Map<string, number>();
   rows.forEach((r, i) => lastOfDay.set(r.dateOp, i));

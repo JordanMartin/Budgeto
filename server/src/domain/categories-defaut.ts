@@ -214,9 +214,6 @@ export type JeuCategories = 'personnel' | 'pro';
 export const JEUX: Record<JeuCategories, CategorieDefaut[]> = { personnel: CATEGORIES_DEFAUT, pro: CATEGORIES_PRO };
 export const jeuValide = (v: unknown): JeuCategories => (v === 'pro' ? 'pro' : 'personnel');
 
-/** Toutes les clés livrées (catégories et sous-catégories). */
-export const CLES_DEFAUT = new Set([...CATEGORIES_DEFAUT, ...CATEGORIES_PRO].flatMap((p) => [p.cle, ...(p.enfants ?? []).map((e) => e.cle)]));
-
 /** Installe un jeu de catégories dans l'espace courant (à sa création). Renvoie le nombre de catégories créées. */
 export function installerCategoriesParDefaut(db: DB, jeu: JeuCategories = 'personnel'): number {
   return db.transaction(() => creerCategories(db, JEUX[jeu]))();

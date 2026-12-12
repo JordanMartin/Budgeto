@@ -42,7 +42,7 @@ export async function connecter(db: DB, app: Awaited<ReturnType<typeof buildApp>
 export function ligne(o: Partial<CsvRow> & { dateOp: string; libelle: string; montant: number }): CsvRow {
   return {
     line: 1, dateValeur: o.dateOp, libelleSuggere: null, categorie: null, categorieParente: null, sourceCategorie: null, commentaire: null, numero: 'FR001',
-    libelleCompte: 'Compte courant', solde: null, pointage: null, isCard: false, last4: null, dateAchat: null, idExterne: null, nature: null, carteReglee: null, ...o,
+    libelleCompte: 'Compte courant', solde: null, isCard: false, last4: null, dateAchat: null, idExterne: null, ...o,
   };
 }
 

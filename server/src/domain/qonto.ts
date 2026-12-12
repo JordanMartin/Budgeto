@@ -5,14 +5,14 @@
  * GET /v2/organization (comptes et soldes), GET /v2/transactions (opérations réglées, paginées).
  *
  * Tout ce qui est propre à Qonto s'arrête ici : chaque opération devient une CsvRow ordinaire
- * (nature de l'opération d'après son type Qonto, libellé brut aux préfixes usuels CARTE, PRLV, VIR…,
+ * (libellé brut aux préfixes usuels CARTE, PRLV, VIR…,
  * solde après opération, identifiant Qonto pour le dédoublonnage), puis suit le même chemin
  * qu'un import de fichier.
  */
 import { ESPACE_INSTANCE, espaceCourant } from '../acces.js';
 import { chiffrer, dechiffrer } from '../secrets.js';
 import type { DB } from '../db.js';
-import type { CsvRow, NatureOperation } from './csv.js';
+import type { CsvRow } from './csv.js';
 import { importerLignes, type ResultatImport } from './importer.js';
 
 /** Production par défaut ; QONTO_API_URL (+ QONTO_STAGING_TOKEN) pour viser le bac à sable de Qonto. */
@@ -161,24 +161,10 @@ export async function fetchTransactions(fetcher: Fetcher, creds: QontoCredential
 // Conversion en lignes d'import
 // ---------------------------------------------------------------------------
 
-/** Date du jour (AAAA-MM-JJ) d'un instant, dans le fuseau du foyer. */
+/** Date du jour (AAAA-MM-JJ) d'un instant, dans le fuseau de l'installation. */
 export function localDate(iso: string, timeZone = process.env.TZ || 'Europe/Paris'): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 }
-
-/** Nature de l'opération d'après son type Qonto : c'est elle que lit le rapprochement. */
-const NATURES: Record<string, NatureOperation> = {
-  card: 'carte',
-  direct_debit: 'prelevement',
-  direct_debit_hold: 'prelevement',
-  direct_debit_collection: 'prelevement',
-  transfer: 'virement',
-  income: 'virement',
-  swift_income: 'virement',
-  recall: 'virement',
-  cheque: 'cheque',
-  qonto_fee: 'frais',
-};
 
 /** Préfixe ajouté au libellé, pour la lecture et les règles de catégorisation (le rapprochement ne s'en sert pas). */
 const PREFIXES: Record<string, string> = {
@@ -271,14 +257,11 @@ export function toRows(account: QontoBankAccount, txs: QontoTransaction[], timeZ
       numero: account.iban.replace(/\s/g, '').toUpperCase(),
       libelleCompte: account.name,
       solde: null,
-      pointage: null,
       isCard: false,
       last4: null,
       // Date du paiement quand il est réglé plus tard (paiement carte) : elle porte le budget.
       dateAchat: emitted && emitted !== dateOp ? emitted : null,
       idExterne: `qonto:${t.id}`,
-      nature: NATURES[t.operation_type] ?? null,
-      carteReglee: null,
     };
   });
   // Solde de fin de journée : celui de la dernière opération réglée du jour (tri par date de règlement).

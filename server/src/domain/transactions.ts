@@ -35,7 +35,7 @@ const FROM = `FROM "transaction" t JOIN compte a ON a.id = t.compte_id
   LEFT JOIN category c ON c.id = t.category_id LEFT JOIN category p ON p.id = c.parent_id`;
 
 const COLONNES = `t.id, t.compte_id, a.nom AS compte_nom, a.carte AS compte_carte, t.date, t.date_op, t.montant, t.libelle_brut, t.libelle_suggere,
-  t.libelle_perso, t.note, t.nature, t.cle, t.category_id, c.nom AS categorie_nom, COALESCE(c.couleur, p.couleur) AS categorie_couleur,
+  t.libelle_perso, t.note, t.cle, t.category_id, c.nom AS categorie_nom, COALESCE(c.couleur, p.couleur) AS categorie_couleur,
   COALESCE(c.icone, p.icone) AS categorie_icone, p.nom AS categorie_parent_nom, ${FAMILLE_SQL} AS famille, t.ignoree, t.origine, t.regle_id,
   t.proposition_id, t.proposition_origine, t.categorie_source, t.import_lot_id`;
 

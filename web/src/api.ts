@@ -84,7 +84,6 @@ export interface Tx {
   libelle_suggere: string | null;
   libelle_perso: string | null;
   note: string | null;
-  nature: string | null;
   /** Libellé épuré : regroupe les opérations d'un même tiers. */
   cle: string;
   category_id: number | null;

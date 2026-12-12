@@ -40,7 +40,7 @@ const alea = () => ((graine = (graine * 1103515245 + 12345) % 2147483648), grain
 const op = (date: string, libelle: string, euros: number, o: Partial<CsvRow> = {}) =>
   rows.push({
     line: ++n, dateOp: date, dateValeur: date, libelle, libelleSuggere: null, categorie: null, categorieParente: null, sourceCategorie: null, montant: Math.round(euros * 100),
-    commentaire: null, numero: COURANT, libelleCompte: 'Compte courant', solde: null, pointage: null, isCard: false, last4: null, dateAchat: null, idExterne: `demo-${n}`, nature: null, carteReglee: null, ...o,
+    commentaire: null, numero: COURANT, libelleCompte: 'Compte courant', solde: null, isCard: false, last4: null, dateAchat: null, idExterne: `demo-${n}`, ...o,
   });
 const carte = (date: string, libelle: string, euros: number) => op(date, libelle, euros, { numero: CARTE, libelleCompte: 'Carte 1234', isCard: true, last4: '1234', dateAchat: date });
 
