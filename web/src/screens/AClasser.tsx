@@ -374,7 +374,7 @@ function Suite({ montres, total, quoi, onPlus }: { montres: number; total: numbe
   return (
     <div className="pager">
       <span>
-        {montres.toLocaleString('fr-FR')} {quoi} sur {total.toLocaleString('fr-FR')}, les plus gros montants d’abord
+        {montres.toLocaleString('fr-FR')} {quoi} sur {total.toLocaleString('fr-FR')}, {quoi === 'opérations' ? 'les plus récentes' : 'les plus gros montants'} d’abord
       </span>
       <Button size="sm" variant="quiet" onClick={onPlus}>
         Afficher la suite

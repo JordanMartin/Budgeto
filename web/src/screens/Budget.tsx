@@ -186,7 +186,7 @@ function Sankey({ noeuds: liste, choisi, onChoisir }: { noeuds: Noeud[]; choisi:
   const [ref, largeur] = useWidth();
   const [survol, setSurvol] = useState<string | null>(null);
   const etroit = largeur < 640;
-  const marge = etroit ? Math.round(largeur * 0.3) : 220;
+  const marge = etroit ? Math.round(largeur * 0.36) : 220;
   const total = liste.filter((n) => n.cote === 'gauche').reduce((s, n) => s + n.valeur, 0) || 1;
   const hauteurCentre = etroit ? 300 : 380;
   const echelle = hauteurCentre / total;

@@ -148,7 +148,7 @@ function Espace({ moi, refreshMoi }: { moi: Moi; refreshMoi: () => void }) {
                 <b>Exporter</b>
                 <span className="caption">Comptes, opérations, catégories et règles dans un fichier JSON, sans les accès aux banques.</span>
               </span>
-              <a className="bd-btn bd-btn-secondary" href="/api/espaces/courant/export" download>
+              <a className="bd-btn bd-btn-secondary" style={{ textDecoration: 'none' }} href="/api/espaces/courant/export" download>
                 Télécharger
               </a>
             </div>
