@@ -4,7 +4,7 @@ import { loadConfig } from '../src/config.js';
 import { installerCategoriesParDefaut } from '../src/domain/categories-defaut.js';
 import { ANNUAIRE, entreeAnnuaire } from '../src/domain/annuaire.js';
 import { commitImport } from '../src/domain/importer.js';
-import { categorize, cleMarchand, convertirRegles, createMarchand, listMarchands, updateMarchand } from '../src/domain/marchands.js';
+import { apercuConditions, categorize, cleMarchand, convertirRegles, createMarchand, fusionnerMarchands, listMarchands, updateMarchand } from '../src/domain/marchands.js';
 import { annulerRevue, classerReste, groupesARevoir, validerRevue } from '../src/domain/revue.js';
 import { connecter, createAccount, csvBrut, memoryDb, type Line } from './helpers.js';
 
@@ -164,6 +164,64 @@ describe('catégorie proposée ou validée', () => {
     expect(tx('CARTE 05/11/26 PHARMACIE DU CENTRE CB*9211').category_source).toBe('mot');
     expect(tx('PRLV SEPA EAJE LES PETITS LOUPS 004512').category_source).toBeNull();
     expect(tx('PRLV SEPA EAJE LES PETITS LOUPS 004733').category_source).toBe('manual');
+  });
+});
+
+describe('règles de libellé d’un tiers', () => {
+  const VIREMENTS = [
+    ligne('2026-10-01', 'VIR SEPA DUPONT JEAN LOYER OCTOBRE', -85000),
+    ligne('2026-11-01', 'VIR SEPA DUPONT JEAN LOYER NOVEMBRE', -85000),
+    ligne('2026-11-03', 'VIR SEPA DUPONT JEAN REMBOURSEMENT', -4000),
+    ligne('2026-11-04', 'VIR SEPA DUPONT JEAN LOYER REGULARISATION CHARGES', -12000),
+    ligne('2026-11-20', 'PRLV SEPA ABONNEMENT SPORT', -2990),
+  ];
+
+  it('« contient » et « ne contient pas » combinés classent les opérations passées et à venir', () => {
+    const { db, cle, tx } = base(VIREMENTS);
+    const loyer = createMarchand(db, {
+      nom: 'Loyer',
+      categorie_id: cle('logement.loyer'),
+      conditions: [[{ op: 'contient', valeur: 'dupont jean loyer' }, { op: 'ne_contient_pas', valeur: 'Régularisation' }]],
+    });
+    categorize(db);
+    expect(tx('VIR SEPA DUPONT JEAN LOYER OCTOBRE')).toMatchObject({ category_id: cle('logement.loyer'), category_source: 'marchand', marchand_id: loyer });
+    expect(tx('VIR SEPA DUPONT JEAN LOYER NOVEMBRE')).toMatchObject({ marchand_id: loyer });
+    expect(tx('VIR SEPA DUPONT JEAN LOYER REGULARISATION CHARGES').marchand_id).toBeNull();
+    expect(tx('VIR SEPA DUPONT JEAN REMBOURSEMENT').marchand_id).toBeNull();
+    // Opération suivante.
+    commitImport(db, [{ name: 'dec.csv', content: csvBrut([ligne('2026-12-01', 'VIR SEPA DUPONT JEAN LOYER DECEMBRE', -85000)]) }]);
+    expect(tx('VIR SEPA DUPONT JEAN LOYER DECEMBRE')).toMatchObject({ category_source: 'marchand', marchand_id: loyer });
+    expect(listMarchands(db)[0]).toMatchObject({ nom: 'Loyer', alias: [], operations: 3, conditions: [[{ op: 'contient', valeur: 'DUPONT JEAN LOYER' }, { op: 'ne_contient_pas', valeur: 'REGULARISATION' }]] });
+  });
+
+  it('« est exactement » porte sur le libellé entier ; une règle passe avant un libellé appris, la plus précise l’emporte', () => {
+    const { db, cle, tx } = base(VIREMENTS);
+    const dupont = createMarchand(db, { alias: ['DUPONT JEAN REMBOURSEMENT', 'DUPONT JEAN LOYER REGULARISATION CHARGES'], categorie_id: cle('logement.charges') });
+    const large = createMarchand(db, { nom: 'Jean', categorie_id: cle('logement.loyer'), conditions: [[{ op: 'contient', valeur: 'DUPONT' }]] });
+    const exact = createMarchand(db, { nom: 'Remboursement', categorie_id: cle('logement.charges'), conditions: [[{ op: 'egal', valeur: 'vir sepa dupont jean remboursement' }], [{ op: 'egal', valeur: 'DUPONT' }]] });
+    categorize(db);
+    expect(tx('VIR SEPA DUPONT JEAN REMBOURSEMENT').marchand_id).toBe(exact);
+    expect(tx('VIR SEPA DUPONT JEAN LOYER REGULARISATION CHARGES').marchand_id).toBe(large);
+    expect(tx('VIR SEPA DUPONT JEAN LOYER OCTOBRE').marchand_id).toBe(large);
+    expect(tx('PRLV SEPA ABONNEMENT SPORT').marchand_id).toBeNull();
+    // L'aperçu dit ce qu'une règle prendrait, à qui, et ce qu'une règle plus précise garde.
+    const a = apercuConditions(db, null, [[{ op: 'contient', valeur: 'jean' }, { op: 'contient', valeur: 'sepa' }]]);
+    expect(a).toMatchObject({ operations: 3, total: -182000, pris: [{ id: large, operations: 3 }], gardees: [{ id: exact, operations: 1 }] });
+    expect(dupont).toBeGreaterThan(0);
+    // Fusion : les règles suivent.
+    fusionnerMarchands(db, exact, large);
+    expect(listMarchands(db).find((m) => m.id === large)!.conditions).toHaveLength(3);
+  });
+
+  it('refuse une règle qui ne cherche rien, et un tiers sans libellé ni règle', () => {
+    const { db, cle } = base(VIREMENTS);
+    expect(() => createMarchand(db, { nom: 'X', categorie_id: cle('logement.loyer'), conditions: [[{ op: 'ne_contient_pas', valeur: 'CAF' }]] })).toThrow(/ne suffit pas seul/);
+    expect(() => createMarchand(db, { nom: 'X', categorie_id: cle('logement.loyer'), conditions: [[{ op: 'contient', valeur: '  ' }]] })).toThrow(/au moins un libellé/);
+    expect(() => createMarchand(db, { nom: 'X', categorie_id: cle('logement.loyer'), conditions: [[{ op: 'regex' as 'egal', valeur: '.*' }]] })).toThrow(/inconnue/);
+    const id = createMarchand(db, { nom: 'Sport', categorie_id: cle('loisirs.sport'), conditions: [[{ op: 'contient', valeur: 'SPORT' }]] });
+    expect(() => updateMarchand(db, id, { conditions: [] })).toThrow(/au moins un libellé/);
+    updateMarchand(db, id, { conditions: [], alias: ['ABONNEMENT SPORT'] });
+    expect(listMarchands(db)[0]).toMatchObject({ conditions: [], alias: ['ABONNEMENT SPORT'] });
   });
 });
 

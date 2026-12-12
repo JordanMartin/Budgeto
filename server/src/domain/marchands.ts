@@ -5,7 +5,9 @@ import { normalizeLabel, ruleMatches, type RuleConditions } from './rules.js';
 /**
  * Carnet des tiers et catégorisation automatique.
  *
- * Chaque opération est rattachée à un tiers par la clé tirée de son libellé (cleMarchand). L'ordre de
+ * Chaque opération est rattachée à un tiers par ses conditions de libellé (« contient », « est exactement »,
+ * « ne contient pas »), sinon par la clé tirée de son libellé (cleMarchand), sinon par l'enseigne que l'annuaire
+ * y reconnaît (voir charger). L'ordre de
  * décision pour une opération dont la catégorie n'a pas été choisie à la main :
  *   1. le tiers du carnet : l'une de ses exceptions, sinon sa catégorie (validée, source « marchand ») ;
  *   2. la catégorie du compte de passage en contrepartie (validée, source « compte ») ;
@@ -66,6 +68,15 @@ export interface ExceptionMarchand {
   categorie_id: number;
 }
 
+/** Une condition sur le libellé complet de l'opération (sans tenir compte de la casse, des accents ni des espaces). */
+export interface ConditionLibelle {
+  op: 'contient' | 'egal' | 'ne_contient_pas';
+  valeur: string;
+}
+/** Règles de libellé d'un tiers : l'une d'elles suffit ; toutes les conditions d'une règle doivent valoir. */
+export type ConditionsTiers = ConditionLibelle[][];
+const OPS_CONDITION = ['contient', 'egal', 'ne_contient_pas'] as const;
+
 export interface Marchand {
   id: number;
   nom: string;
@@ -75,19 +86,82 @@ export interface Marchand {
   origine: string;
   created_at: string;
   alias: string[];
+  conditions: ConditionsTiers;
   exceptions: ExceptionMarchand[];
 }
 
 export class MarchandError extends Error {}
 
-interface MarchandRow extends Omit<Marchand, 'a_chaque_fois' | 'alias' | 'exceptions'> {
+interface MarchandRow extends Omit<Marchand, 'a_chaque_fois' | 'alias' | 'exceptions' | 'conditions'> {
   a_chaque_fois: number;
+  conditions: string | null;
 }
 
-/** Le carnet en mémoire, pour résoudre un libellé sans requête par opération. */
-function charger(db: DB) {
+function lireConditions(json: string | null): ConditionsTiers {
+  if (!json) return [];
+  try {
+    const v = JSON.parse(json);
+    return Array.isArray(v) ? v.filter((g) => Array.isArray(g) && g.length) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Règles de libellé épurées : valeurs normalisées, opérateurs connus, règles vides retirées. Une règle doit
+ * chercher quelque chose (« contient » ou « est exactement ») : « ne contient pas » seul prendrait tout.
+ */
+export function normaliserConditions(brut: unknown): ConditionsTiers {
+  if (brut == null) return [];
+  if (!Array.isArray(brut)) throw new MarchandError('Conditions de libellé illisibles.');
+  const out: ConditionsTiers = [];
+  for (const g of brut) {
+    if (!Array.isArray(g)) throw new MarchandError('Conditions de libellé illisibles.');
+    const regle: ConditionLibelle[] = [];
+    for (const c of g) {
+      const op = (c as ConditionLibelle)?.op;
+      if (!OPS_CONDITION.includes(op)) throw new MarchandError('Condition de libellé inconnue.');
+      const valeur = normalizeLabel(String((c as ConditionLibelle).valeur ?? ''));
+      if (!valeur) continue;
+      if (!regle.some((x) => x.op === op && x.valeur === valeur)) regle.push({ op, valeur });
+    }
+    if (!regle.length) continue;
+    if (!regle.some((c) => c.op !== 'ne_contient_pas')) throw new MarchandError('Une règle de libellé contient ou vaut exactement un texte ; « ne contient pas » ne suffit pas seul.');
+    if (new Set(regle.filter((c) => c.op === 'egal').map((c) => c.valeur)).size > 1)
+      throw new MarchandError('Un libellé ne peut pas être exactement deux textes à la fois : faites deux règles.');
+    out.push(regle);
+  }
+  if (out.length > 30) throw new MarchandError('Trop de règles de libellé pour un seul tiers.');
+  return out;
+}
+
+/** Les conditions d'une règle valent-elles pour ce libellé (déjà normalisé) ? */
+export function regleVaut(regle: ConditionLibelle[], lib: string): boolean {
+  return regle.every((c) => (c.op === 'egal' ? lib === c.valeur : c.op === 'contient' ? lib.includes(c.valeur) : !lib.includes(c.valeur)));
+}
+
+/**
+ * Précision d'une règle, pour départager deux tiers dont les règles valent pour la même opération :
+ * « est exactement » d'abord, puis la règle qui a le plus de conditions, puis le texte cherché le plus long.
+ */
+const precision = (regle: ConditionLibelle[]) =>
+  (regle.some((c) => c.op === 'egal') ? 1e6 : 0) + regle.length * 1e3 + regle.filter((c) => c.op !== 'ne_contient_pas').reduce((s, c) => s + c.valeur.length, 0);
+
+/**
+ * Le carnet en mémoire, pour résoudre un libellé sans requête par opération. `remplace` substitue les règles
+ * de libellé d'un tiers (id, ou 0 pour un tiers pas encore créé) : aperçu d'une modification.
+ */
+function charger(db: DB, remplace?: { id: number; conditions: ConditionsTiers }) {
   const marchands = new Map<number, Marchand>();
-  for (const m of db.prepare('SELECT * FROM marchand').all() as MarchandRow[]) marchands.set(m.id, { ...m, a_chaque_fois: !!m.a_chaque_fois, alias: [], exceptions: [] });
+  for (const m of db.prepare('SELECT * FROM marchand').all() as MarchandRow[]) marchands.set(m.id, { ...m, a_chaque_fois: !!m.a_chaque_fois, alias: [], exceptions: [], conditions: lireConditions(m.conditions) });
+  if (remplace) {
+    const m = marchands.get(remplace.id);
+    if (m) m.conditions = remplace.conditions;
+    else marchands.set(remplace.id, { id: remplace.id, nom: '', enseigne: null, categorie_id: null, a_chaque_fois: false, origine: 'manuel', created_at: '', alias: [], exceptions: [], conditions: remplace.conditions });
+  }
+  const regles = [...marchands.values()]
+    .flatMap((m) => m.conditions.map((r) => ({ m, r, p: precision(r) })))
+    .sort((a, b) => b.p - a.p || a.m.id - b.m.id);
   const parCle = new Map<string, Marchand>();
   for (const a of db.prepare('SELECT cle, marchand_id FROM marchand_alias ORDER BY cle').all() as { cle: string; marchand_id: number }[]) {
     const m = marchands.get(a.marchand_id);
@@ -98,8 +172,17 @@ function charger(db: DB) {
   for (const m of marchands.values()) if (m.enseigne) parEnseigne.set(m.enseigne, m);
   return {
     marchands,
-    /** Marchand d'un libellé : par sa clé, sinon par l'enseigne que l'annuaire y reconnaît. */
-    resoudre(libelleBrut: string): { marchand: Marchand | null; parEnseigne: boolean } {
+    /**
+     * Tiers d'un libellé : par ses règles de libellé (la plus précise l'emporte), sinon par sa clé, sinon par
+     * l'enseigne que l'annuaire y reconnaît. Les règles passent avant les clés : elles sont écrites exprès,
+     * quand les clés s'apprennent au fil de la revue.
+     */
+    resoudre(libelleBrut: string): { marchand: Marchand | null; parEnseigne: boolean; parRegle?: boolean } {
+      if (regles.length) {
+        const lib = normalizeLabel(libelleBrut);
+        const r = regles.find((x) => regleVaut(x.r, lib));
+        if (r) return { marchand: r.m, parEnseigne: false, parRegle: true };
+      }
       const m = parCle.get(cleMarchand(libelleBrut));
       if (m) return { marchand: m, parEnseigne: false };
       const e = entreeAnnuaire(libelleBrut);
@@ -236,6 +319,7 @@ export interface MarchandInput {
   a_chaque_fois?: boolean;
   origine?: string;
   alias?: string[];
+  conditions?: ConditionsTiers;
   exceptions?: ExceptionMarchand[];
 }
 
@@ -245,9 +329,10 @@ export interface MarchandInput {
  */
 export function createMarchand(db: DB, input: MarchandInput): number {
   const alias = [...new Set((input.alias ?? []).map((a) => cleMarchand(String(a))).filter(Boolean))];
+  const conditions = normaliserConditions(input.conditions);
   const nom = input.nom?.trim() || (alias[0] ? nomDepuisCle(alias[0]) : '');
   if (!nom) throw new MarchandError('Nom du tiers obligatoire.');
-  if (!alias.length && !input.enseigne) throw new MarchandError('Un tiers se reconnaît à au moins un libellé.');
+  if (!alias.length && !conditions.length && !input.enseigne) throw new MarchandError('Un tiers se reconnaît à au moins un libellé ou une règle de libellé.');
   if (input.categorie_id != null && !categorieExiste(db, input.categorie_id)) throw new MarchandError('Catégorie introuvable.');
   if (input.categorie_id == null && !input.a_chaque_fois && !input.exceptions?.length) throw new MarchandError('Choisissez une catégorie, ou « demander à chaque fois ».');
   return db.transaction(() => {
@@ -256,8 +341,8 @@ export function createMarchand(db: DB, input: MarchandInput): number {
     if (input.enseigne && db.prepare('SELECT 1 FROM marchand WHERE enseigne = ?').get(input.enseigne)) throw new MarchandError(`L’enseigne « ${input.enseigne} » est déjà dans le carnet.`);
     const id = Number(
       db
-        .prepare('INSERT INTO main.marchand (nom, enseigne, categorie_id, a_chaque_fois, origine) VALUES (?, ?, ?, ?, ?)')
-        .run(nom, input.enseigne || null, input.categorie_id ?? null, input.a_chaque_fois ? 1 : 0, input.origine ?? 'manuel').lastInsertRowid,
+        .prepare('INSERT INTO main.marchand (nom, enseigne, categorie_id, a_chaque_fois, origine, conditions) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(nom, input.enseigne || null, input.categorie_id ?? null, input.a_chaque_fois ? 1 : 0, input.origine ?? 'manuel', conditions.length ? JSON.stringify(conditions) : null).lastInsertRowid,
     );
     const ins = db.prepare('INSERT INTO main.marchand_alias (cle, marchand_id) VALUES (?, ?)');
     for (const a of alias) ins.run(a, id);
@@ -266,12 +351,14 @@ export function createMarchand(db: DB, input: MarchandInput): number {
   })();
 }
 
-/** Modifie un tiers ; `alias` et `exceptions`, s'ils sont donnés, remplacent les listes existantes. */
+/** Modifie un tiers ; `alias`, `conditions` et `exceptions`, s'ils sont donnés, remplacent les listes existantes. */
 export function updateMarchand(db: DB, id: number, input: MarchandInput): void {
   const cur = getMarchand(db, id);
   if (!cur) throw new MarchandError('Tiers inconnu.');
   if (input.categorie_id != null && !categorieExiste(db, input.categorie_id)) throw new MarchandError('Catégorie introuvable.');
+  const conditions = input.conditions !== undefined ? normaliserConditions(input.conditions) : cur.conditions;
   db.transaction(() => {
+    if (input.conditions !== undefined) db.prepare('UPDATE main.marchand SET conditions = ? WHERE id = ?').run(conditions.length ? JSON.stringify(conditions) : null, id);
     db.prepare('UPDATE main.marchand SET nom = ?, categorie_id = ?, a_chaque_fois = ? WHERE id = ?').run(
       input.nom?.trim() || cur.nom,
       input.categorie_id !== undefined ? input.categorie_id : cur.categorie_id,
@@ -280,13 +367,14 @@ export function updateMarchand(db: DB, id: number, input: MarchandInput): void {
     );
     if (input.alias) {
       const alias = [...new Set(input.alias.map((a) => cleMarchand(String(a))).filter(Boolean))];
-      if (!alias.length && !cur.enseigne) throw new MarchandError('Un tiers se reconnaît à au moins un libellé.');
+      if (!alias.length && !conditions.length && !cur.enseigne) throw new MarchandError('Un tiers se reconnaît à au moins un libellé ou une règle de libellé.');
       const pris = alias.find((a) => db.prepare('SELECT 1 FROM marchand_alias WHERE cle = ? AND marchand_id <> ?').get(a, id));
       if (pris) throw new MarchandError(`Le libellé « ${pris} » appartient déjà à un autre tiers.`);
       db.prepare('DELETE FROM main.marchand_alias WHERE marchand_id = ?').run(id);
       const ins = db.prepare('INSERT INTO main.marchand_alias (cle, marchand_id) VALUES (?, ?)');
       for (const a of alias) ins.run(a, id);
     }
+    else if (input.conditions !== undefined && !conditions.length && !cur.alias.length && !cur.enseigne) throw new MarchandError('Un tiers se reconnaît à au moins un libellé ou une règle de libellé.');
     if (input.exceptions) ecrireExceptions(db, id, input.exceptions);
   })();
 }
@@ -296,16 +384,60 @@ export function deleteMarchand(db: DB, id: number): void {
   db.prepare('DELETE FROM main.marchand WHERE id = ?').run(id);
 }
 
-/** Fusionne un tiers dans un autre : ses libellés rejoignent la cible, qui garde sa catégorie. */
+/** Fusionne un tiers dans un autre : ses libellés et ses règles de libellé rejoignent la cible, qui garde sa catégorie. */
 export function fusionnerMarchands(db: DB, id: number, versId: number): void {
   const a = getMarchand(db, id);
   const b = getMarchand(db, versId);
   if (!a || !b || id === versId) throw new MarchandError('Choisissez un autre tiers du carnet.');
   db.transaction(() => {
     db.prepare('UPDATE main.marchand_alias SET marchand_id = ? WHERE marchand_id = ?').run(versId, id);
+    if (a.conditions.length) db.prepare('UPDATE main.marchand SET conditions = ? WHERE id = ?').run(JSON.stringify([...b.conditions, ...a.conditions]), versId);
     db.prepare('DELETE FROM main.marchand WHERE id = ?').run(id);
     if (a.enseigne && !b.enseigne) db.prepare('UPDATE main.marchand SET enseigne = ? WHERE id = ?').run(a.enseigne, versId);
   })();
+}
+
+/**
+ * Aperçu des règles de libellé d'un tiers avant de les enregistrer (`id` absent pour un nouveau tiers) : les
+ * opérations visibles du membre qu'elles lui rattacheraient, en tenant compte des règles plus précises des
+ * autres tiers, et les tiers auxquels ces opérations sont rattachées aujourd'hui.
+ */
+export function apercuConditions(db: DB, id: number | null, conditionsBrutes: unknown) {
+  const conditions = normaliserConditions(conditionsBrutes);
+  const cible = id ?? 0;
+  const carnet = charger(db, { id: cible, conditions });
+  const txs = db
+    .prepare(`SELECT t.id, t.libelle_brut, t.montant, t.date_budget, t.marchand_id, m.nom AS marchand_nom FROM "transaction" t LEFT JOIN marchand m ON m.id = t.marchand_id
+      WHERE acces(t.account_id) = 2 ORDER BY t.date_budget DESC, t.id DESC`)
+    .all() as { id: number; libelle_brut: string; montant: number; date_budget: string; marchand_id: number | null; marchand_nom: string | null }[];
+  let operations = 0;
+  let total = 0;
+  const exemples: { id: number; date: string; libelle: string; montant: number }[] = [];
+  const pris = new Map<number, { id: number; nom: string; operations: number }>();
+  /** Opérations que la règle vaudrait mais qu'un autre tiers garde, par une règle plus précise. */
+  const gardees = new Map<number, { id: number; nom: string; operations: number }>();
+  for (const t of txs) {
+    const lib = normalizeLabel(t.libelle_brut);
+    if (!conditions.some((r) => regleVaut(r, lib))) continue;
+    const { marchand, parRegle } = carnet.resoudre(t.libelle_brut);
+    if (marchand?.id !== cible || !parRegle) {
+      if (marchand && marchand.id !== cible) {
+        const g = gardees.get(marchand.id) ?? { id: marchand.id, nom: marchand.nom, operations: 0 };
+        g.operations++;
+        gardees.set(marchand.id, g);
+      }
+      continue;
+    }
+    operations++;
+    total += t.montant;
+    if (exemples.length < 6) exemples.push({ id: t.id, date: t.date_budget, libelle: t.libelle_brut, montant: t.montant });
+    if (t.marchand_id != null && t.marchand_id !== cible) {
+      const p = pris.get(t.marchand_id) ?? { id: t.marchand_id, nom: t.marchand_nom ?? '', operations: 0 };
+      p.operations++;
+      pris.set(t.marchand_id, p);
+    }
+  }
+  return { operations, total, exemples, pris: [...pris.values()].sort((a, b) => b.operations - a.operations), gardees: [...gardees.values()].sort((a, b) => b.operations - a.operations) };
 }
 
 /**
