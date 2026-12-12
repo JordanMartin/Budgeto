@@ -51,6 +51,17 @@ describe('statistiques', () => {
     expect(d.total.revenus).toBe(0);
   });
 
+  it('sans catégorie, une entrée est un revenu et une sortie une dépense, même le même jour', () => {
+    const db = memoryDb();
+    importerLignes(db, {
+      source: 'csv', nom: 'f.csv', format: 'csv', creerComptes: true,
+      rows: [ligne({ dateOp: '2026-11-05', libelle: 'VIR RECU INCONNU', montant: 12000 }), ligne({ dateOp: '2026-11-05', libelle: 'PRLV INCONNU', montant: -5000 })],
+    });
+    const s = stats(db, { from: '2026-11', to: '2026-11' });
+    expect(s.total).toEqual({ depenses: 5000, revenus: 12000, epargne: 0, reste: 7000 });
+    expect(s.revenus.map((d) => [d.nom, d.total])).toEqual([['Sans catégorie', 12000]]);
+  });
+
   it('changer la famille d’une catégorie déplace ses opérations', () => {
     const db = base();
     db.prepare("UPDATE main.category SET famille = 'depense' WHERE id IN (?, ?)").run(categorie(db, 'epargne'), categorie(db, 'epargne.livrets'));

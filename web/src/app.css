@@ -1418,10 +1418,10 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--line); bord
 .ac-groupe-text { display: flex; flex-direction: column; min-width: 0; }
 .ac-groupe-text b { font-weight: 600; }
 .ac-groupe-text .bd-tx-raw { max-width: 340px; }
-.ac-choix { white-space: nowrap; }
-.ac-choix > * { vertical-align: middle; }
-.ac-choix > * + * { margin-left: 6px; }
-.ac-picker { display: inline-flex; width: 190px; height: 32px; }
+.ac-choix { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ac-compte { white-space: nowrap; }
+.ac-picker { width: 170px; height: 32px; }
+.ac-prop + .ac-picker { width: 110px; }
 .ac-prop { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 4px; border: 1px solid var(--brand); border-radius: var(--radius-full); background: var(--surface); cursor: pointer; }
 .ac-prop:hover { background: var(--brand-soft); }
 .ac-prop .bd-cat { border: 0; background: none; }
@@ -1576,5 +1576,6 @@ button.cp-source:hover { border-color: var(--brand); }
   .dem-etape { grid-template-columns: 24px minmax(0, 1fr); }
   .dem-actions { grid-column: 2; }
   .sel-bar-actions { margin-left: 0; }
-  .ac-choix { white-space: normal; }
-}
+  }
+.bd-cat > span { white-space: nowrap; }
+.acc-ops .bd-cat-parent { display: none; }

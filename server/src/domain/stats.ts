@@ -84,10 +84,11 @@ export function stats(db: DB, q: StatsQuery) {
   const detail = (q.categories ?? []).some((c) => c > 0);
   const groupe = detail ? 't.category_id' : 'COALESCE(c.parent_id, t.category_id)';
 
+  // GROUP BY par position : « famille » désignerait la colonne de la catégorie (vide sans catégorie), pas la famille comptée.
   const rows = db
     .prepare(
       `SELECT ${FAMILLE_SQL} AS famille, ${groupe} AS cat, substr(t.date, 1, ${keyLen}) AS m, SUM(t.montant) AS s, COUNT(*) AS n
-       FROM "transaction" t LEFT JOIN category c ON c.id = t.category_id WHERE ${where} GROUP BY famille, cat, m`,
+       FROM "transaction" t LEFT JOIN category c ON c.id = t.category_id WHERE ${where} GROUP BY 1, 2, 3`,
     )
     .all(...params) as { famille: Famille; cat: number | null; m: string; s: number; n: number }[];
 

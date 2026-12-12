@@ -266,13 +266,14 @@ export function AClasser({ meta, refreshMeta, params }: ScreenProps) {
                                 </span>
                               </button>
                             </td>
-                            <td className="muted">{g.comptes.length > 1 ? `${g.comptes.length} comptes` : g.comptes[0]}</td>
+                            <td className="muted ac-compte">{g.comptes.length > 1 ? `${g.comptes.length} comptes` : g.comptes[0]}</td>
                             <td className="bd-num">{g.nb}</td>
                             <td className="bd-num">
                               <Amount cents={g.total} />
                             </td>
                             {lecture ? null : (
-                              <td className="ac-choix">
+                              <td>
+                                <div className="ac-choix">
                                 {prop?.name ? (
                                   <button type="button" className="ac-prop" disabled={busy} onClick={() => accepter([g.cle])} title="Accepter cette proposition : le libellé est classé et la règle créée">
                                     <CategoryTag {...prop} proposed={g.proposition!.origine} />
@@ -289,6 +290,7 @@ export function AClasser({ meta, refreshMeta, params }: ScreenProps) {
                                   className="ac-picker"
                                 />
                                 <Button size="sm" variant="quiet" icon="eyeOff" disabled={busy} aria-label={`Ignorer ${g.nom}`} title="Ignorer ce libellé : ses opérations ne comptent ni en revenu ni en dépense" onClick={() => classer({ cles: [g.cle], ignorer: true, regle: true }, '')} />
+                                </div>
                               </td>
                             )}
                           </tr>

@@ -138,9 +138,9 @@ export function Budget({ meta, refreshMeta, params }: ScreenProps) {
       {data ? (
         <>
           <div className="stats">
-            <Stat label="Revenus" cents={data.total.revenus} variant="neutral" hint={parMois(data.total.revenus)} icon="receive" />
-            <Stat label="Dépenses" cents={data.total.depenses} variant="neutral" hint={parMois(data.total.depenses)} icon="spend" />
-            {avecEpargne ? <Stat label={epargne < 0 ? 'Puisé dans l’épargne' : 'Épargne'} cents={Math.abs(epargne)} variant="neutral" hint={parMois(Math.abs(epargne))} icon="budget" /> : null}
+            <Stat label="Revenus" cents={data.total.revenus} variant="balance" hint={parMois(data.total.revenus)} icon="receive" />
+            <Stat label="Dépenses" cents={data.total.depenses} variant="balance" hint={parMois(data.total.depenses)} icon="spend" />
+            {avecEpargne ? <Stat label={epargne < 0 ? 'Puisé dans l’épargne' : 'Épargne'} cents={Math.abs(epargne)} variant="balance" hint={parMois(Math.abs(epargne))} icon="budget" /> : null}
             <Stat label={reste < 0 ? 'Dépassement' : 'Reste'} cents={reste} variant="balance" hint={avecEpargne ? 'revenus − dépenses − épargne' : 'revenus − dépenses'} icon="scale" />
           </div>
           <section className={loading ? 'bd-panel bg-panel refetching' : 'bd-panel bg-panel'}>
